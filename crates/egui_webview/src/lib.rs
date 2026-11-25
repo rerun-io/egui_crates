@@ -88,7 +88,7 @@ mod backend;
 mod chromium;
 mod code;
 mod instance;
-#[cfg(all(feature = "wry", target_os = "macos"))]
+#[cfg(wry_backend)]
 mod macos;
 mod mailbox;
 mod runtime;
@@ -97,7 +97,7 @@ mod trust;
 #[cfg(platform_backend)]
 mod web;
 mod webviews;
-#[cfg(all(feature = "wry", target_os = "macos"))]
+#[cfg(wry_backend)]
 mod wry_page;
 
 pub use backend::{Backend, EmbeddedWidget, PageWidget};
@@ -116,11 +116,41 @@ pub use url::{self, Url};
 
 /// Whether this build has a backend that can show pages.
 ///
-/// That is the `<iframe>` backend on the web, and CEF on Linux, macOS, and Windows with the
-/// `cef` feature.
-/// Without a backend, [`WebViewInstance::new`] returns an error.
-pub const fn is_supported() -> bool {
-    cfg!(any(cef_backend, platform_backend))
+/// ```no_run
+/// let _guard = egui_webview::init();
+/// // … run the app
+/// ```
+///
+/// Currently, it only does something natively with the `cef` feature, where it calls
+/// `egui_webview::cef_init`: CEF starts its helper processes (renderer, GPU, …) from the app's
+/// own executable, and in such a process this function runs the helper and then exits the
+/// process instead of returning. Without the `cef` feature, and on the web, it does nothing.
+pub fn init() -> ShutdownGuard {
+    cfg_select! {
+        cef_backend => { cef_init() }
+        _ => { ShutdownGuard { _runtime: None } }
+    }
+}
+
+/// Keeps the webview runtime alive on the thread that initialized it.
+///
+/// Keep the guard until `eframe::run_native` returns. Repeated calls to [`init`] on that
+/// thread share the runtime. Each CEF webview also holds it until dropped. After the last
+/// owner is dropped, CEF shuts down once its browsers finish closing.
+#[must_use = "keep the guard while using webviews"]
+#[derive(Debug)]
+pub struct ShutdownGuard {
+    _runtime: Option<std::rc::Rc<Shutdown>>,
+}
+
+#[derive(Debug)]
+struct Shutdown;
+
+impl Drop for Shutdown {
+    fn drop(&mut self) {
+        #[cfg(cef_backend)]
+        chromium::shutdown();
+    }
 }
 
 /// What should the webview load?
