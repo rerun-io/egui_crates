@@ -569,6 +569,8 @@ mod tests {
 
         fn set_theme(&mut self, _theme: egui::Theme) {}
 
+        fn set_document_start_script(&mut self, _script: Option<&str>) {}
+
         fn has_focus(&self) -> bool {
             self.focused.get()
         }
