@@ -102,24 +102,49 @@ When a page asks for a new window (`window.open`, or a link with `target="_blank
 Every backend gives the page egui's theme as its `prefers-color-scheme`, and updates it when the theme changes.
 So pages that follow the OS theme, such as ones built with Pico CSS or Tailwind's `dark:`, follow the app's theme instead.
 
-## Trust on the web
+## Architecture
 
-On the web, a page is an `<iframe>` in the app's own document, so the browser has to keep it apart from the app.
-`PageTrust` says how much the app trusts a page, whether it comes from a URL or from HTML:
+```mermaid
+flowchart TB
+    App["<b>your eframe::App</b><br/>ui() shows widgets · output_hook() places pages"]
 
-* `PageTrust::Isolated` (the default): a sandbox with an origin of its own. The page has no cookies and no storage, so a user can't sign in to it. Use it for a page from anywhere, such as a URL a user typed.
-* `PageTrust::OwnOrigin`: the same sandbox, but the page keeps the origin of its URL, with its cookies and storage. A page with the app's origin, which includes HTML, can remove the sandbox.
-* `PageTrust::Full`: no sandbox. Only use it for a page that the app chose itself.
+    subgraph egui_webview
+        WebView["<b>WebView</b><br/>widget; holds no page"]
+        Mailbox["<b>Mailbox</b><br/>commands ↓ · events ↑"]
+        WebViews["<b>WebViews</b><br/>registry; owns the pages"]
+        Instance["<b>WebViewInstance</b><br/>one page"]
+        PageWidget{{"<b>trait PageWidget</b><br/>runs in egui's pass"}}
+        Backend{{"<b>trait Backend</b><br/>the page itself"}}
+        EmbeddedWidget["<b>EmbeddedWidget</b><br/>widget of Wry + Iframe"]
+        CefWidget["<b>chromium::Context</b><br/>widget of Cef; paints a texture"]
+        Wry["<b>WryBackend</b> (macOS)<br/>WKWebView below egui"]
+        Iframe["<b>IframeBackend</b> (web)<br/>&lt;iframe&gt; below the canvas"]
+        Cef["<b>CefBackend</b> (feature cef)<br/>off-screen Chromium"]
+    end
 
-```rust,ignore
-let response = egui_webview::WebView::new(egui::Id::unique("dashboard"))
-    .url(&url)
-    .trust(egui_webview::PageTrust::OwnOrigin)
-    .show(ui);
+    subgraph egui
+        EmbeddedView["<b>EmbeddedView</b><br/>clears its rect to transparent"]
+        Output["<b>EmbeddedViewOutput</b><br/>rect · visible · z_index"]
+    end
+
+    App -- in the pass --> WebView
+    App -- after the pass --> WebViews
+    WebView <--> Mailbox <--> WebViews
+    WebViews -- owns 0..n --> Instance
+    WebView --> PageWidget
+    Instance --> PageWidget
+    Instance --> Backend
+    PageWidget -. impl .-> EmbeddedWidget & CefWidget
+    Backend -. impl .-> Wry & Iframe & Cef
+    EmbeddedWidget == "ui.add()" ==> EmbeddedView
+    EmbeddedView == end of pass ==> Output
+    Output == "Backend::place()" ==> Wry & Iframe
 ```
 
-A page in the sandbox can't navigate the app's window, show dialogs such as `alert`, or download files, and it can only be loaded from an `http` or `https` URL.
-The native backends ignore the trust: there the engine keeps every page apart from the app.
+In every pass, a `PageWidget` allocates the page's rect.
+For the embedded backends (web, macOS) it is an `egui::EmbeddedView`, which egui clears to transparent and reports as an `EmbeddedViewOutput` after the pass.
+`Backend::place` then moves the page there.
+The CEF backend paints the page as a texture instead, and its `place` always gets `None`.
 
 ## CEF
 
