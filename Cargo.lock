@@ -1723,6 +1723,7 @@ name = "egui_webview"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "bzip2",
  "cef",
  "cef-dll-sys",
  "cfg_aliases",
@@ -1732,9 +1733,10 @@ dependencies = [
  "js-sys",
  "libloading 0.9.0",
  "log",
- "profiling",
+ "sha1_smol",
+ "tar",
  "tempfile",
- "thiserror 2.0.21",
+ "ureq",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
