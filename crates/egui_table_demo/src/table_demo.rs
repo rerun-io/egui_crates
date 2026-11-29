@@ -29,7 +29,7 @@ impl Default for TableDemo {
                 .resizable(true),
             auto_size_mode: egui_table::AutoSizeMode::default(),
             top_row_height: 21.0,
-            row_height: 15.0,
+            row_height: 18.0, // `interact_size.y`, so the cells fit a row of widgets
             highlight_hovered_row: true,
             is_row_expanded: Default::default(),
             selected_rows: Default::default(),
