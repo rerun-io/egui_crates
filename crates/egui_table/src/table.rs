@@ -430,16 +430,25 @@ impl Table {
         0 < col_nr && !self.columns[col_nr - 1].resizable
     }
 
+    /// The width of the line on the left of the column.
+    ///
+    /// No line before the first column.
+    /// After a resizable column, the resize line takes up the space of the column line.
+    fn left_line_width(&self, visuals: &egui::Visuals, col_nr: usize) -> f32 {
+        if col_nr == 0 {
+            0.0
+        } else if self.columns[col_nr - 1].resizable {
+            visuals.table_resize_stroke().width
+        } else {
+            visuals.table.column_stroke.width
+        }
+    }
+
     /// The width the table adds to the contents of a column: its margin and line.
     ///
     /// Not [`egui::style::TableStyle::outer_stroke`], which is around the whole table, outside its cells.
-    fn column_extra_width(&self, table_style: &egui::style::TableStyle, col_nr: usize) -> f32 {
-        let line_width = if self.has_column_line(col_nr) {
-            table_style.column_stroke.width
-        } else {
-            0.0
-        };
-        table_style.cell_margin.sum().x + line_width
+    fn column_extra_width(&self, visuals: &egui::Visuals, col_nr: usize) -> f32 {
+        visuals.table.cell_margin.sum().x + self.left_line_width(visuals, col_nr)
     }
 
     /// Which row contains the given offset in cell coordinates, from the top of the body?
@@ -528,7 +537,7 @@ impl Table {
         };
         if auto_size {
             let extra_width: f32 = (0..self.columns.len())
-                .map(|col_nr| self.column_extra_width(&table_style, col_nr))
+                .map(|col_nr| self.column_extra_width(ui.visuals(), col_nr))
                 .sum();
             Column::auto_size(&mut self.columns, parent_width - extra_width);
         }
@@ -538,7 +547,7 @@ impl Table {
             let mut x = ui.cursor().min.x;
             let mut col_cell_x = Vec1::with_capacity(x, self.columns.len() + 1);
             for (col_nr, column) in self.columns.iter().enumerate() {
-                x += self.column_extra_width(&table_style, col_nr) + column.current;
+                x += self.column_extra_width(ui.visuals(), col_nr) + column.current;
                 col_cell_x.push(x);
             }
             col_cell_x
@@ -802,7 +811,7 @@ impl TableSplitScrollDelegate<'_> {
                 } else {
                     0.0
                 };
-                let lines = egui::vec2(left_line.width, 0.0);
+                let lines = egui::vec2(self.table.left_line_width(ui.visuals(), start), 0.0);
                 let mut content_rect = cell_content_rect(
                     header_cell_rect,
                     lines,
@@ -1016,7 +1025,10 @@ impl TableSplitScrollDelegate<'_> {
                 } else {
                     0.0
                 };
-                let lines = egui::vec2(left_line.width, top_line);
+                let lines = egui::vec2(
+                    self.table.left_line_width(row_ui.visuals(), col_nr),
+                    top_line,
+                );
 
                 let mut content_rect =
                     cell_content_rect(cell_rect, lines, 0.0, table_style.cell_margin);
@@ -1253,9 +1265,15 @@ impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
 
             let column_resize_id = self.id.with(column.id_for(col_nr)).with("resize");
 
-            // Right side of the column, adjusted for any width change since layout:
-            let mut x =
-                self.col_cell_x[col_nr + 1] - scroll_offset.x + (*column_width - layout_width);
+            // In the middle of the space the resize line takes up, left of the next column,
+            // adjusted for any width change since layout:
+            let next_line_width = if col_nr + 1 < self.table.columns.len() {
+                self.table.left_line_width(ui.visuals(), col_nr + 1)
+            } else {
+                0.0
+            };
+            let mut x = self.col_cell_x[col_nr + 1] + 0.5 * next_line_width - scroll_offset.x
+                + (*column_width - layout_width);
             let yrange = Rangef::new(*top, table_bottom);
             let line_rect = egui::Rect::from_x_y_ranges(x..=x, yrange)
                 .expand(ui.style().interaction.resize_grab_radius_side);

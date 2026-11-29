@@ -122,7 +122,12 @@ pub fn double_click_resize_line_auto_sizes_column() {
                     .copied()
                     .unwrap_or_default();
                 width.set(column_width);
-                line_pos.set(top_left + egui::vec2(column_width, 30.0));
+                // The resize line is in the middle of the space it takes up, after the margins:
+                let visuals = ui.visuals();
+                let line_x = column_width
+                    + visuals.table.cell_margin.sum().x
+                    + 0.5 * visuals.table_resize_stroke().width;
+                line_pos.set(top_left + egui::vec2(line_x, 30.0));
             }
         });
     harness.run();
