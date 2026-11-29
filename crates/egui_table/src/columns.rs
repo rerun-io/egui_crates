@@ -7,8 +7,12 @@ use egui::Rangef;
 /// The widths are of the cell contents (see [`crate::Table`]).
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 pub struct Column {
+    /// The content width, excluding the cell margins and the column line.
     pub current: f32,
+
+    /// The allowed range of [`Self::current`].
     pub range: Rangef,
+
     pub id: Option<egui::Id>,
     pub resizable: bool,
     pub auto_size_this_frame: bool,
