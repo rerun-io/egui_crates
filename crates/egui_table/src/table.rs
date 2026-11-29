@@ -589,7 +589,7 @@ impl Table {
             header_cell_y.last() - header_cell_y.first(),
         );
 
-        let striped = ui.visuals().striped();
+        let striped = ui.visuals().table_striped();
 
         let mut ui_builder = UiBuilder::new().layout(Layout::top_down(Align::Min));
         if do_full_sizing_pass {
