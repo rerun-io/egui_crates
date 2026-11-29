@@ -7,7 +7,6 @@ use egui::{
     Align, Context, Id, IdMap, IdSalt, Layout, NumExt as _, Rangef, Rect, Response, Ui, UiBuilder,
     Vec2, Vec2b, emath::GuiRounding as _,
 };
-use vec1::Vec1;
 
 use crate::{SplitScroll, SplitScrollDelegate, columns::Column};
 
@@ -27,7 +26,7 @@ pub enum AutoSizeMode {
 
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub struct TableState {
-    /// The content widths of the columns, by column id (see [`Table`]).
+    /// The inner widths of the columns, by column id (see [`Table`]).
     pub col_widths: IdMap<f32>,
 
     pub parent_width: Option<f32>,
@@ -55,12 +54,10 @@ impl TableState {
 
 /// Describes one of potentially many header rows.
 ///
-/// Each header row has a fixed height,
-/// which is of the contents only (see [`Table`]).
+/// Each header row has a fixed height.
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct HeaderRow {
-    /// The content height, excluding [`egui::style::TableStyle::cell_margin`] and the header line
-    /// (see [`Table`]).
+    /// The inner height, excluding [`egui::style::TableStyle::cell_margin`] (see [`Table`]).
     pub height: f32,
 
     /// If empty, it is ignored.
@@ -101,35 +98,35 @@ impl HeaderRow {
 /// so the [`Ui`] given to [`TableDelegate::cell_ui`] is already inside the margin.
 ///
 /// ## Sizes and coordinates
-/// Each cell has three nested parts, from the outside in:
+/// Each cell has two rects:
 ///
-/// * **cell**: the whole cell, starting at the line on its left or top, if any
-///   ([`egui::style::TableStyle::column_stroke`], [`egui::style::TableStyle::row_stroke`]).
-/// * **margin**: the part inside the lines, starting at [`egui::style::TableStyle::cell_margin`].
-/// * **content**: the part inside the margin. This is the [`Ui`] given to the [`TableDelegate`].
+/// * **inner rect**: the cell contents. This is the [`Ui`] given to the [`TableDelegate`].
+/// * **outer rect**: the inner rect plus [`egui::style::TableStyle::cell_margin`].
 ///
-/// The API uses content sizes: the column widths, the header heights,
+/// The outer rects of neighboring cells are separated by the lines (see below).
+///
+/// The API uses inner sizes: the column widths, the header heights,
 /// [`TableDelegate::default_row_height`], and [`TableDelegate::row_top_offset`]
-/// all exclude the margins and the lines, which the table adds around them.
-///
-/// Internally, positions are cell coordinates, i.e. at the outer edge of a cell.
+/// all exclude the margins and the lines.
 ///
 /// ## Lines
-/// Each line is inside exactly one cell, so cells never overlap:
+/// The lines are between the outer rects, and take up space there.
+/// A line belongs to no cell, row, or column.
 ///
-/// * A column line ([`egui::style::TableStyle::column_stroke`]) between two columns
-///   is inside the cells of the column to its **right**, on their left edge.
-/// * After a resizable column, the resize line ([`egui::style::TableStyle::resize_stroke`])
-///   takes the place of the column line, also inside the cells to its right.
-/// * A row line ([`egui::style::TableStyle::row_stroke`]) between two rows of the body
-///   is inside the cells of the row **below** it, on their top edge.
-/// * The header line ([`egui::style::TableStyle::header_stroke`]) between the header rows and the body
-///   is inside the cells of the last **header** row, on their bottom edge.
-/// * No cell has a line on an outer edge of the table: not left of the first column,
-///   right of the last column, above the top row, or below the bottom row.
-///   The outline ([`egui::style::TableStyle::outer_stroke`]) is there instead, outside all cells.
+/// * [`egui::style::TableStyle::column_stroke`] is between two columns.
+///   After a resizable column, the resize line ([`egui::Visuals::table_resize_stroke`])
+///   takes its place.
+/// * [`egui::style::TableStyle::row_stroke`] is between two rows of the body.
+/// * [`egui::style::TableStyle::header_stroke`] is between the header rows and the body.
+/// * There is no line on the outer edges of the table.
+///   The outline ([`egui::style::TableStyle::outer_stroke`]) is there instead, outside everything.
 ///   The one exception is the resize line of a resizable last column:
 ///   it is painted on the right edge of the table, and takes up no space.
+/// * The line between the sticky and the scrolling columns does not scroll.
+///
+/// The fill of a row (header, stripe, hover, selection) covers the whole row,
+/// including the space of the column lines, which are painted on top of it.
+/// It does not cover the space of the row lines and the header line.
 ///
 /// ## Batteries not included
 /// * You need to specify the `Table` size beforehand
@@ -268,9 +265,9 @@ pub trait TableDelegate {
     /// The `ui` is already inside [`egui::style::TableStyle::cell_margin`].
     fn cell_ui(&mut self, ui: &mut Ui, cell: &CellInfo);
 
-    /// The sum of the content heights of all rows above the given row.
+    /// The sum of the inner heights of all rows above the given row.
     ///
-    /// This is in content coordinates: it excludes the margins and lines (see [`Table`]).
+    /// This excludes the margins and the lines (see [`Table`]).
     ///
     /// Implement this for arbitrary row heights. The default implementation uses
     /// [`Self::default_row_height`].
@@ -280,7 +277,7 @@ pub trait TableDelegate {
         row_nr as f32 * self.default_row_height()
     }
 
-    /// Default height of the row contents (see [`Table`]).
+    /// Default inner height of a row (see [`Table`]).
     ///
     /// This is used by the default implementation of [`Self::row_top_offset`].
     fn default_row_height(&self) -> f32 {
@@ -423,76 +420,47 @@ impl Table {
         self
     }
 
-    /// The offset of the top of the cells of a row, from the top of the body.
+    /// The offset of the outer top of a row, from the top of the body.
     ///
-    /// In cell coordinates, i.e. at the row line, if any (see [`Table`]).
     /// Always 0.0 for `row_nr = 0`.
-    fn row_cell_top(
+    fn row_outer_top(
         &self,
         ctx: &Context,
         table_id: Id,
         table_delegate: &dyn TableDelegate,
         row_nr: u64,
     ) -> f32 {
-        // Every row has a margin, and every row except the first has a row line at its top:
-        let num_row_lines = row_nr.saturating_sub(1);
+        let Self { style, .. } = self;
         table_delegate.row_top_offset(ctx, table_id, row_nr)
-            + row_nr as f32 * self.style.cell_margin.sum().y
-            + num_row_lines as f32 * self.style.row_stroke.width
+            + row_nr as f32 * (style.cell_margin.sum().y + style.row_stroke.width)
     }
 
-    /// Does the column have [`egui::style::TableStyle::column_stroke`] on its left?
+    /// The width of the gap between the outer rects of a column and the next one.
     ///
-    /// Not the first column, nor after a resizable column, which has a resize line there.
-    fn has_column_line(&self, col_nr: usize) -> bool {
-        0 < col_nr && !self.columns[col_nr - 1].resizable
-    }
-
-    /// The column line to paint on the left of the cells of a column.
-    ///
-    /// [`egui::Stroke::NONE`] on the edge of the sticky columns,
-    /// where [`TableSplitScrollDelegate::paint_sticky_line`] paints a line that doesn't scroll.
-    fn cell_left_line(&self, col_nr: usize) -> egui::Stroke {
-        if col_nr != self.num_sticky_cols && self.has_column_line(col_nr) {
-            self.style.column_stroke
-        } else {
-            egui::Stroke::NONE
-        }
-    }
-
-    /// The width of the line on the left of the column.
-    ///
-    /// No line before the first column.
-    /// After a resizable column, the resize line takes up the space of the column line.
-    fn left_line_width(&self, col_nr: usize) -> f32 {
-        if col_nr == 0 {
+    /// After a resizable column, the resize line takes the place of the column line.
+    /// There is no gap after the last column.
+    fn column_gap_width(&self, col_nr: usize) -> f32 {
+        if col_nr + 1 == self.columns.len() {
             0.0
-        } else if self.columns[col_nr - 1].resizable {
+        } else if self.columns[col_nr].resizable {
             self.resize_stroke.width
         } else {
             self.style.column_stroke.width
         }
     }
 
-    /// The width the table adds to the contents of a column: its margin and line.
+    /// The column line that is painted with the cells, in the gap after the column.
     ///
-    /// Not [`egui::style::TableStyle::outer_stroke`], which is around the whole table, outside its cells.
-    fn column_extra_width(&self, col_nr: usize) -> f32 {
-        self.style.cell_margin.sum().x + self.left_line_width(col_nr)
-    }
-
-    /// Which row contains the given offset in cell coordinates, from the top of the body?
-    fn row_nr_at_cell_offset(
-        &self,
-        ctx: &Context,
-        table_id: Id,
-        table_delegate: &dyn TableDelegate,
-        y_offset: f32,
-    ) -> u64 {
-        partition_point(0..=self.num_rows, |row_nr| {
-            y_offset <= self.row_cell_top(ctx, table_id, table_delegate, row_nr)
-        })
-        .saturating_sub(1)
+    /// [`egui::Stroke::NONE`] if there is no gap, or if the gap has another line:
+    /// the resize line, or the line after the sticky columns, which doesn't scroll
+    /// (see [`TableSplitScrollDelegate::paint_sticky_line`]).
+    fn column_line(&self, col_nr: usize) -> egui::Stroke {
+        let is_last = col_nr + 1 == self.columns.len();
+        if is_last || self.columns[col_nr].resizable || col_nr + 1 == self.num_sticky_cols {
+            egui::Stroke::NONE
+        } else {
+            self.style.column_stroke
+        }
     }
 
     /// Show the table, filling the available space.
@@ -565,42 +533,60 @@ impl Table {
             AutoSizeMode::OnParentResize => state.parent_width != Some(parent_width),
         };
         if auto_size {
-            let extra_width: f32 = (0..self.columns.len())
-                .map(|col_nr| self.column_extra_width(col_nr))
+            let margins_and_gaps: f32 = (0..self.columns.len())
+                .map(|col_nr| self.style.cell_margin.sum().x + self.column_gap_width(col_nr))
                 .sum();
-            Column::auto_size(&mut self.columns, parent_width - extra_width);
+            Column::auto_size(&mut self.columns, parent_width - margins_and_gaps);
         }
         state.parent_width = Some(parent_width);
 
-        // Rounded to the pixel grid, so fractional sizes don't give blurry lines and cells:
-        let col_cell_x = {
-            let mut x = ui.cursor().min.x;
-            let mut col_cell_x = Vec1::with_capacity(x.round_ui(), self.columns.len() + 1);
-            for (col_nr, column) in self.columns.iter().enumerate() {
-                x += self.column_extra_width(col_nr) + column.current;
-                col_cell_x.push(x.round_ui());
-            }
-            col_cell_x
+        // Everything is rounded to the ui grid, so fractional sizes don't give blurry lines and cells.
+        let cursor = ui.cursor().min;
+        let cell_margin = self.style.cell_margin.sum();
+
+        let col_outer_x: Vec<Rangef> = {
+            let mut x = cursor.x;
+            (self.columns.iter().enumerate())
+                .map(|(col_nr, column)| {
+                    let left = x;
+                    x += cell_margin.x + column.current;
+                    let outer_x = Rangef::new(left.round_ui(), x.round_ui());
+                    x += self.column_gap_width(col_nr);
+                    outer_x
+                })
+                .collect()
         };
 
-        let header_cell_y = {
-            let mut y = ui.cursor().min.y;
-            let mut header_cell_y = Vec1::with_capacity(y.round_ui(), self.headers.len() + 1);
-            for (row_nr, header) in self.headers.iter().enumerate() {
-                y += header.height + self.style.cell_margin.sum().y;
-                if row_nr + 1 == self.headers.len() {
-                    // The header line at the bottom of the last header row takes up space:
-                    y += self.style.header_stroke.width;
-                }
-                header_cell_y.push(y.round_ui());
-            }
-            header_cell_y
+        let mut y = cursor.y;
+        let header_outer_y: Vec<Rangef> = (self.headers.iter())
+            .map(|header| {
+                let top = y;
+                y += cell_margin.y + header.height;
+                Rangef::new(top.round_ui(), y.round_ui())
+            })
+            .collect();
+        if !self.headers.is_empty() {
+            y += self.style.header_stroke.width;
+        }
+        let body_top = y.round_ui();
+        let body_height = if self.num_rows == 0 {
+            0.0
+        } else {
+            // No row line below the last row:
+            self.row_outer_top(ui, id, table_delegate, self.num_rows) - self.style.row_stroke.width
         };
 
-        let sticky_size = Vec2::new(
-            col_cell_x[self.num_sticky_cols] - col_cell_x.first(),
-            header_cell_y.last() - header_cell_y.first(),
-        );
+        let table_min = cursor.round_ui();
+        let table_right = col_outer_x
+            .last()
+            .map_or(table_min.x, |outer_x| outer_x.max);
+        let full_rect =
+            Rect::from_min_max(table_min, egui::pos2(table_right, body_top + body_height));
+        let scroll_left =
+            (col_outer_x.get(self.num_sticky_cols)).map_or(table_right, |outer_x| outer_x.min);
+        let scroll_content_rect =
+            Rect::from_min_max(egui::pos2(scroll_left, body_top), full_rect.max);
+        let sticky_size = scroll_content_rect.min - full_rect.min;
 
         let striped = ui.visuals().table_striped();
 
@@ -631,24 +617,14 @@ impl Table {
 
             // The table is anchored at the top left of the space it is given,
             // and is at most as large as that space:
-            let table_rect = Rect::from_min_size(
-                egui::pos2(*col_cell_x.first(), *header_cell_y.first()),
-                Vec2::new(
-                    col_cell_x.last() - col_cell_x.first(),
-                    header_cell_y.last() - header_cell_y.first()
-                        + self.row_cell_top(ui, id, table_delegate, self.num_rows),
-                )
-                .min(ui.available_size()),
-            );
+            let table_rect =
+                Rect::from_min_size(full_rect.min, full_rect.size().min(ui.available_size()));
 
             let split_scroll = SplitScroll {
                 scroll_enabled: Vec2b::new(true, true),
                 fixed_size: sticky_size,
                 scroll_outer_size: (ui.available_size() - sticky_size).at_least(Vec2::ZERO),
-                scroll_content_size: Vec2::new(
-                    col_cell_x.last() - col_cell_x[self.num_sticky_cols],
-                    self.row_cell_top(ui, id, table_delegate, self.num_rows),
-                ),
+                scroll_content_size: scroll_content_rect.size(),
                 stick_to_bottom: self.stick_to_bottom,
             };
             let mut delegate = TableSplitScrollDelegate {
@@ -656,8 +632,10 @@ impl Table {
                 table_delegate,
                 state: &mut state,
                 table: &mut self,
-                col_cell_x,
-                header_cell_y,
+                col_outer_x,
+                header_outer_y,
+                full_rect,
+                scroll_content_rect,
                 max_column_widths: vec![0.0; num_columns],
                 visible_column_lines: Default::default(),
                 do_full_sizing_pass,
@@ -701,13 +679,20 @@ struct TableSplitScrollDelegate<'a> {
     table: &'a mut Table,
     state: &'a mut TableState,
 
-    /// The x coordinate of the left edge of the cells of each column, plus the right edge
-    /// of the last column. In cell coordinates (see [`Table`]).
-    col_cell_x: Vec1<f32>,
+    /// The x range of the outer rects of each column, when not scrolled (see [`Table`]).
+    ///
+    /// The gaps between them are where the column lines are.
+    col_outer_x: Vec<Rangef>,
 
-    /// The y coordinate of the top edge of the cells of each header row, plus the bottom edge
-    /// of the last header row, below the header line. In cell coordinates (see [`Table`]).
-    header_cell_y: Vec1<f32>,
+    /// The y range of the outer rects of each header row (see [`Table`]).
+    header_outer_y: Vec<Rangef>,
+
+    /// The whole table when not scrolled, including the parts that don't fit in the view.
+    full_rect: Rect,
+
+    /// The part of [`Self::full_rect`] that scrolls both ways:
+    /// right of the sticky columns and their line, and below the header and its line.
+    scroll_content_rect: Rect,
 
     /// Actual width of the widest element in each column
     max_column_widths: Vec<f32>,
@@ -723,7 +708,7 @@ struct TableSplitScrollDelegate<'a> {
     /// The visible part of the space given to the table, including the header.
     viewport: Rect,
 
-    /// The visible part of the table, including the header.
+    /// The visible part of [`Self::full_rect`].
     /// Smaller than the space given to it, if the table is smaller.
     table_rect: Rect,
 
@@ -733,16 +718,40 @@ struct TableSplitScrollDelegate<'a> {
 }
 
 impl TableSplitScrollDelegate<'_> {
-    /// Helper wrapper around [`Table::row_cell_top`].
-    fn row_cell_top(&self, row_nr: u64) -> f32 {
-        self.table
-            .row_cell_top(&self.egui_ctx, self.id, self.table_delegate, row_nr)
+    /// The y range of the outer rects of a body row, when not scrolled.
+    fn row_outer_y(&self, row_nr: u64) -> Rangef {
+        let Self {
+            egui_ctx,
+            id,
+            table,
+            table_delegate,
+            ..
+        } = self;
+        let body_top = self.scroll_content_rect.top();
+        let outer_top = |row_nr| table.row_outer_top(egui_ctx, *id, *table_delegate, row_nr);
+        Rangef::new(
+            body_top + outer_top(row_nr),
+            body_top + outer_top(row_nr + 1) - table.style.row_stroke.width,
+        )
     }
 
-    /// Helper wrapper around [`Table::row_nr_at_cell_offset`].
-    fn row_nr_at_cell_offset(&self, y_offset: f32) -> u64 {
-        self.table
-            .row_nr_at_cell_offset(&self.egui_ctx, self.id, self.table_delegate, y_offset)
+    /// Which row is at the given y coordinate, when not scrolled?
+    ///
+    /// A row line counts as the row above it.
+    fn row_nr_at(&self, y: f32) -> u64 {
+        partition_point(0..=self.table.num_rows, |row_nr| {
+            y <= self.row_outer_y(row_nr).min
+        })
+        .saturating_sub(1)
+    }
+
+    /// The x range of the gap after a column, where its line is, when not scrolled.
+    ///
+    /// Empty after the last column.
+    fn column_gap_x(&self, col_nr: usize) -> Rangef {
+        let left = self.col_outer_x[col_nr].max;
+        let right = (self.col_outer_x.get(col_nr + 1)).map_or(left, |next| next.min);
+        Rangef::new(left, right)
     }
 
     /// The columns that are stuck to the left side.
@@ -779,80 +788,80 @@ impl TableSplitScrollDelegate<'_> {
                 header_row.groups.clone()
             };
 
-            let y_range = Rangef::new(self.header_cell_y[row_nr], self.header_cell_y[row_nr + 1]);
+            let y_range = self.header_outer_y[row_nr];
+            let table_style = self.table.style;
+
+            let row_rect = Rect::from_x_y_ranges(self.table_rect.x_range(), y_range);
+            self.paint_fill(ui, row_rect, table_style.header_fill);
 
             for (group_index, col_range) in groups.into_iter().enumerate() {
                 let start = col_range.start;
                 let end = col_range.end;
 
                 let left =
-                    self.col_cell_x[start] - self.column_scroll_offset(start, scroll_offset).x;
-                let mut right =
-                    self.col_cell_x[end] - self.column_scroll_offset(end - 1, scroll_offset).x;
+                    self.col_outer_x[start].min - self.column_scroll_offset(start, scroll_offset).x;
+                let mut right = self.col_outer_x[end - 1].max
+                    - self.column_scroll_offset(end - 1, scroll_offset).x;
                 let mut visible_rect = ui.clip_rect();
                 if start < num_sticky_cols {
-                    right = right.at_least(self.col_cell_x[end.at_most(num_sticky_cols)]);
+                    right = right.at_least(self.col_outer_x[end.at_most(num_sticky_cols) - 1].max);
                 } else {
-                    visible_rect.min.x = visible_rect
-                        .min
-                        .x
-                        .at_least(self.col_cell_x[num_sticky_cols]);
+                    visible_rect.min.x =
+                        visible_rect.min.x.at_least(self.scroll_content_rect.left());
                 }
-                let header_cell_rect = Rect::from_x_y_ranges(left..=right, y_range);
+                let outer_rect = Rect::from_x_y_ranges(left..=right, y_range);
+
+                // The line before the group is painted together with the group:
+                let prev_col = start.checked_sub(1);
+                let gap_width = prev_col.map_or(0.0, |col_nr| self.column_gap_x(col_nr).span());
 
                 if !self.do_full_sizing_pass
                     && !visible_rect
                         .x_range()
-                        .intersects(header_cell_rect.x_range())
+                        .intersects(Rangef::new(left - gap_width, right))
                 {
                     continue; // Not visible
                 }
 
-                if 0 < start
-                    && self.table.columns[start - 1].resizable
-                    && visible_rect.x_range().contains(header_cell_rect.left())
-                {
-                    // The previous column is resizable, so make sure the resize line goes to above this heading:
-                    let scroll_offset = self.column_scroll_offset(start - 1, scroll_offset);
-                    update(
-                        &mut self.visible_column_lines,
-                        start - 1,
-                        ColumnResizer {
-                            scroll_offset,
-                            top: header_cell_rect.top(),
-                        },
+                if let Some(prev_col) = prev_col {
+                    ui.painter().with_clip_rect(visible_rect).vline(
+                        left - 0.5 * gap_width,
+                        y_range,
+                        self.table.column_line(prev_col),
                     );
+
+                    if self.table.columns[prev_col].resizable
+                        && visible_rect.x_range().contains(left)
+                    {
+                        // The previous column is resizable, so make sure the resize line goes to above this heading:
+                        let scroll_offset = self.column_scroll_offset(prev_col, scroll_offset);
+                        update(
+                            &mut self.visible_column_lines,
+                            prev_col,
+                            ColumnResizer {
+                                scroll_offset,
+                                top: y_range.min,
+                            },
+                        );
+                    }
                 }
 
-                let clip_rect = header_cell_rect.intersect(visible_rect);
+                let clip_rect = outer_rect.intersect(visible_rect);
 
                 let last_column = &self.table.columns[end - 1];
                 let auto_size_this_frame = last_column.auto_size_this_frame; // TODO: correct?
 
-                // The lines take up space inside the cell:
-                let table_style = self.table.style;
-                let bottom_line = if row_nr + 1 == self.table.headers.len() {
-                    table_style.header_stroke.width
-                } else {
-                    0.0
-                };
-                let lines = egui::vec2(self.table.left_line_width(start), 0.0);
-                let mut content_rect = cell_content_rect(
-                    header_cell_rect,
-                    lines,
-                    bottom_line,
-                    table_style.cell_margin,
-                );
+                let mut inner_rect = outer_rect - table_style.cell_margin;
                 if auto_size_this_frame {
                     // Note: we shrink the contents when auto-sizing, but not the clip rect! This is to avoid flicker.
-                    content_rect.max.x = content_rect.min.x
+                    inner_rect.max.x = inner_rect.min.x
                         + self.table.columns[start..end]
                             .iter()
                             .map(|column| column.range.min)
                             .sum::<f32>();
                 }
                 let mut ui_builder = UiBuilder::new()
-                    .max_rect(content_rect)
+                    .max_rect(inner_rect)
                     .id_salt(("header", row_nr, group_index))
                     .layout(egui::Layout::left_to_right(egui::Align::Center));
                 if auto_size_this_frame {
@@ -860,13 +869,6 @@ impl TableSplitScrollDelegate<'_> {
                 }
                 let mut cell_ui = ui.new_child(ui_builder);
                 cell_ui.shrink_clip_rect(clip_rect);
-
-                self.paint_fill(&cell_ui, header_cell_rect, table_style.header_fill);
-                paint_left_line(
-                    cell_ui.painter(),
-                    header_cell_rect,
-                    self.table.cell_left_line(start),
-                );
 
                 self.table_delegate.header_cell_ui(
                     &mut cell_ui,
@@ -886,15 +888,14 @@ impl TableSplitScrollDelegate<'_> {
                     *width = width.max(cell_ui.min_size().x);
 
                     // Save column lines for later interaction:
-                    if column.resizable && visible_rect.x_range().contains(header_cell_rect.right())
-                    {
+                    if column.resizable && visible_rect.x_range().contains(right) {
                         let scroll_offset = self.column_scroll_offset(col_nr, scroll_offset);
                         update(
                             &mut self.visible_column_lines,
                             col_nr,
                             ColumnResizer {
                                 scroll_offset,
-                                top: header_cell_rect.top(),
+                                top: y_range.min,
                             },
                         );
                     }
@@ -903,37 +904,37 @@ impl TableSplitScrollDelegate<'_> {
         }
     }
 
-    /// Paint the fill of a body row, and the line above it.
-    fn paint_row_background(&self, row_ui: &Ui, row_nr: u64, row_cell_rect: Rect) {
-        let painter = row_ui.painter();
-
+    /// Paint the fill of a body row, and the row line below it.
+    fn paint_row_background(&self, row_ui: &Ui, row_nr: u64, row_rect: Rect) {
         let visuals = row_ui.visuals();
         if self.striped && row_nr % 2 == 1 {
-            self.paint_fill(row_ui, row_cell_rect, visuals.table_stripe_fill());
+            self.paint_fill(row_ui, row_rect, visuals.table_stripe_fill());
         }
 
         if self.table_delegate.is_row_selected(row_nr) {
-            self.paint_fill(row_ui, row_cell_rect, visuals.table_selected_row_fill());
-        } else if self.table.highlight_hovered_row && self.is_row_hovered(row_ui, row_cell_rect) {
-            self.paint_fill(row_ui, row_cell_rect, visuals.table_hovered_row_fill());
+            self.paint_fill(row_ui, row_rect, visuals.table_selected_row_fill());
+        } else if self.table.highlight_hovered_row && self.is_row_hovered(row_ui, row_rect) {
+            self.paint_fill(row_ui, row_rect, visuals.table_hovered_row_fill());
         }
 
-        if 0 < row_nr {
-            paint_top_line(painter, row_cell_rect, self.table.style.row_stroke);
+        if row_nr + 1 < self.table.num_rows {
+            let stroke = self.table.style.row_stroke;
+            let y = row_rect.bottom() + 0.5 * stroke.width;
+            row_ui.painter().hline(row_rect.x_range(), y, stroke);
         }
     }
 
     /// Is the mouse pointer over the visible part of this row, in any of the regions?
     ///
     /// Not while something is dragged, e.g. a scroll bar or a resize line.
-    fn is_row_hovered(&self, row_ui: &Ui, row_cell_rect: Rect) -> bool {
+    fn is_row_hovered(&self, row_ui: &Ui, row_rect: Rect) -> bool {
         let ctx = row_ui.ctx();
         if ctx.dragged_id().is_some() {
             return false;
         }
         let mut body_rect = self.table_rect.intersect(self.viewport);
-        body_rect.min.y = body_rect.min.y.at_least(*self.header_cell_y.last());
-        let hover_rect = Rect::from_x_y_ranges(body_rect.x_range(), row_cell_rect.y_range());
+        body_rect.min.y = body_rect.min.y.at_least(self.scroll_content_rect.top());
+        let hover_rect = Rect::from_x_y_ranges(body_rect.x_range(), row_rect.y_range());
         ctx.rect_contains_pointer(row_ui.layer_id(), hover_rect.intersect(body_rect))
     }
 
@@ -954,12 +955,12 @@ impl TableSplitScrollDelegate<'_> {
             // We do the UI for all columns during a sizing pass, so we can auto-size ALL columns
             region_cols
         } else {
-            // Only paint the visible columns:
+            // Only paint the visible columns.
+            // A column line counts as the column before it, which paints it:
             let col_idx_at = |x: f32| -> usize {
-                self.col_cell_x
-                    .partition_point(|&col_cell_x| col_cell_x < x)
+                self.col_outer_x
+                    .partition_point(|outer_x| outer_x.min < x)
                     .saturating_sub(1)
-                    .at_most(self.table.columns.len() - 1)
             };
 
             // Clamp to the region, so a column at the border is not shown in both regions:
@@ -972,8 +973,8 @@ impl TableSplitScrollDelegate<'_> {
         } else {
             // Only paint the visible rows:
             let row_idx_at = |y: f32| -> u64 {
-                let row_nr = self.row_nr_at_cell_offset(y - self.header_cell_y.last());
-                row_nr.at_most(self.table.num_rows.saturating_sub(1))
+                self.row_nr_at(y)
+                    .at_most(self.table.num_rows.saturating_sub(1))
             };
 
             let margin = if do_prefetch {
@@ -1001,64 +1002,41 @@ impl TableSplitScrollDelegate<'_> {
         }
 
         for row_nr in row_range {
-            let y_range = Rangef::new(
-                self.header_cell_y.last() + self.row_cell_top(row_nr),
-                self.header_cell_y.last() + self.row_cell_top(row_nr + 1),
-            );
-
-            let row_x_range = self.col_cell_x[0]..=self.col_cell_x[self.col_cell_x.len() - 1];
-            let row_cell_rect =
-                Rect::from_x_y_ranges(row_x_range, y_range).translate(-scroll_offset);
+            let y_range = self.row_outer_y(row_nr);
+            let row_rect =
+                Rect::from_x_y_ranges(self.full_rect.x_range(), y_range).translate(-scroll_offset);
 
             let mut row_ui = ui.new_child(
                 UiBuilder::new()
-                    .max_rect(row_cell_rect)
+                    .max_rect(row_rect)
                     .id_salt(("row", row_nr))
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
-            row_ui.set_min_size(row_cell_rect.size());
+            row_ui.set_min_size(row_rect.size());
 
-            self.paint_row_background(&row_ui, row_nr, row_cell_rect);
+            self.paint_row_background(&row_ui, row_nr, row_rect);
 
             self.table_delegate.row_ui(&mut row_ui, row_nr);
 
             for col_nr in col_range.clone() {
                 let column = &self.table.columns[col_nr];
-                let cell_rect = Rect::from_x_y_ranges(
-                    self.col_cell_x[col_nr]..=self.col_cell_x[col_nr + 1],
-                    y_range,
-                )
-                .translate(-scroll_offset);
+                let outer_rect = Rect::from_x_y_ranges(self.col_outer_x[col_nr], y_range)
+                    .translate(-scroll_offset);
 
-                // The lines take up space inside the cell:
-                let table_style = self.table.style;
-                paint_left_line(
-                    row_ui.painter(),
-                    cell_rect,
-                    self.table.cell_left_line(col_nr),
-                );
-                let top_line = if 0 < row_nr {
-                    table_style.row_stroke.width
-                } else {
-                    0.0
-                };
-                let lines = egui::vec2(self.table.left_line_width(col_nr), top_line);
-
-                let mut content_rect =
-                    cell_content_rect(cell_rect, lines, 0.0, table_style.cell_margin);
+                let mut inner_rect = outer_rect - self.table.style.cell_margin;
                 if column.auto_size_this_frame {
                     // Note: we shrink the contents when auto-sizing, but not the clip rect! This is to avoid flicker.
-                    content_rect.max.x = content_rect.min.x + column.range.min;
+                    inner_rect.max.x = inner_rect.min.x + column.range.min;
                 }
                 let mut ui_builder = UiBuilder::new()
-                    .max_rect(content_rect)
+                    .max_rect(inner_rect)
                     .id_salt((row_nr, col_nr))
                     .layout(egui::Layout::left_to_right(egui::Align::Center));
                 if column.auto_size_this_frame {
                     ui_builder = ui_builder.sizing_pass();
                 }
                 let mut cell_ui = row_ui.new_child(ui_builder);
-                cell_ui.shrink_clip_rect(cell_rect);
+                cell_ui.shrink_clip_rect(outer_rect);
 
                 self.table_delegate.cell_ui(
                     &mut cell_ui,
@@ -1074,16 +1052,23 @@ impl TableSplitScrollDelegate<'_> {
             }
         }
 
-        // Save column lines for later interaction:
-        for col_nr in col_range.clone() {
-            let column = &self.table.columns[col_nr];
-            if column.resizable {
+        let body_y_range = (self.scroll_content_rect.translate(-scroll_offset)).y_range();
+        for col_nr in col_range {
+            // On top of the row fills and the row lines:
+            ui.painter().vline(
+                self.column_gap_x(col_nr).center() - scroll_offset.x,
+                body_y_range,
+                self.table.column_line(col_nr),
+            );
+
+            // Save column lines for later interaction:
+            if self.table.columns[col_nr].resizable {
                 update(
                     &mut self.visible_column_lines,
                     col_nr,
                     ColumnResizer {
                         scroll_offset,
-                        top: *self.header_cell_y.last(),
+                        top: self.scroll_content_rect.top(),
                     },
                 );
             }
@@ -1119,68 +1104,29 @@ impl TableSplitScrollDelegate<'_> {
         }
     }
 
-    /// Paint the line on the edge of the sticky columns, which doesn't scroll.
+    /// Paint the column line between the sticky and the scrolling columns, which doesn't scroll.
     fn paint_sticky_line(&self, ui: &Ui) {
         let num_sticky_cols = self.table.num_sticky_cols;
         if 0 < num_sticky_cols
             && num_sticky_cols < self.table.columns.len()
-            && self.table.has_column_line(num_sticky_cols)
+            && !self.table.columns[num_sticky_cols - 1].resizable
         {
-            let stroke = self.table.style.column_stroke;
-            let x = self.col_cell_x[num_sticky_cols];
-            let rect = Rect::from_x_y_ranges(x..=x + stroke.width, self.table_rect.y_range());
-            paint_left_line(ui.painter(), rect, stroke);
-        }
-    }
-
-    /// Paint the line at the bottom of the header.
-    fn paint_header_line(&self, ui: &Ui) {
-        let painter = ui.painter();
-        let table_rect = self.table_rect;
-
-        if !self.table.headers.is_empty() {
-            // At the bottom of the header, inside it:
-            let header_cell_rect = Rect::from_x_y_ranges(
-                table_rect.x_range(),
-                table_rect.top()..=*self.header_cell_y.last(),
+            ui.painter().vline(
+                self.column_gap_x(num_sticky_cols - 1).center(),
+                self.table_rect.y_range(),
+                self.table.style.column_stroke,
             );
-            paint_bottom_line(painter, header_cell_rect, self.table.style.header_stroke);
         }
     }
-}
 
-/// Paint a line along the inside of the top edge of `rect`.
-fn paint_top_line(painter: &egui::Painter, rect: Rect, stroke: egui::Stroke) {
-    if !stroke.is_empty() {
-        painter.hline(rect.x_range(), rect.top() + 0.5 * stroke.width, stroke);
+    /// Paint the line between the header and the body.
+    fn paint_header_line(&self, ui: &Ui) {
+        if !self.table.headers.is_empty() {
+            let stroke = self.table.style.header_stroke;
+            let y = self.scroll_content_rect.top() - 0.5 * stroke.width;
+            ui.painter().hline(self.table_rect.x_range(), y, stroke);
+        }
     }
-}
-
-/// Paint a line along the inside of the bottom edge of `rect`.
-fn paint_bottom_line(painter: &egui::Painter, rect: Rect, stroke: egui::Stroke) {
-    if !stroke.is_empty() {
-        painter.hline(rect.x_range(), rect.bottom() - 0.5 * stroke.width, stroke);
-    }
-}
-
-/// Paint a line along the inside of the left edge of `rect`.
-fn paint_left_line(painter: &egui::Painter, rect: Rect, stroke: egui::Stroke) {
-    if !stroke.is_empty() {
-        painter.vline(rect.left() + 0.5 * stroke.width, rect.y_range(), stroke);
-    }
-}
-
-/// The content of a cell: the part inside its lines and margin (see [`Table`]).
-fn cell_content_rect(
-    cell_rect: Rect,
-    lines: egui::Vec2,
-    bottom_line: f32,
-    margin: egui::Margin,
-) -> Rect {
-    Rect::from_min_max(
-        cell_rect.min + lines,
-        cell_rect.max - egui::vec2(0.0, bottom_line),
-    ) - margin
 }
 
 impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
@@ -1190,36 +1136,28 @@ impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
             let mut target_rect = ui.clip_rect(); // no scrolling
             let mut target_align = None;
 
+            // The scrolling columns and rows start at `ui.min_rect().min`:
+            let scroll_content_min = self.scroll_content_rect.min;
+            let to_ui = ui.min_rect().min - scroll_content_min;
+
+            // We subtract the sticky size from the min of the target rect, so that when
+            // `scroll_to_rect` aligns the target to the left or top of the view, it ends up
+            // next to the sticky columns or the header, and not behind them.
+            let sticky_size = scroll_content_min - self.full_rect.min;
+
             if let Some((column_range, align)) = &self.table.scroll_to_columns {
-                // Use the first scrollable column as the base, so that offsets start
-                // at 0 for the first non-sticky column — mirroring how row_top_offset
-                // starts at 0 for the first data row.
-                let scrollable_col_cell_x_base = self.col_cell_x[self.table.num_sticky_cols];
-                let x_from_column_nr = |col_nr: usize| -> f32 {
-                    ui.min_rect().left() + (self.col_cell_x[col_nr] - scrollable_col_cell_x_base)
-                };
-
-                let sticky_width = scrollable_col_cell_x_base - self.col_cell_x.first();
-
-                // Subtract sticky_width from the left of the target rect so that when
-                // scroll_to_rect aligns the left of the target to the viewport left, the
-                // actual column lands just right of the sticky columns (not behind them).
-                target_rect.min.x = x_from_column_nr(*column_range.start()) - sticky_width;
-                target_rect.max.x = x_from_column_nr(*column_range.end() + 1);
+                let first = self.col_outer_x[*column_range.start()];
+                let last = self.col_outer_x[*column_range.end()];
+                target_rect.min.x = first.min + to_ui.x - sticky_size.x;
+                target_rect.max.x = last.max + to_ui.x;
                 target_align = target_align.or(*align);
             }
 
             if let Some((row_range, align)) = &self.table.scroll_to_rows {
-                let y_from_row_nr =
-                    |row_nr: u64| -> f32 { ui.min_rect().top() + self.row_cell_top(row_nr) };
-
-                let sticky_height = self.header_cell_y.last() - self.header_cell_y.first();
-
-                // Subtract sticky_height from the top of the target rect so that when
-                // scroll_to_rect aligns the top of the target to the viewport top, the
-                // actual row lands just below the sticky header (not behind it).
-                target_rect.min.y = y_from_row_nr(*row_range.start()) - sticky_height;
-                target_rect.max.y = y_from_row_nr(*row_range.end() + 1);
+                let first = self.row_outer_y(*row_range.start());
+                let last = self.row_outer_y(*row_range.end());
+                target_rect.min.y = first.min + to_ui.y - sticky_size.y;
+                target_rect.max.y = last.max + to_ui.y;
                 target_align = target_align.or(*align);
             }
 
@@ -1257,6 +1195,7 @@ impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
 
             let column_id = column.id_for(col_nr);
             let used_width = column.range.clamp(self.max_column_widths[col_nr]);
+            let gap_x = self.column_gap_x(col_nr);
 
             let column_width = self
                 .state
@@ -1264,7 +1203,7 @@ impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
                 .entry(column_id)
                 .or_insert(column.current);
 
-            let layout_width = *column_width; // Width used when computing col_cell_x
+            let layout_width = *column_width; // Width used when computing col_outer_x
 
             if ui.is_sizing_pass() || column.auto_size_this_frame {
                 // Shrink to fit the widest element in the column:
@@ -1276,15 +1215,8 @@ impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
 
             let column_resize_id = self.id.with(column.id_for(col_nr)).with("resize");
 
-            // In the middle of the space the resize line takes up, left of the next column,
-            // adjusted for any width change since layout:
-            let next_line_width = if col_nr + 1 < self.table.columns.len() {
-                self.table.left_line_width(col_nr + 1)
-            } else {
-                0.0
-            };
-            let mut x = self.col_cell_x[col_nr + 1] + 0.5 * next_line_width - scroll_offset.x
-                + (*column_width - layout_width);
+            // In the middle of its gap, adjusted for any width change since layout:
+            let mut x = gap_x.center() - scroll_offset.x + (*column_width - layout_width);
             let yrange = Rangef::new(*top, table_bottom);
             let line_rect = egui::Rect::from_x_y_ranges(x..=x, yrange)
                 .expand(ui.style().interaction.resize_grab_radius_side);
