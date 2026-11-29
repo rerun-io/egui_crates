@@ -431,6 +431,18 @@ impl Table {
         0 < col_nr && !self.columns[col_nr - 1].resizable
     }
 
+    /// The column line to paint on the left of the cells of a column.
+    ///
+    /// [`egui::Stroke::NONE`] on the edge of the sticky columns,
+    /// where [`TableSplitScrollDelegate::paint_sticky_line`] paints a line that doesn't scroll.
+    fn cell_left_line(&self, col_nr: usize) -> egui::Stroke {
+        if col_nr != self.num_sticky_cols && self.has_column_line(col_nr) {
+            self.style.column_stroke
+        } else {
+            egui::Stroke::NONE
+        }
+    }
+
     /// The width of the line on the left of the column.
     ///
     /// No line before the first column.
@@ -639,7 +651,7 @@ impl Table {
                 egui_ctx: ui.clone(),
             };
             split_scroll.show(ui, &mut delegate);
-            delegate.visible_table_rect()
+            table_rect
         });
 
         state.store(ui, id);
@@ -801,11 +813,6 @@ impl TableSplitScrollDelegate<'_> {
 
                 // The lines take up space inside the cell:
                 let table_style = self.table.style;
-                let left_line = if self.table.has_column_line(start) {
-                    table_style.column_stroke
-                } else {
-                    egui::Stroke::NONE
-                };
                 let bottom_line = if row_nr + 1 == self.table.headers.len() {
                     table_style.header_stroke.width
                 } else {
@@ -836,14 +843,12 @@ impl TableSplitScrollDelegate<'_> {
                 let mut cell_ui = ui.new_child(ui_builder);
                 cell_ui.shrink_clip_rect(clip_rect);
 
-                {
-                    let rect = Rect::from_x_y_ranges(left..=right, y_range);
-                    self.paint_fill(&cell_ui, rect, table_style.header_fill);
-                    if start != self.table.num_sticky_cols {
-                        // The line on the sticky edge is painted in `finish`.
-                        paint_left_line(cell_ui.painter(), rect, left_line);
-                    }
-                }
+                self.paint_fill(&cell_ui, header_cell_rect, table_style.header_fill);
+                paint_left_line(
+                    cell_ui.painter(),
+                    header_cell_rect,
+                    self.table.cell_left_line(start),
+                );
 
                 self.table_delegate.header_cell_ui(
                     &mut cell_ui,
@@ -1006,19 +1011,14 @@ impl TableSplitScrollDelegate<'_> {
                     y_range,
                 )
                 .translate(-scroll_offset);
-                let clip_rect = cell_rect;
 
                 // The lines take up space inside the cell:
                 let table_style = self.table.style;
-                let left_line = if self.table.has_column_line(col_nr) {
-                    table_style.column_stroke
-                } else {
-                    egui::Stroke::NONE
-                };
-                if col_nr != self.table.num_sticky_cols {
-                    // The line on the sticky edge is painted in `finish`.
-                    paint_left_line(row_ui.painter(), clip_rect, left_line);
-                }
+                paint_left_line(
+                    row_ui.painter(),
+                    cell_rect,
+                    self.table.cell_left_line(col_nr),
+                );
                 let top_line = if 0 < row_nr {
                     table_style.row_stroke.width
                 } else {
@@ -1040,7 +1040,7 @@ impl TableSplitScrollDelegate<'_> {
                     ui_builder = ui_builder.sizing_pass();
                 }
                 let mut cell_ui = row_ui.new_child(ui_builder);
-                cell_ui.shrink_clip_rect(clip_rect);
+                cell_ui.shrink_clip_rect(cell_rect);
 
                 self.table_delegate.cell_ui(
                     &mut cell_ui,
@@ -1074,12 +1074,7 @@ impl TableSplitScrollDelegate<'_> {
 }
 
 impl TableSplitScrollDelegate<'_> {
-    /// The visible part of the table, which may be smaller than the viewport.
-    fn visible_table_rect(&self) -> Rect {
-        self.table_rect
-    }
-
-    /// The corner radius of a fill of `rect` inside [`Self::visible_table_rect`].
+    /// The corner radius of a fill of `rect` inside [`Self::table_rect`].
     ///
     /// Rounds the corners of the fill that are at the corners of the table, inside the outline.
     fn fill_corner_radius(&self, rect: Rect, radius: egui::CornerRadius) -> egui::CornerRadius {
@@ -1123,7 +1118,7 @@ impl TableSplitScrollDelegate<'_> {
     /// Paint the line at the bottom of the header.
     fn paint_header_line(&self, ui: &Ui) {
         let painter = ui.painter();
-        let table_rect = self.visible_table_rect();
+        let table_rect = self.table_rect;
 
         if !self.table.headers.is_empty() {
             // At the bottom of the header, inside it:
@@ -1229,7 +1224,7 @@ impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
     fn finish(&mut self, ui: &mut Ui) {
         self.paint_header_line(ui);
         self.paint_sticky_line(ui);
-        let table_bottom = self.visible_table_rect().bottom();
+        let table_bottom = self.table_rect.bottom();
 
         // Paint column resize lines
 
