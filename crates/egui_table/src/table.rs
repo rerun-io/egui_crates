@@ -1097,21 +1097,21 @@ impl TableSplitScrollDelegate<'_> {
 
 /// Paint a line along the inside of the top edge of `rect`.
 fn paint_top_line(painter: &egui::Painter, rect: Rect, stroke: egui::Stroke) {
-    if 0.0 < stroke.width {
+    if !stroke.is_empty() {
         painter.hline(rect.x_range(), rect.top() + 0.5 * stroke.width, stroke);
     }
 }
 
 /// Paint a line along the inside of the bottom edge of `rect`.
 fn paint_bottom_line(painter: &egui::Painter, rect: Rect, stroke: egui::Stroke) {
-    if 0.0 < stroke.width {
+    if !stroke.is_empty() {
         painter.hline(rect.x_range(), rect.bottom() - 0.5 * stroke.width, stroke);
     }
 }
 
 /// Paint a line along the inside of the left edge of `rect`.
 fn paint_left_line(painter: &egui::Painter, rect: Rect, stroke: egui::Stroke) {
-    if 0.0 < stroke.width {
+    if !stroke.is_empty() {
         painter.vline(rect.left() + 0.5 * stroke.width, rect.y_range(), stroke);
     }
 }
