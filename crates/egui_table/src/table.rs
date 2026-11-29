@@ -56,7 +56,7 @@ impl TableState {
 /// Describes one of potentially many header rows.
 ///
 /// Each header row has a fixed height,
-/// which includes the cell margins, but not the lines (see [`Table`]).
+/// which is of the contents only (see [`Table`]).
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct HeaderRow {
     pub height: f32,
@@ -99,13 +99,8 @@ impl HeaderRow {
 /// so the [`Ui`] given to [`TableDelegate::cell_ui`] is already inside the margin.
 ///
 /// ## Sizes
-/// The column widths are of the whole cells:
-/// they include the cell margins and the column lines, and the contents get what is left.
-///
-/// The row heights include the cell margins, but not the row lines and the header line.
-/// Those lines take up extra space between the rows.
-///
-/// This is unlike `egui_extras::Table`, where all sizes are of the contents only.
+/// The column widths and row heights are of the cell contents.
+/// The table adds [`egui::style::TableStyle::cell_margin`] and the lines around them.
 ///
 /// ## Batteries not included
 /// * You need to specify the `Table` size beforehand
@@ -143,6 +138,9 @@ pub struct Table {
     /// Give the row under the mouse pointer [`egui::style::TableStyle::hovered_row_fill`]?
     highlight_hovered_row: bool,
 
+    /// [`egui::style::TableStyle::cell_margin`], set when the table is shown.
+    cell_margin: egui::Margin,
+
     /// The width of [`egui::style::TableStyle::row_stroke`], set when the table is shown.
     row_line_width: f32,
 }
@@ -160,6 +158,7 @@ impl Default for Table {
             scroll_to_rows: None,
             stick_to_bottom: false,
             highlight_hovered_row: false,
+            cell_margin: egui::Margin::ZERO,
             row_line_width: 0.0,
         }
     }
@@ -249,11 +248,11 @@ pub trait TableDelegate {
         row_nr as f32 * self.default_row_height()
     }
 
-    /// Default row height, including the cell margins, but not the row lines (see [`Table`]).
+    /// Default height of the row contents (see [`Table`]).
     ///
     /// This is used by the default implementation of [`Self::row_top_offset`].
     fn default_row_height(&self) -> f32 {
-        20.0
+        17.0
     }
 
     /// Is this row selected?
@@ -402,10 +401,28 @@ impl Table {
         table_delegate: &dyn TableDelegate,
         row_nr: u64,
     ) -> f32 {
-        // Every row except the first has a row line at its top, which takes up space:
+        // Every row has a margin, and every row except the first has a row line at its top:
         let num_row_lines = row_nr.saturating_sub(1);
         table_delegate.row_top_offset(ctx, table_id, row_nr)
+            + row_nr as f32 * self.cell_margin.sum().y
             + num_row_lines as f32 * self.row_line_width
+    }
+
+    /// Does the column have [`egui::style::TableStyle::column_stroke`] on its left?
+    ///
+    /// Not the first column, nor after a resizable column, which has a resize line there.
+    fn has_column_line(&self, col_nr: usize) -> bool {
+        0 < col_nr && !self.columns[col_nr - 1].resizable
+    }
+
+    /// The width the table adds to the contents of a column: its margin and line.
+    fn column_extra_width(&self, table_style: &egui::style::TableStyle, col_nr: usize) -> f32 {
+        let line_width = if self.has_column_line(col_nr) {
+            table_style.column_stroke.width
+        } else {
+            0.0
+        };
+        table_style.cell_margin.sum().x + line_width
     }
 
     /// Which row contains the given y offset (from the top)?
@@ -466,7 +483,9 @@ impl Table {
         table_delegate: &mut dyn TableDelegate,
     ) -> egui::InnerResponse<Rect> {
         self.num_sticky_cols = self.num_sticky_cols.at_most(self.columns.len());
-        self.row_line_width = ui.visuals().table.row_stroke.width;
+        let table_style = ui.visuals().table;
+        self.cell_margin = table_style.cell_margin;
+        self.row_line_width = table_style.row_stroke.width;
         let state = TableState::load(ui, id);
         let is_new = state.is_none();
         let do_full_sizing_pass = is_new;
@@ -491,15 +510,18 @@ impl Table {
             AutoSizeMode::OnParentResize => state.parent_width != Some(parent_width),
         };
         if auto_size {
-            Column::auto_size(&mut self.columns, parent_width);
+            let extra_width: f32 = (0..self.columns.len())
+                .map(|col_nr| self.column_extra_width(&table_style, col_nr))
+                .sum();
+            Column::auto_size(&mut self.columns, parent_width - extra_width);
         }
         state.parent_width = Some(parent_width);
 
         let col_x = {
             let mut x = ui.cursor().min.x;
             let mut col_x = Vec1::with_capacity(x, self.columns.len() + 1);
-            for column in &self.columns {
-                x += column.current;
+            for (col_nr, column) in self.columns.iter().enumerate() {
+                x += self.column_extra_width(&table_style, col_nr) + column.current;
                 col_x.push(x);
             }
             col_x
@@ -509,21 +531,18 @@ impl Table {
             let mut y = ui.cursor().min.y;
             let mut sticky_row_y = Vec1::with_capacity(y, self.headers.len() + 1);
             for header in &self.headers {
-                y += header.height;
+                y += header.height + table_style.cell_margin.sum().y;
                 sticky_row_y.push(y);
             }
             if !self.headers.is_empty() {
                 // The header line at the bottom of the last header row takes up space:
-                *sticky_row_y.last_mut() += ui.visuals().table.header_stroke.width;
+                *sticky_row_y.last_mut() += table_style.header_stroke.width;
             }
             sticky_row_y
         };
 
         let sticky_size = Vec2::new(
-            self.columns[..self.num_sticky_cols]
-                .iter()
-                .map(|c| c.current)
-                .sum(),
+            col_x[self.num_sticky_cols] - col_x.first(),
             header_row_y.last() - header_row_y.first(),
         );
 
@@ -571,10 +590,7 @@ impl Table {
                 fixed_size: sticky_size,
                 scroll_outer_size: (ui.available_size() - sticky_size).at_least(Vec2::ZERO),
                 scroll_content_size: Vec2::new(
-                    self.columns[self.num_sticky_cols..]
-                        .iter()
-                        .map(|c| c.current)
-                        .sum(),
+                    col_x.last() - col_x[self.num_sticky_cols],
                     self.get_row_top_offset(ui, id, table_delegate, self.num_rows),
                 ),
                 stick_to_bottom: self.stick_to_bottom,
@@ -720,7 +736,7 @@ impl TableSplitScrollDelegate<'_> {
                 } else {
                     visible_rect.min.x = visible_rect.min.x.at_least(self.col_x[num_sticky_cols]);
                 }
-                let mut header_rect = Rect::from_x_y_ranges(left..=right, y_range);
+                let header_rect = Rect::from_x_y_ranges(left..=right, y_range);
 
                 if !self.do_full_sizing_pass
                     && !visible_rect.x_range().intersects(header_rect.x_range())
@@ -749,18 +765,9 @@ impl TableSplitScrollDelegate<'_> {
                 let last_column = &self.table.columns[end - 1];
                 let auto_size_this_frame = last_column.auto_size_this_frame; // TODO: correct?
 
-                if auto_size_this_frame {
-                    // Note: we shrink the cell rect when auto-sizing, but not the clip rect! This is to avoid flicker.
-                    header_rect.max.x = header_rect.min.x
-                        + self.table.columns[start..end]
-                            .iter()
-                            .map(|column| column.range.min)
-                            .sum::<f32>();
-                }
-
                 // The lines take up space inside the cell:
                 let table_style = ui.visuals().table;
-                let left_line = if self.has_column_line(start) {
+                let left_line = if self.table.has_column_line(start) {
                     table_style.column_stroke
                 } else {
                     egui::Stroke::NONE
@@ -771,14 +778,18 @@ impl TableSplitScrollDelegate<'_> {
                     0.0
                 };
                 let lines = egui::vec2(left_line.width, 0.0);
-                let cell_margin = table_style.cell_margin;
+                let mut content_rect =
+                    cell_content_rect(header_rect, lines, bottom_line, table_style.cell_margin);
+                if auto_size_this_frame {
+                    // Note: we shrink the contents when auto-sizing, but not the clip rect! This is to avoid flicker.
+                    content_rect.max.x = content_rect.min.x
+                        + self.table.columns[start..end]
+                            .iter()
+                            .map(|column| column.range.min)
+                            .sum::<f32>();
+                }
                 let mut ui_builder = UiBuilder::new()
-                    .max_rect(cell_content_rect(
-                        header_rect,
-                        lines,
-                        bottom_line,
-                        cell_margin,
-                    ))
+                    .max_rect(content_rect)
                     .id_salt(("header", row_nr, group_index))
                     .layout(egui::Layout::left_to_right(egui::Align::Center));
                 if auto_size_this_frame {
@@ -811,7 +822,7 @@ impl TableSplitScrollDelegate<'_> {
                     let col_nr = start;
                     let column = &self.table.columns[start];
                     let width = &mut self.max_column_widths[col_nr];
-                    *width = width.max(cell_ui.min_size().x + cell_margin.sum().x + lines.x);
+                    *width = width.max(cell_ui.min_size().x);
 
                     // Save column lines for later interaction:
                     if column.resizable && visible_rect.x_range().contains(header_rect.right()) {
@@ -863,13 +874,6 @@ impl TableSplitScrollDelegate<'_> {
         body_rect.min.y = body_rect.min.y.at_least(*self.header_row_y.last());
         let hover_rect = Rect::from_x_y_ranges(body_rect.x_range(), row_rect.y_range());
         ctx.rect_contains_pointer(row_ui.layer_id(), hover_rect.intersect(body_rect))
-    }
-
-    /// Does the column have [`egui::style::TableStyle::column_stroke`] on its left?
-    ///
-    /// Not the first column, nor after a resizable column, which has a resize line there.
-    fn has_column_line(&self, col_nr: usize) -> bool {
-        0 < col_nr && !self.table.columns[col_nr - 1].resizable
     }
 
     /// Show the cells of the visible rows in `region_cols`.
@@ -958,18 +962,14 @@ impl TableSplitScrollDelegate<'_> {
 
             for col_nr in col_range.clone() {
                 let column = &self.table.columns[col_nr];
-                let mut cell_rect =
+                let cell_rect =
                     Rect::from_x_y_ranges(self.col_x[col_nr]..=self.col_x[col_nr + 1], y_range)
                         .translate(-scroll_offset);
                 let clip_rect = cell_rect;
-                if column.auto_size_this_frame {
-                    // Note: we shrink the cell rect when auto-sizing, but not the clip rect! This is to avoid flicker.
-                    cell_rect.max.x = cell_rect.min.x + column.range.min;
-                }
 
                 // The lines take up space inside the cell:
                 let table_style = row_ui.visuals().table;
-                let left_line = if self.has_column_line(col_nr) {
+                let left_line = if self.table.has_column_line(col_nr) {
                     table_style.column_stroke
                 } else {
                     egui::Stroke::NONE
@@ -985,9 +985,14 @@ impl TableSplitScrollDelegate<'_> {
                 };
                 let lines = egui::vec2(left_line.width, top_line);
 
-                let cell_margin = table_style.cell_margin;
+                let mut content_rect =
+                    cell_content_rect(cell_rect, lines, 0.0, table_style.cell_margin);
+                if column.auto_size_this_frame {
+                    // Note: we shrink the contents when auto-sizing, but not the clip rect! This is to avoid flicker.
+                    content_rect.max.x = content_rect.min.x + column.range.min;
+                }
                 let mut ui_builder = UiBuilder::new()
-                    .max_rect(cell_content_rect(cell_rect, lines, 0.0, cell_margin))
+                    .max_rect(content_rect)
                     .id_salt((row_nr, col_nr))
                     .layout(egui::Layout::left_to_right(egui::Align::Center));
                 if column.auto_size_this_frame {
@@ -1006,7 +1011,7 @@ impl TableSplitScrollDelegate<'_> {
                 );
 
                 let width = &mut self.max_column_widths[col_nr];
-                *width = width.max(cell_ui.min_size().x + cell_margin.sum().x + lines.x);
+                *width = width.max(cell_ui.min_size().x);
             }
         }
 
@@ -1063,7 +1068,7 @@ impl TableSplitScrollDelegate<'_> {
     /// Paint the line on the edge of the sticky columns, which doesn't scroll.
     fn paint_sticky_line(&self, ui: &Ui) {
         let num_sticky_cols = self.table.num_sticky_cols;
-        if 0 < num_sticky_cols && self.has_column_line(num_sticky_cols) {
+        if 0 < num_sticky_cols && self.table.has_column_line(num_sticky_cols) {
             let stroke = ui.visuals().table.column_stroke;
             let x = self.col_x[num_sticky_cols];
             let rect = Rect::from_x_y_ranges(x..=x + stroke.width, self.table_rect.y_range());
