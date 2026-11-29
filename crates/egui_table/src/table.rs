@@ -27,7 +27,7 @@ pub enum AutoSizeMode {
 
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
 pub struct TableState {
-    // Maps columns ids to their widths.
+    /// The content widths of the columns, by column id (see [`Table`]).
     pub col_widths: IdMap<f32>,
 
     pub parent_width: Option<f32>,
@@ -111,6 +111,10 @@ impl HeaderRow {
 /// The API uses content sizes: the column widths, the header heights,
 /// [`TableDelegate::default_row_height`], and [`TableDelegate::row_top_offset`]
 /// all exclude the margins and the lines, which the table adds around them.
+///
+/// Each column line belongs to the cell on its right, so the last column has no line on its right.
+/// If the last column is resizable, its resize line is on the right edge of the table,
+/// and takes up no space.
 ///
 /// Internally, positions are cell coordinates, i.e. at the outer edge of a cell.
 ///

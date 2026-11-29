@@ -61,6 +61,9 @@ impl Column {
     }
 
     /// Can the user resize this column?
+    ///
+    /// The resize line takes up the space of the column line on the right of the column.
+    /// For the last column, it is on the right edge of the table, and takes up no space.
     #[inline]
     pub fn resizable(mut self, resizable: bool) -> Self {
         self.resizable = resizable;
