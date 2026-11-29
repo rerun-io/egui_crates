@@ -59,6 +59,7 @@ impl TableState {
 /// which is of the contents only (see [`Table`]).
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct HeaderRow {
+    /// Height excluding [`egui::style::TableStyle::cell_margin`] and the header line.
     pub height: f32,
 
     /// If empty, it is ignored.
