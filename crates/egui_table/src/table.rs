@@ -1113,7 +1113,10 @@ impl TableSplitScrollDelegate<'_> {
     /// Paint the line on the edge of the sticky columns, which doesn't scroll.
     fn paint_sticky_line(&self, ui: &Ui) {
         let num_sticky_cols = self.table.num_sticky_cols;
-        if 0 < num_sticky_cols && self.table.has_column_line(num_sticky_cols) {
+        if 0 < num_sticky_cols
+            && num_sticky_cols < self.table.columns.len()
+            && self.table.has_column_line(num_sticky_cols)
+        {
             let stroke = ui.visuals().table.column_stroke;
             let x = self.col_cell_x[num_sticky_cols];
             let rect = Rect::from_x_y_ranges(x..=x + stroke.width, self.table_rect.y_range());
