@@ -56,7 +56,7 @@ impl TableState {
 /// Describes one of potentially many header rows.
 ///
 /// Each header row has a fixed height,
-/// which includes the cell margins and lines (see [`Table`]).
+/// which includes the cell margins, but not the lines (see [`Table`]).
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct HeaderRow {
     pub height: f32,
@@ -99,9 +99,13 @@ impl HeaderRow {
 /// so the [`Ui`] given to [`TableDelegate::cell_ui`] is already inside the margin.
 ///
 /// ## Sizes
-/// The column widths and row heights are of the whole cells:
-/// they include the cell margins and lines, and the contents get what is left.
-/// This is unlike `egui_extras::Table`, where they are of the contents only.
+/// The column widths are of the whole cells:
+/// they include the cell margins and the column lines, and the contents get what is left.
+///
+/// The row heights include the cell margins, but not the row lines and the header line.
+/// Those lines take up extra space between the rows.
+///
+/// This is unlike `egui_extras::Table`, where all sizes are of the contents only.
 ///
 /// ## Batteries not included
 /// * You need to specify the `Table` size beforehand
@@ -138,6 +142,9 @@ pub struct Table {
 
     /// Give the row under the mouse pointer [`egui::style::TableStyle::hovered_row_fill`]?
     highlight_hovered_row: bool,
+
+    /// The width of [`egui::style::TableStyle::row_stroke`], set when the table is shown.
+    row_line_width: f32,
 }
 
 impl Default for Table {
@@ -153,6 +160,7 @@ impl Default for Table {
             scroll_to_rows: None,
             stick_to_bottom: false,
             highlight_hovered_row: false,
+            row_line_width: 0.0,
         }
     }
 }
@@ -241,7 +249,7 @@ pub trait TableDelegate {
         row_nr as f32 * self.default_row_height()
     }
 
-    /// Default row height, including the cell margins and lines (see [`Table`]).
+    /// Default row height, including the cell margins, but not the row lines (see [`Table`]).
     ///
     /// This is used by the default implementation of [`Self::row_top_offset`].
     fn default_row_height(&self) -> f32 {
@@ -387,7 +395,6 @@ impl Table {
     /// The top y coordinate offset of a specific row nr.
     ///
     /// `get_row_top_offset(0)` should always return 0.0.
-    #[expect(clippy::unused_self)] // for uniformity
     fn get_row_top_offset(
         &self,
         ctx: &Context,
@@ -395,7 +402,10 @@ impl Table {
         table_delegate: &dyn TableDelegate,
         row_nr: u64,
     ) -> f32 {
+        // Every row except the first has a row line at its top, which takes up space:
+        let num_row_lines = row_nr.saturating_sub(1);
         table_delegate.row_top_offset(ctx, table_id, row_nr)
+            + num_row_lines as f32 * self.row_line_width
     }
 
     /// Which row contains the given y offset (from the top)?
@@ -456,6 +466,7 @@ impl Table {
         table_delegate: &mut dyn TableDelegate,
     ) -> egui::InnerResponse<Rect> {
         self.num_sticky_cols = self.num_sticky_cols.at_most(self.columns.len());
+        self.row_line_width = ui.visuals().table.row_stroke.width;
         let state = TableState::load(ui, id);
         let is_new = state.is_none();
         let do_full_sizing_pass = is_new;
@@ -501,6 +512,10 @@ impl Table {
                 y += header.height;
                 sticky_row_y.push(y);
             }
+            if !self.headers.is_empty() {
+                // The header line at the bottom of the last header row takes up space:
+                *sticky_row_y.last_mut() += ui.visuals().table.header_stroke.width;
+            }
             sticky_row_y
         };
 
@@ -509,7 +524,7 @@ impl Table {
                 .iter()
                 .map(|c| c.current)
                 .sum(),
-            self.headers.iter().map(|h| h.height).sum(),
+            header_row_y.last() - header_row_y.first(),
         );
 
         let striped = ui.visuals().striped();

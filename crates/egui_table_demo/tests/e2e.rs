@@ -207,3 +207,44 @@ pub fn table_style_scrolled_snapshot() {
     harness.run();
     harness.snapshot("table_style_scrolled");
 }
+
+/// The width of the header line and the row lines takes up space.
+#[test]
+pub fn line_width_takes_up_space() {
+    use egui::{Color32, Stroke};
+
+    /// Records the top of the contents of the last row.
+    struct Delegate {
+        last_row_top: f32,
+    }
+
+    impl egui_table::TableDelegate for Delegate {
+        fn header_cell_ui(&mut self, _ui: &mut egui::Ui, _cell: &egui_table::HeaderCellInfo) {}
+
+        fn cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::CellInfo) {
+            if cell.row_nr == 2 {
+                self.last_row_top = ui.max_rect().top();
+            }
+        }
+    }
+
+    let last_row_top = |line_width: f32| {
+        let ctx = egui::Context::default();
+        let mut delegate = Delegate { last_row_top: 0.0 };
+        let output = ctx.run_ui(Default::default(), |ui| {
+            let table = &mut ui.visuals_mut().table;
+            table.header_stroke = Stroke::new(line_width, Color32::RED);
+            table.row_stroke = Stroke::new(line_width, Color32::RED);
+            egui_table::Table::new()
+                .num_rows(3)
+                .columns(vec![egui_table::Column::new(100.0)])
+                .headers([egui_table::HeaderRow::new(20.0)])
+                .show(ui, &mut delegate);
+        });
+        output.drop_without_applying_deltas();
+        delegate.last_row_top
+    };
+
+    // One header line, and the row lines of the second and last rows:
+    assert_eq!(last_row_top(3.0) - last_row_top(0.0), 9.0);
+}
