@@ -416,6 +416,8 @@ impl Table {
     }
 
     /// The width the table adds to the contents of a column: its margin and line.
+    ///
+    /// Not [`egui::style::TableStyle::outer_stroke`], which is around the whole table, outside its cells.
     fn column_extra_width(&self, table_style: &egui::style::TableStyle, col_nr: usize) -> f32 {
         let line_width = if self.has_column_line(col_nr) {
             table_style.column_stroke.width
