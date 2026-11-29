@@ -4,10 +4,10 @@ use egui::Rangef;
 
 /// A column of a [`crate::Table`].
 ///
-/// The widths are of the cell contents (see [`crate::Table`]).
+/// The widths are inner widths (see [`crate::Table`]).
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 pub struct Column {
-    /// The content width, excluding the cell margins and the column line.
+    /// The inner width, excluding the cell margins.
     pub current: f32,
 
     /// The allowed range of [`Self::current`].
@@ -62,8 +62,8 @@ impl Column {
 
     /// Can the user resize this column?
     ///
-    /// The resize line takes up the space of the column line on the right of the column.
-    /// For the last column, it is on the right edge of the table, and takes up no space.
+    /// The resize line takes the place of the column line between this column and the next.
+    /// After the last column, it is on the right edge of the table, and takes up no space.
     #[inline]
     pub fn resizable(mut self, resizable: bool) -> Self {
         self.resizable = resizable;

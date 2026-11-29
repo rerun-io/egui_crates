@@ -208,13 +208,13 @@ pub fn table_style_scrolled_snapshot() {
     harness.snapshot("table_style_scrolled");
 }
 
-/// The sizes are of the cell contents, and the width of the header line, the row lines,
-/// and the column lines takes up space.
+/// The sizes are inner sizes, and the header line, the row lines, and the column lines
+/// take up space between the cells.
 #[test]
 pub fn line_width_takes_up_space() {
     use egui::{Color32, Stroke};
 
-    /// Records the contents of the cells of the last row.
+    /// Records the inner rects of the cells of the last row.
     struct Delegate {
         last_row: [egui::Rect; 2],
     }
@@ -259,10 +259,10 @@ pub fn line_width_takes_up_space() {
         assert_eq!(rect.size(), size);
     }
 
-    // One header line, and the row lines of the second and last rows:
+    // One header line, and the two row lines above the last row:
     assert_eq!(thick[0].top() - thin[0].top(), 9.0);
 
-    // No line on the left of the first column, and one line between the columns:
+    // No line before the first column, and one line between the columns:
     assert_eq!(thick[0].left(), thin[0].left());
     assert_eq!(thick[1].left() - thin[1].left(), 3.0);
 }
