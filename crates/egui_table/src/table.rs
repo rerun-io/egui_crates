@@ -112,11 +112,24 @@ impl HeaderRow {
 /// [`TableDelegate::default_row_height`], and [`TableDelegate::row_top_offset`]
 /// all exclude the margins and the lines, which the table adds around them.
 ///
-/// Each column line belongs to the cell on its right, so the last column has no line on its right.
-/// If the last column is resizable, its resize line is on the right edge of the table,
-/// and takes up no space.
-///
 /// Internally, positions are cell coordinates, i.e. at the outer edge of a cell.
+///
+/// ## Lines
+/// Each line is inside exactly one cell, so cells never overlap:
+///
+/// * A column line ([`egui::style::TableStyle::column_stroke`]) between two columns
+///   is inside the cells of the column to its **right**, on their left edge.
+/// * After a resizable column, the resize line ([`egui::style::TableStyle::resize_stroke`])
+///   takes the place of the column line, also inside the cells to its right.
+/// * A row line ([`egui::style::TableStyle::row_stroke`]) between two rows of the body
+///   is inside the cells of the row **below** it, on their top edge.
+/// * The header line ([`egui::style::TableStyle::header_stroke`]) between the header rows and the body
+///   is inside the cells of the last **header** row, on their bottom edge.
+/// * No cell has a line on an outer edge of the table: not left of the first column,
+///   right of the last column, above the top row, or below the bottom row.
+///   The outline ([`egui::style::TableStyle::outer_stroke`]) is there instead, outside all cells.
+///   The one exception is the resize line of a resizable last column:
+///   it is painted on the right edge of the table, and takes up no space.
 ///
 /// ## Batteries not included
 /// * You need to specify the `Table` size beforehand
