@@ -72,7 +72,6 @@ tokio = { version = "1.54", features = [
 ] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = "2.5"
-vec1 = { version = "1.12", default-features = false }
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.64"
 web-sys = "0.3.91"
