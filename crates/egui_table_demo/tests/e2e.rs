@@ -78,16 +78,15 @@ pub fn double_click_resize_line_auto_sizes_column() {
     }
 
     impl egui_table::TableDelegate for Delegate {
-        fn header_cell_ui(&mut self, ui: &mut egui::Ui, _cell: &egui_table::HeaderCellInfo) {
-            ui.label("H");
-        }
+        fn header_cell_ui(&mut self, _ui: &mut egui::Ui, _cell: &egui_table::HeaderCellInfo) {}
 
         fn cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::CellInfo) {
-            if self.wide_cell && cell.col_nr == 0 && cell.row_nr == 1 {
-                ui.label("A cell that is much wider than the column");
+            let width = if self.wide_cell && cell.col_nr == 0 && cell.row_nr == 1 {
+                200.0
             } else {
-                ui.label("x");
-            }
+                30.0
+            };
+            ui.allocate_exact_size(egui::vec2(width, 10.0), egui::Sense::hover());
         }
     }
 
@@ -135,11 +134,7 @@ pub fn double_click_resize_line_auto_sizes_column() {
     // Columns don't shrink by themselves when their contents get narrower:
     wide_cell.set(false);
     harness.run();
-    let before = width.get();
-    assert!(
-        150.0 < before,
-        "the wide cell should widen the column, but it is {before}"
-    );
+    assert_eq!(width.get(), 200.0);
 
     harness.hover_at(line_pos.get());
     for _ in 0..2 {
@@ -155,10 +150,10 @@ pub fn double_click_resize_line_auto_sizes_column() {
     }
     harness.run();
 
-    let after = width.get();
-    assert!(
-        after < 50.0,
-        "double-click should shrink the column to fit: {before} -> {after}"
+    assert_eq!(
+        width.get(),
+        30.0,
+        "double-click should shrink the column to fit"
     );
 }
 
@@ -213,15 +208,15 @@ pub fn table_style_scrolled_snapshot() {
     harness.snapshot("table_style_scrolled");
 }
 
-/// The sizes are of the cell contents, and the width of the header line and the row lines
-/// takes up space.
+/// The sizes are of the cell contents, and the width of the header line, the row lines,
+/// and the column lines takes up space.
 #[test]
 pub fn line_width_takes_up_space() {
     use egui::{Color32, Stroke};
 
-    /// Records the contents of the last row.
+    /// Records the contents of the cells of the last row.
     struct Delegate {
-        last_row: egui::Rect,
+        last_row: [egui::Rect; 2],
     }
 
     impl egui_table::TableDelegate for Delegate {
@@ -229,7 +224,7 @@ pub fn line_width_takes_up_space() {
 
         fn cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::CellInfo) {
             if cell.row_nr == 2 {
-                self.last_row = ui.max_rect();
+                self.last_row[cell.col_nr] = ui.max_rect();
             }
         }
     }
@@ -237,7 +232,7 @@ pub fn line_width_takes_up_space() {
     let last_row = |line_width: f32| {
         let ctx = egui::Context::default();
         let mut delegate = Delegate {
-            last_row: egui::Rect::NOTHING,
+            last_row: [egui::Rect::NOTHING; 2],
         };
         // The first frame is a sizing pass:
         for _ in 0..2 {
@@ -245,9 +240,10 @@ pub fn line_width_takes_up_space() {
                 let table = &mut ui.visuals_mut().table;
                 table.header_stroke = Stroke::new(line_width, Color32::RED);
                 table.row_stroke = Stroke::new(line_width, Color32::RED);
+                table.column_stroke = Stroke::new(line_width, Color32::RED);
                 egui_table::Table::new()
                     .num_rows(3)
-                    .columns(vec![egui_table::Column::new(100.0).resizable(false)])
+                    .columns(vec![egui_table::Column::new(100.0).resizable(false); 2])
                     .headers([egui_table::HeaderRow::new(20.0)])
                     .show(ui, &mut delegate);
             });
@@ -256,10 +252,17 @@ pub fn line_width_takes_up_space() {
         delegate.last_row
     };
 
+    let [thin, thick] = [last_row(0.0), last_row(3.0)];
+
     let size = egui::vec2(100.0, 17.0); // The column width and the default row height
-    assert_eq!(last_row(0.0).size(), size);
-    assert_eq!(last_row(3.0).size(), size);
+    for rect in [thin, thick].as_flattened() {
+        assert_eq!(rect.size(), size);
+    }
 
     // One header line, and the row lines of the second and last rows:
-    assert_eq!(last_row(3.0).top() - last_row(0.0).top(), 9.0);
+    assert_eq!(thick[0].top() - thin[0].top(), 9.0);
+
+    // No line on the left of the first column, and one line between the columns:
+    assert_eq!(thick[0].left(), thin[0].left());
+    assert_eq!(thick[1].left() - thin[1].left(), 3.0);
 }
