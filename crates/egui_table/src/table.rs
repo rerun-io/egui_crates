@@ -5,7 +5,7 @@ use std::{
 
 use egui::{
     Align, Context, Id, IdMap, IdSalt, Layout, NumExt as _, Rangef, Rect, Response, Ui, UiBuilder,
-    Vec2, Vec2b,
+    Vec2, Vec2b, emath::GuiRounding as _,
 };
 use vec1::Vec1;
 
@@ -555,28 +555,29 @@ impl Table {
         }
         state.parent_width = Some(parent_width);
 
+        // Rounded to the pixel grid, so fractional sizes don't give blurry lines and cells:
         let col_cell_x = {
             let mut x = ui.cursor().min.x;
-            let mut col_cell_x = Vec1::with_capacity(x, self.columns.len() + 1);
+            let mut col_cell_x = Vec1::with_capacity(x.round_ui(), self.columns.len() + 1);
             for (col_nr, column) in self.columns.iter().enumerate() {
                 x += self.column_extra_width(col_nr) + column.current;
-                col_cell_x.push(x);
+                col_cell_x.push(x.round_ui());
             }
             col_cell_x
         };
 
         let header_cell_y = {
             let mut y = ui.cursor().min.y;
-            let mut sticky_row_y = Vec1::with_capacity(y, self.headers.len() + 1);
-            for header in &self.headers {
+            let mut header_cell_y = Vec1::with_capacity(y.round_ui(), self.headers.len() + 1);
+            for (row_nr, header) in self.headers.iter().enumerate() {
                 y += header.height + self.style.cell_margin.sum().y;
-                sticky_row_y.push(y);
+                if row_nr + 1 == self.headers.len() {
+                    // The header line at the bottom of the last header row takes up space:
+                    y += self.style.header_stroke.width;
+                }
+                header_cell_y.push(y.round_ui());
             }
-            if !self.headers.is_empty() {
-                // The header line at the bottom of the last header row takes up space:
-                *sticky_row_y.last_mut() += self.style.header_stroke.width;
-            }
-            sticky_row_y
+            header_cell_y
         };
 
         let sticky_size = Vec2::new(
