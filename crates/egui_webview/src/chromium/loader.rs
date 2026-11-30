@@ -8,6 +8,10 @@
 //!
 //! The build script writes the stubs, from the functions that CEF's headers declare.
 
+// TODO(tauri-apps/cef-rs#528): remove this file and the stubs from `build.rs` once that PR has
+// landed. The `cef` crate then loads the library itself, with its `load-library` feature:
+// https://github.com/tauri-apps/cef-rs/pull/528
+
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::atomic::{AtomicPtr, Ordering};
