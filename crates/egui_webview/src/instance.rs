@@ -291,7 +291,7 @@ impl WebViewInstance {
             sheet,
             script: _,
         } = &self.style;
-        if *page_style == PageStyle::Browser && sheet.is_none() {
+        if *page_style == PageStyle::EngineDefault && sheet.is_none() {
             return;
         }
         let css = page_style.css(ctx);

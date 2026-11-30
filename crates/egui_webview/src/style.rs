@@ -21,10 +21,15 @@ const LAYER: &str = "egui-webview";
 /// forbids inline styles doesn't get it. On the web, neither does a cross-origin page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PageStyle {
-    /// The browser's defaults, and a white or dark background that follows egui's theme.
+    /// No style: the defaults of the engine that shows the page, with a white or dark
+    /// background that follows egui's theme.
+    ///
+    /// On the web, the engine is the user's browser, so the page also gets the user's settings,
+    /// such as the default font. Natively, the engine is that of the backend, such as Chromium
+    /// for CEF.
     ///
     /// No standard sets the default font, but every major browser uses a 16-pixel serif font.
-    Browser,
+    EngineDefault,
 
     /// egui's style, as [`style_sheet`] translates it. The page follows changes to the style.
     #[default]
@@ -41,7 +46,7 @@ impl PageStyle {
     /// The CSS of this style now, if it has any.
     pub(crate) fn css(&self, ctx: &Context) -> Option<String> {
         match self {
-            Self::Browser => None,
+            Self::EngineDefault => None,
             Self::Egui => Some(style_sheet(ctx)),
             Self::Css(css) => Some(css.clone()),
         }

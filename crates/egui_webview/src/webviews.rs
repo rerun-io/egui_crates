@@ -700,7 +700,7 @@ mod tests {
         let url = Url::parse(&url).unwrap_or_else(|err| panic!("Invalid URL {url:?}: {err}"));
         WebView::new(id())
             .url(&url)
-            .style(&PageStyle::Browser)
+            .style(&PageStyle::EngineDefault)
             .size(vec2(100.0, 100.0))
             .show(ui)
     }

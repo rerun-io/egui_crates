@@ -371,7 +371,7 @@ impl eframe::App for DemoApp {
                         *page_style = if follow {
                             PageStyle::Egui
                         } else {
-                            PageStyle::Browser
+                            PageStyle::EngineDefault
                         };
                         let browsers = windows.iter_mut().map(|(_, browser)| browser);
                         for browser in std::iter::once(&mut *main).chain(browsers) {
