@@ -97,11 +97,6 @@ pub fn find(options: &CefInitOptions, exe: &Path) -> Result<PathBuf, String> {
     if let Some(dir) = candidates.iter().find(|dir| dir.join(LIBRARY).exists()) {
         return Ok(dir.clone());
     }
-    if cfg!(windows) {
-        // On Windows, the CEF library is linked at build time. The process wouldn't run
-        // without it, so Windows found it some other way.
-        return Ok(exe_dir.to_owned());
-    }
     let searched: Vec<String> = candidates
         .iter()
         .map(|dir| dir.display().to_string())

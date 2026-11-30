@@ -1,10 +1,10 @@
-//! Loads `libcef.so` at run time on Linux, so that an app starts without it.
+//! Loads the CEF library at run time on Linux and Windows, so that an app starts without it.
 //!
 //! The `cef` crate calls CEF's C functions (`cef_initialize`, …) by name. `cef-dll-sys` links
-//! `libcef.so` for them, and then the app can't start without the library. So we define these
-//! functions ourselves, as stubs. Each stub jumps to the address in its slot of [`SLOTS`].
-//! [`load`] opens the library and fills the slots with its functions. The linker sees that
-//! nothing needs `libcef.so` anymore and leaves it out of the binary.
+//! `libcef.so` or `libcef.dll` for them, and then the app can't start without the library. So
+//! we define these functions ourselves, as stubs. Each stub jumps to the address in its slot of
+//! [`SLOTS`]. [`load`] opens the library and fills the slots with its functions. The linker sees
+//! that nothing needs the library anymore and leaves it out of the binary.
 //!
 //! The build script writes the stubs, from the functions that CEF's headers declare.
 
@@ -12,9 +12,12 @@ use std::ffi::c_void;
 use std::path::Path;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
+#[cfg(target_os = "linux")]
 use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
+#[cfg(windows)]
+use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
 
-/// `NAMES`, the functions that `libcef.so` exports, and the stub of each one. The stubs are
+/// `NAMES`, the functions that the CEF library exports, and the stub of each one. The stubs are
 /// assembly, which counts as unsafe code.
 #[expect(unsafe_code)]
 mod stubs {
@@ -43,7 +46,22 @@ extern "C" fn not_loaded() -> ! {
     std::process::abort();
 }
 
-/// Loads `libcef.so` from `dir` and points the stubs at its functions.
+/// Opens the CEF library at `path`.
+#[expect(unsafe_code)]
+fn open(path: &Path) -> Result<Library, libloading::Error> {
+    // SAFETY: loading a library runs its initializers. We trust the CEF library that the app
+    // points us at as much as one linked at build time.
+    unsafe {
+        cfg_select! {
+            // `libcef.dll` needs `chrome_elf.dll` from its own folder. With this flag, Windows
+            // looks for it there, and not in the folder of the executable.
+            windows => { Library::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }
+            _ => { Library::open(Some(path), RTLD_NOW | RTLD_LOCAL) }
+        }
+    }
+}
+
+/// Loads the CEF library from `dir` and points the stubs at its functions.
 ///
 /// Call it once, before the first call of a CEF function. The library stays loaded until the
 /// process exits.
@@ -51,11 +69,7 @@ pub fn load(dir: &Path) -> Result<(), String> {
     std::hint::black_box(&raw const egui_webview_cef_stubs);
 
     let path = dir.join(super::install::LIBRARY);
-    // SAFETY: loading a library runs its initializers. We trust the CEF library that the app
-    // points us at as much as one linked at build time.
-    #[expect(unsafe_code)]
-    let library = unsafe { Library::open(Some(&path), RTLD_NOW | RTLD_LOCAL) }
-        .map_err(|err| format!("failed to load {}: {err}", path.display()))?;
+    let library = open(&path).map_err(|err| format!("failed to load {}: {err}", path.display()))?;
 
     let mut missing = 0;
     for (name, slot) in NAMES.iter().zip(&SLOTS) {

@@ -1,5 +1,5 @@
 //! Checks for the build tools that the `cef` feature needs, and writes the stubs that load CEF
-//! at run time on Linux.
+//! at run time on Linux and Windows.
 //!
 //! On Windows and macOS, `cef-dll-sys` builds CEF's C++ wrapper with `CMake` and Ninja. Without
 //! them it fails with an opaque `CMake` error, so we report the missing tool and how to install
@@ -71,8 +71,12 @@ fn main() {
     let is_wasm = env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "wasm32");
     // docs.rs builds with `cef/dox`, which builds nothing.
     let is_docs_rs = env::var_os("DOCS_RS").is_some();
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     // `cef-dll-sys` builds no C++ wrapper on Linux.
-    let is_linux = env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux");
+    let is_linux = target_os == "linux";
+    // Where we load the CEF library ourselves, through stubs. On macOS, the `cef` crate loads
+    // the framework.
+    let has_stubs = is_linux || target_os == "windows";
     if !has_cef || is_wasm {
         return;
     }
@@ -80,7 +84,7 @@ fn main() {
         // There is no CEF to read the function names from, and nothing is linked.
         println!("cargo::rustc-env=EGUI_WEBVIEW_CEF_ARCHIVE=");
         println!("cargo::rustc-env=EGUI_WEBVIEW_CEF_SHA1=");
-        if is_linux {
+        if has_stubs {
             write_out_file(
                 "cef_stubs.rs",
                 "pub const NAMES: [&std::ffi::CStr; 0] = [];\n",
@@ -110,7 +114,7 @@ fn main() {
     };
     let cef_dir = Path::new(&cef_dir);
     export_archive(cef_dir);
-    if is_linux {
+    if has_stubs {
         write_stubs(cef_dir);
     }
 }
@@ -149,11 +153,14 @@ fn write_out_file(name: &str, contents: &str) {
 }
 
 /// Writes `cef_stubs.rs`, which `src/chromium/loader.rs` includes. It defines every function
-/// that `libcef.so` exports as a stub that jumps to the real function.
+/// that the CEF library exports as a stub that jumps to the real function.
 ///
-/// `cef-dll-sys` links `libcef.so`, so a binary would need the library just to start. With the
-/// stubs in the binary, nothing refers to the library anymore, and the linker leaves it out.
-/// We load it with `dlopen` when the first webview needs it.
+/// `cef-dll-sys` links `libcef.so` or `libcef.dll`, so a binary would need the library just to
+/// start. With the stubs in the binary, nothing refers to the library anymore, and the linker
+/// leaves it out. We load it when the first webview needs it.
+///
+/// On Windows, the linker only takes a function from CEF's import library `libcef.lib` if no
+/// object file defines it. Our stubs define all of them, so `libcef.dll` isn't imported.
 fn write_stubs(cef_dir: &Path) {
     // CEF's headers declare the exported functions.
     let include = cef_dir.join("include");
@@ -177,6 +184,8 @@ fn write_stubs(cef_dir: &Path) {
     }
 
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let is_windows = os == "windows";
     let mut source = String::new();
     _ = writeln!(
         source,
@@ -188,18 +197,29 @@ fn write_stubs(cef_dir: &Path) {
     }
     _ = writeln!(source, "];\n");
     _ = writeln!(source, "std::arch::global_asm!(");
-    _ = writeln!(
-        source,
-        "    \".pushsection .text.egui_webview_cef_stubs,\\\"ax\\\",@progbits\","
-    );
+    if is_windows {
+        // COFF has no `.pushsection`. We switch back to `.text` at the end.
+        _ = writeln!(
+            source,
+            "    \".section .text$egui_webview_cef_stubs,\\\"xr\\\"\","
+        );
+    } else {
+        _ = writeln!(
+            source,
+            "    \".pushsection .text.egui_webview_cef_stubs,\\\"ax\\\",@progbits\","
+        );
+    }
     // `loader.rs` refers to this symbol, so that the linker takes the stubs with the loader.
     for symbol in std::iter::once("egui_webview_cef_stubs").chain(names.iter().map(String::as_str))
     {
-        // Hidden, so that the binary doesn't export the stubs. `libcef.so` calls some of its
-        // own exports by name, and would otherwise end up in our stubs.
         _ = writeln!(source, "    \".globl {symbol}\",");
-        _ = writeln!(source, "    \".hidden {symbol}\",");
-        _ = writeln!(source, "    \".type {symbol},@function\",");
+        if !is_windows {
+            // Hidden, so that the binary doesn't export the stubs. `libcef.so` calls some of
+            // its own exports by name, and would otherwise end up in our stubs. An executable
+            // on Windows exports nothing that it doesn't ask for.
+            _ = writeln!(source, "    \".hidden {symbol}\",");
+            _ = writeln!(source, "    \".type {symbol},@function\",");
+        }
         _ = writeln!(source, "    \"{symbol}:\",");
         if symbol == "egui_webview_cef_stubs" {
             continue;
@@ -220,12 +240,16 @@ fn write_stubs(cef_dir: &Path) {
                 _ = writeln!(source, "    \"br x16\",");
             }
             _ => {
-                println!("cargo::error=the `cef` feature doesn't support `{arch}` on Linux");
+                println!("cargo::error=the `cef` feature doesn't support `{arch}` on {os}");
                 return;
             }
         }
     }
-    _ = writeln!(source, "    \".popsection\",");
+    if is_windows {
+        _ = writeln!(source, "    \".text\",");
+    } else {
+        _ = writeln!(source, "    \".popsection\",");
+    }
     _ = writeln!(source, "    slots = sym super::SLOTS,");
     _ = writeln!(source, ");");
 

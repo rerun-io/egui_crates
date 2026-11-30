@@ -124,7 +124,7 @@ The native backends ignore the trust: there the engine keeps every page apart fr
 ## CEF
 
 The [`cef`](https://crates.io/crates/cef) crate downloads CEF (about 1 GB) the first time it is built.
-On Windows and macOS it also builds a small C++ wrapper library, which requires CMake and Ninja; on Linux it needs neither, and loads `libcef.so` at run time.
+On Windows and macOS it also builds a small C++ wrapper library, which requires CMake and Ninja. On Linux it needs neither.
 Set `CEF_PATH` to share one download between projects.
 
 CEF launches its helper processes (renderer, GPU, …) from the app's own executable, so `main` also runs in each of them. That is why `egui_webview::Runtime::new` must run at the start of `main`, before anything but logging: in a helper process, it hands the process over to CEF and exits when the helper is done. In the app's own process, it returns the `Runtime`.
@@ -138,12 +138,11 @@ Creating the `Runtime` is cheap. It starts no engine, process, or thread. CEF it
 ### Shipping an app without CEF
 
 CEF is over 1 GB unpacked, so you may not want it in your installer.
-On Linux and macOS, the app starts without CEF's files, and CEF is loaded when the first webview needs it.
-On Windows, the CEF library is still linked at build time.
+The app starts without CEF's files, and CEF is loaded when the first webview needs it.
 
 * `CefInitOptions::cef_dir` is a folder of your choice for CEF, such as your app's cache folder. CEF for this build goes in `<cef_dir>/<CEF version>/cef_<os>_<arch>`. CEF is also found next to the executable, and where the `cef` crate put it at build time.
 * `egui_webview::cef_status` says whether CEF is there.
-* With the `cef-download` feature, `egui_webview::cef_install` downloads the CEF build that the crate was built with into `cef_dir`, on its own thread. For Linux on x86-64, that is about 330 MB, and 1.5 GB unpacked. Nothing is downloaded unless you call it, so ask the user first.
+* With the `cef-download` feature, `egui_webview::cef_install` downloads the CEF build that the crate was built with into `cef_dir`, on its own thread. For Linux on x86-64, that is about 330 MB, and 1.5 GB unpacked. For Windows on x86-64, it is about 175 MB, and 410 MB unpacked. Nothing is downloaded unless you call it, so ask the user first.
 * `egui_webview::uses_cef` says whether `WebView` and `WebViewInstance::new` use CEF at all. On a platform with a system webview they don't, and `cef_status` alone would report a missing CEF that nothing needs.
 * A `WebView` whose page can't be created because CEF is missing says so in the page's place, offers the download, shows its progress, and shows the page once CEF is there. To show your own UI in its place, turn that off with `WebView::cef_install_ui(false)` and look at `WebViewResponse::error`.
 * `WebViewInstance::new` returns `Error::CefNotInstalled`. Show `egui_webview::cef_install_ui`, which is the UI that `WebView` shows, and create the page once `cef_status` is `CefStatus::Installed`. The `cef_install` example does this.
@@ -186,10 +185,17 @@ cargo build -p egui_webview --features cef-download --example minimal
 CEF_PATH=/nonexistent target/debug/examples/minimal
 ```
 
+In PowerShell on Windows, set the variable for the session, and remove it when you are done:
+
+```powershell
+$env:CEF_PATH = "C:\nonexistent"; target\debug\examples\minimal.exe
+Remove-Item Env:CEF_PATH
+```
+
 Run the binary itself. With `cargo run`, the `CEF_PATH` would also reach the build of the `cef` crate, which would then try to download CEF to `/nonexistent`.
 
 * Click "Download Chromium", or set `EGUI_WEBVIEW_CEF_INSTALL=1` to start the download without a click. The second is a switch of the examples for tests, not of the library.
-* The files land in the examples' cache folder, such as `~/.cache/egui_webview_examples/cef/156.0.26/cef_linux_x86_64` on Linux. Delete `~/.cache/egui_webview_examples` to try again.
+* The files land in the examples' cache folder, such as `~/.cache/egui_webview_examples/cef/156.0.26/cef_linux_x86_64` on Linux, or `%LOCALAPPDATA%\egui_webview_examples\cef\156.0.26\cef_windows_x86_64` on Windows. Delete `egui_webview_examples` to try again.
 * On Linux, `XDG_CACHE_HOME=/tmp/some_folder` moves the cache folder for one run. It moves every cache of the process, so fonts and shaders are cached there again, and the first run starts a bit slower.
 * `CEF_DOWNLOAD_URL=http://127.0.0.1:9` makes the download fail, to see the error and "Try again". The variable replaces CEF's build server with a mirror of your own. Only set it when you run the binary. The `cef` crate reads it at build time too.
 * `cargo test -p egui_webview --features cef-download --lib -- --ignored install` runs the download and install into a temporary folder, without a window.

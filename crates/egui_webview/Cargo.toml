@@ -102,9 +102,11 @@ ureq = { workspace = true, optional = true }
 # carry.
 winit = { workspace = true, optional = true }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-# Loads `libcef.so` at run time.
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+# Loads `libcef.so` or `libcef.dll` at run time.
 libloading = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 # On Linux, winit's scancode conversion (`PhysicalKeyExtScancode`) needs a windowing backend
 # feature such as `x11`.
 winit = { workspace = true, features = ["x11"], optional = true }
