@@ -4,23 +4,23 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 
-use super::{ARCHIVE, ARCHIVE_SHA1, CefStatus, LIBRARY, versioned_dir};
+use super::{ARCHIVE, ARCHIVE_SHA1, CefInstallStatus, LIBRARY, versioned_dir};
 
 /// CEF's build server, which the `cef` crate also downloads from at build time.
 const DOWNLOAD_URL: &str = "https://cef-builds.spotifycdn.com";
 
 /// What [`install`] is doing. `None` until it is called.
 #[expect(clippy::disallowed_types)] // egui's `Mutex` has no `const` constructor.
-static INSTALL: std::sync::Mutex<Option<CefStatus>> = std::sync::Mutex::new(None);
+static INSTALL: std::sync::Mutex<Option<CefInstallStatus>> = std::sync::Mutex::new(None);
 
-fn lock_install() -> std::sync::MutexGuard<'static, Option<CefStatus>> {
+fn lock_install() -> std::sync::MutexGuard<'static, Option<CefInstallStatus>> {
     INSTALL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// What [`install`] is doing, if it was called in this process.
-pub fn status() -> Option<CefStatus> {
+pub fn status() -> Option<CefInstallStatus> {
     lock_install().clone()
 }
 
@@ -31,11 +31,11 @@ pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>) {
         let mut install = lock_install();
         if matches!(
             *install,
-            Some(CefStatus::Installing { .. } | CefStatus::Installed)
+            Some(CefInstallStatus::Installing { .. } | CefInstallStatus::Installed)
         ) {
             return;
         }
-        *install = Some(CefStatus::Installing {
+        *install = Some(CefInstallStatus::Installing {
             downloaded: 0,
             total: None,
         });
@@ -51,14 +51,14 @@ pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>) {
                     log::warn!("egui_webview: failed to install CEF: {err}");
                 }
                 *lock_install() = Some(match result {
-                    Ok(()) => CefStatus::Installed,
-                    Err(err) => CefStatus::InstallFailed(err),
+                    Ok(()) => CefInstallStatus::Installed,
+                    Err(err) => CefInstallStatus::InstallFailed(err),
                 });
                 ctx.request_repaint();
             }
         });
     if let Err(err) = spawned {
-        *lock_install() = Some(CefStatus::InstallFailed(err.to_string()));
+        *lock_install() = Some(CefInstallStatus::InstallFailed(err.to_string()));
         ctx.request_repaint();
     }
 }
@@ -254,7 +254,7 @@ impl<R: Read> Read for Download<'_, R> {
         // Often enough for a smooth progress bar, without a repaint for every packet.
         if self.reported + (1 << 20) <= self.downloaded || read == 0 {
             self.reported = self.downloaded;
-            *super::download::lock_install() = Some(CefStatus::Installing {
+            *super::download::lock_install() = Some(CefInstallStatus::Installing {
                 downloaded: self.downloaded,
                 total: self.total,
             });

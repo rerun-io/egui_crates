@@ -35,7 +35,7 @@ pub const LIBRARY: &str = "libcef.dll";
 /// Whether CEF is on this machine. See [`crate::cef_status`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum CefStatus {
+pub enum CefInstallStatus {
     /// CEF's files weren't found. A webview can't show a page until they are there.
     ///
     /// With the `cef-download` feature, `cef_install` downloads them.
@@ -112,7 +112,7 @@ pub use download::{install, status};
 
 /// Without the `cef-download` feature, nothing installs CEF, so it is there or it isn't.
 #[cfg(not(feature = "cef-download"))]
-pub fn status() -> Option<CefStatus> {
+pub fn status() -> Option<CefInstallStatus> {
     None
 }
 
