@@ -152,6 +152,9 @@ fn write_out_file(name: &str, contents: &str) {
     }
 }
 
+// TODO(tauri-apps/cef-rs#528): remove the stubs once that PR has landed. See
+// `src/chromium/loader.rs`.
+//
 /// Writes `cef_stubs.rs`, which `src/chromium/loader.rs` includes. It defines every function
 /// that the CEF library exports as a stub that jumps to the real function.
 ///
