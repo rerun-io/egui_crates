@@ -627,6 +627,8 @@ struct TableSplitScrollDelegate<'a> {
     do_full_sizing_pass: bool,
 
     /// Give odd rows [`egui::style::TableStyle::stripe_fill`]?
+    ///
+    /// The header counts as row 0, so with a header the first body row is striped.
     striped: bool,
 
     /// The visible part of the space given to the table, including the header.
@@ -793,7 +795,8 @@ impl TableSplitScrollDelegate<'_> {
     fn paint_row_background(&self, row_ui: &Ui, row_nr: u64, row_rect: Rect) {
         let visuals = row_ui.visuals();
         let painter = row_ui.painter();
-        if self.striped && row_nr % 2 == 1 {
+        let has_header = !self.table.headers.is_empty();
+        if self.striped && (u64::from(has_header) + row_nr) % 2 == 1 {
             painter.rect_filled(row_rect, 0.0, visuals.table_stripe_fill());
         }
 
