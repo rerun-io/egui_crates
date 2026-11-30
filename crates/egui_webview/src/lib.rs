@@ -38,9 +38,11 @@
 mod backend;
 #[cfg(cef_backend)]
 mod chromium;
+mod code;
 mod instance;
 mod mailbox;
 mod runtime;
+mod style;
 #[cfg(platform_backend)]
 mod web;
 mod webviews;
@@ -48,8 +50,10 @@ mod webviews;
 pub use backend::{Backend, EmbeddedWidget, PageWidget};
 #[cfg(cef_backend)]
 pub use chromium::{CefInitOptions, CefOptions, CefProcess, run_subprocess as run_cef_subprocess};
+pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse};
 pub use runtime::Runtime;
+pub use style::PageStyle;
 pub use webviews::{WebView, WebViews};
 
 pub use url::{self, Url};

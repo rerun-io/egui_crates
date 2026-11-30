@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use egui::{Context, EmbeddedViewOutput, FocusDirection, Id, Response, Theme, Ui, Vec2};
 
-use crate::{Error, WebViewEvent, WebViewSource};
+use crate::{Error, JavaScript, WebViewEvent, WebViewSource};
 
 /// The half of a page that runs in egui's pass.
 ///
@@ -110,6 +110,13 @@ pub trait Backend: std::fmt::Debug {
     /// The webview calls this when it creates the page, and again whenever egui's theme
     /// changes.
     fn set_theme(&mut self, theme: Theme);
+
+    /// Runs `script` at the start of every document that the page loads from now on, before
+    /// the document's own scripts. It replaces the script of the previous call, and `None`
+    /// only removes that one. The script doesn't run in the current document.
+    ///
+    /// The script only needs to run in the main frame.
+    fn set_document_start_script(&mut self, script: Option<&JavaScript>);
 
     /// Gives the page the keyboard focus, because egui's focus moved to the webview.
     ///
