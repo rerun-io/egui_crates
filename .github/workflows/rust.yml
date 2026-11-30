@@ -154,7 +154,6 @@ jobs:
       - name: Install Playwright
         run: npm ci && npx playwright install --with-deps chromium
 
-      # Playwright builds and serves `examples/browser_test.rs` with Trunk before it runs the tests.
       - name: Run browser tests
         run: npx playwright test
 

@@ -85,7 +85,7 @@ trunk serve --example minimal_instance
 
 ## Browser tests
 
-The tests in `browser_tests/` check the web backend in a real browser. [Playwright](https://playwright.dev) builds and serves `examples/browser_test.rs` with Trunk, and then drives it in Chromium with real keys and clicks:
+The tests in `browser_tests/` check the web backend in a real browser. [Playwright](https://playwright.dev) builds `examples/browser_test.rs` once with Trunk, serves the build with Python 3, and drives it in Chromium with real keys and clicks.
 
 ```sh
 cd crates/egui_webview/browser_tests
