@@ -1,7 +1,7 @@
 //! The app that the browser tests in `browser_tests/` drive with real keys and clicks.
 //!
 //! It shows a page between two buttons. In every pass it reports its state to the tests as
-//! `window.eguiWebviewTest`: see [`App::report`].
+//! `window.eguiWebviewTest`.
 //!
 //! ```sh
 //! cd crates/egui_webview/browser_tests && npm ci && npx playwright test
@@ -114,12 +114,16 @@ impl eframe::App for App {
             Some(id) if id == after.id => "after",
             _ => "elsewhere",
         };
-        #[cfg(target_arch = "wasm32")]
-        if let Err(err) = self.report(egui_focus) {
-            log::error!("Failed to report the state to the tests: {err:?}");
+        cfg_select! {
+            target_arch = "wasm32" => {
+                if let Err(err) = self.report(egui_focus) {
+                    log::error!("Failed to report the state to the tests: {err:?}");
+                }
+            }
+            _ => {
+                ui.label(format!("egui focus: {egui_focus}"));
+            }
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        ui.label(format!("egui focus: {egui_focus}"));
     }
 
     fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
