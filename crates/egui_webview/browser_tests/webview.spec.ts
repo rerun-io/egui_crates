@@ -97,9 +97,12 @@ test("text typed in the page stays in the page", async ({ page }) => {
   const frame = await openApp(page);
   await frame.locator("#a").click();
   await expect(frame.locator("#a")).toBeFocused();
+  await expectState(page, { eguiFocus: "page" });
 
   await page.keyboard.type("hi");
 
   await expect(frame.locator("#a")).toHaveValue("hi");
-  await expectState(page, { eguiText: "" });
+  // Moving focus back makes egui report a pass after both keystrokes.
+  await page.mouse.click(EMPTY_CANVAS.x, EMPTY_CANVAS.y);
+  await expectState(page, { eguiFocus: "elsewhere", eguiText: "" });
 });
