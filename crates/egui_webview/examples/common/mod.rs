@@ -42,7 +42,7 @@ pub fn run(title: &str, create: eframe::AppCreator<'static>) -> eframe::Result {
 #[cfg(all(feature = "cef-download", not(target_arch = "wasm32")))]
 fn install_cef_if_asked(ctx: &egui::Context) {
     if std::env::var_os("EGUI_WEBVIEW_CEF_INSTALL").is_some()
-        && egui_webview::cef_status() == egui_webview::CefStatus::NotInstalled
+        && egui_webview::cef_status() == egui_webview::CefInstallStatus::NotInstalled
     {
         egui_webview::cef_install(ctx);
     }

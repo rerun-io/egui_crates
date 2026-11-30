@@ -14,7 +14,7 @@
 
 mod common;
 
-use egui_webview::{CefStatus, Error, WebViewInstance, WebViewSource};
+use egui_webview::{CefInstallStatus, Error, WebViewInstance, WebViewSource};
 
 struct App {
     source: WebViewSource,
@@ -42,7 +42,8 @@ impl eframe::App for App {
     fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
         if let Some(webview) = &mut self.webview {
             webview.place(ctx, &output.platform_output.embedded_views);
-        } else if self.error.is_none() && egui_webview::cef_status() == CefStatus::Installed {
+        } else if self.error.is_none() && egui_webview::cef_status() == CefInstallStatus::Installed
+        {
             // CEF was there from the start, or the install just finished.
             match WebViewInstance::new_cef(ctx, egui::Id::unique("page"), &self.source) {
                 Ok(webview) => self.webview = Some(webview),

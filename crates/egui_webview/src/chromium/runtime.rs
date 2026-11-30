@@ -23,7 +23,7 @@ use egui::Ui;
 use tempfile::TempDir;
 
 use super::context::Context;
-use super::install::{self, CefStatus};
+use super::install::{self, CefInstallStatus};
 use crate::{Error, Runtime, runtime::Engine};
 
 /// The name of the process message that brings the text of a page's
@@ -97,7 +97,7 @@ pub struct CefInitOptions {
     /// 4. Where the `cef` crate put CEF at build time.
     ///
     /// If CEF is in none of them, creating a webview fails with
-    /// [`Error::CefNotInstalled`], and [`crate::cef_status`] is [`CefStatus::NotInstalled`].
+    /// [`Error::CefNotInstalled`], and [`crate::cef_status`] is [`CefInstallStatus::NotInstalled`].
     pub cef_dir: Option<PathBuf>,
 }
 
@@ -367,10 +367,10 @@ pub fn initialize(ctx: &egui::Context) -> Result<Engine, Error> {
 ///
 /// CEF isn't loaded before the first webview needs it, and the app starts without it. Use
 /// this to ask the user before you call `cef_install`, or to show its progress.
-pub fn status() -> CefStatus {
+pub fn status() -> CefInstallStatus {
     // A running or failed install says more than whether the files are there.
     if let Some(status) = install::status()
-        && status != CefStatus::Installed
+        && status != CefInstallStatus::Installed
     {
         return status;
     }
@@ -380,13 +380,15 @@ pub fn status() -> CefStatus {
         State::Unchecked => &default_options,
         State::Ready { options, .. } => options,
         // CEF was found. If it failed to start, the webview shows why.
-        State::Running { .. } | State::Failed(_) | State::ShutDown => return CefStatus::Installed,
+        State::Running { .. } | State::Failed(_) | State::ShutDown => {
+            return CefInstallStatus::Installed;
+        }
     };
     let found = std::env::current_exe().is_ok_and(|exe| install::find(options, &exe).is_ok());
     if found {
-        CefStatus::Installed
+        CefInstallStatus::Installed
     } else {
-        CefStatus::NotInstalled
+        CefInstallStatus::NotInstalled
     }
 }
 
@@ -399,13 +401,13 @@ pub fn status() -> CefStatus {
 /// Its SHA-1 is checked before anything uses it.
 ///
 /// Follow the install with [`status`]. `ctx` is repainted when the status changes. Once it is
-/// [`CefStatus::Installed`], new webviews work, and a [`crate::WebView`] that was waiting for
+/// [`CefInstallStatus::Installed`], new webviews work, and a [`crate::WebView`] that was waiting for
 /// CEF shows its page.
 ///
 /// Only call this after the user agreed to the download.
 #[cfg(feature = "cef-download")]
 pub fn install(ctx: &egui::Context) {
-    if status() == CefStatus::Installed {
+    if status() == CefInstallStatus::Installed {
         return;
     }
     let cef_dir = match &*lock_state() {

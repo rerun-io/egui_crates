@@ -289,7 +289,7 @@ fn is_cef_missing(err: &Error) -> bool {
 fn cef_is_installed() -> bool {
     cfg_select! {
         cef_backend => {
-            crate::cef_status() == crate::CefStatus::Installed
+            crate::cef_status() == crate::CefInstallStatus::Installed
         }
         _ => { false }
     }
@@ -632,7 +632,7 @@ fn missing_cef_ui(ui: &mut Ui, rect: egui::Rect) {
             .layout(layout),
     );
     ui.add_space((rect.height() * 0.4 - 24.0).max(0.0));
-    if cef_install_ui(&mut ui) == crate::CefStatus::Installed {
+    if cef_install_ui(&mut ui) == crate::CefInstallStatus::Installed {
         // The page is created after this pass.
         ui.spinner();
     }
@@ -663,17 +663,17 @@ fn missing_cef_ui(ui: &mut Ui, rect: egui::Rect) {
 ///
 /// // In `eframe::App::output_hook`. `WebViewInstance::new` fails with
 /// // `Error::CefNotInstalled` until CEF is there.
-/// if self.webview.is_none() && egui_webview::cef_status() == CefStatus::Installed {
+/// if self.webview.is_none() && egui_webview::cef_status() == CefInstallStatus::Installed {
 ///     self.webview = WebViewInstance::new(ctx, id, &source, &embedded_views).ok();
 /// }
 /// ```
 #[cfg(cef_backend)]
-pub fn cef_install_ui(ui: &mut Ui) -> crate::CefStatus {
-    use crate::CefStatus;
+pub fn cef_install_ui(ui: &mut Ui) -> crate::CefInstallStatus {
+    use crate::CefInstallStatus;
 
     let status = crate::cef_status();
     match &status {
-        CefStatus::Installing { downloaded, total } => {
+        CefInstallStatus::Installing { downloaded, total } => {
             const MB: f32 = 1_000_000.0;
             #[expect(clippy::cast_precision_loss)] // Megabytes for a progress text.
             let (downloaded, total) = (
@@ -692,15 +692,15 @@ pub fn cef_install_ui(ui: &mut Ui) -> crate::CefStatus {
                 ui.spinner();
             }
         }
-        CefStatus::InstallFailed(err) => {
+        CefInstallStatus::InstallFailed(err) => {
             ui.colored_label(
                 ui.visuals().error_fg_color,
                 format!("Installing Chromium (CEF) failed: {err}"),
             );
             install_button(ui, "Try again");
         }
-        CefStatus::Installed => {}
-        // `CefStatus` is non-exhaustive for apps, so the fallback arm covers `NotInstalled`.
+        CefInstallStatus::Installed => {}
+        // `CefInstallStatus` is non-exhaustive for apps, so the fallback arm covers `NotInstalled`.
         _ => {
             ui.label("The webview needs Chromium (CEF), which isn't installed.");
             install_button(ui, "Download Chromium");
