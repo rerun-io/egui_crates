@@ -16,10 +16,14 @@ use std::ffi::c_void;
 use std::path::Path;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
-#[cfg(target_os = "linux")]
-use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
-#[cfg(windows)]
-use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
+cfg_select! {
+    windows => {
+        use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
+    }
+    _ => {
+        use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
+    }
+}
 
 /// `NAMES`, the functions that the CEF library exports, and the stub of each one. The stubs are
 /// assembly, which counts as unsafe code.
