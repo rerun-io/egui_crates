@@ -46,7 +46,6 @@ pub fn table_style_snapshot() {
         .with_pixels_per_point(2.0)
         .build_ui(|ui| {
             let table = &mut ui.visuals_mut().table;
-            table.striped = true;
             table.header_fill = Color32::from_rgb(40, 40, 80);
             table.selected_row_fill = Some(Color32::from_rgb(0, 80, 0));
 

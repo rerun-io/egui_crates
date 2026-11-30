@@ -364,16 +364,3 @@ impl TableDemo {
         table.show(ui, self);
     }
 }
-
-/// The table style the demo starts with.
-pub fn demo_table_style() -> egui::style::TableStyle {
-    egui::style::TableStyle {
-        striped: true,
-        ..Default::default()
-    }
-}
-
-/// Use this table style in both the dark and the light theme.
-pub fn set_table_style(ctx: &Context, table_style: egui::style::TableStyle) {
-    ctx.all_styles_mut(|style| style.visuals.table = table_style);
-}
