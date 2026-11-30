@@ -25,9 +25,8 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlCanvasElement, HtmlElement, HtmlIFrameElement, KeyboardEvent, MessageEvent};
 
-use crate::trust::ISOLATED_SANDBOX;
 use crate::{
-    Backend, EmbeddedWidget, Error, JavaScript, PageWidget, WebViewEvent, WebViewSource,
+    Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
     reported_url, warn,
 };
 
@@ -167,6 +166,9 @@ pub struct IframeBackend {
     /// See [`Backend::set_document_start_script`]. Only a [`WebViewSource::Html`] page runs it.
     document_start_script: Option<JavaScript>,
 
+    /// See [`Backend::set_trust`]. The `<iframe>` gets its sandbox from it.
+    trust: PageTrust,
+
     /// The [`FocusEdge`]s before and after the `<iframe>`, in that order.
     focus_edges: [FocusEdge; 2],
 
@@ -290,6 +292,7 @@ impl IframeBackend {
             last_style: None,
             theme: Theme::Light,
             document_start_script: None,
+            trust: PageTrust::default(),
             focus_edges: [before, after],
             focus_left,
             focus_parked,
@@ -366,31 +369,25 @@ impl IframeBackend {
 
 impl Backend for IframeBackend {
     fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-        if let WebViewSource::Url { url, trust } = source {
-            trust.check(&app_origin()?, url)?;
+        if let WebViewSource::Url(url) = source {
+            self.trust.check(url)?;
         }
         self.loaded.set(false);
         // Scripts queued for the previous page must not run in the new one.
         self.pending_scripts.borrow_mut().clear();
         let iframe = &self.iframe;
+        // A change to `sandbox` takes effect at the next navigation, so set it before `srcdoc`
+        // and `src`.
+        match self.trust.sandbox() {
+            Some(sandbox) => iframe.set_attribute("sandbox", sandbox),
+            None => iframe.remove_attribute("sandbox"),
+        }
+        .map_err(js_error)?;
         match source {
             WebViewSource::Html(html) => {
-                // An HTML page is always isolated: with its origin, a `srcdoc` page has the
-                // app's origin, which `UrlTrust::OwnOrigin` refuses too.
-                // A change to `sandbox` takes effect at the next navigation, so set it before
-                // `srcdoc`.
-                iframe
-                    .set_attribute("sandbox", ISOLATED_SANDBOX)
-                    .map_err(js_error)?;
                 iframe.set_srcdoc(&with_prelude(html, self.document_start_script.as_ref()));
             }
-            WebViewSource::Url { url, trust } => {
-                // As for `srcdoc`, set `sandbox` before `src`.
-                match trust.sandbox() {
-                    Some(sandbox) => iframe.set_attribute("sandbox", sandbox),
-                    None => iframe.remove_attribute("sandbox"),
-                }
-                .map_err(js_error)?;
+            WebViewSource::Url(url) => {
                 // `srcdoc` takes precedence over `src`, and removing `srcdoc` navigates to
                 // `src`. Set `src` first, or the `<iframe>` loads its old `src` (`about:blank`
                 // if it had none) and then the URL.
@@ -403,7 +400,7 @@ impl Backend for IframeBackend {
         self.source = source.clone();
         let url = match source {
             WebViewSource::Html(_) => reported_url(HTML_URL),
-            WebViewSource::Url { url, .. } => Some(url.clone()),
+            WebViewSource::Url(url) => Some(url.clone()),
         };
         if let Some(url) = url {
             self.events.borrow_mut().push(WebViewEvent::Loading { url });
@@ -477,6 +474,13 @@ impl Backend for IframeBackend {
             && let WebViewSource::Html(html) = &self.source
         {
             self.iframe.set_srcdoc(&with_prelude(html, script));
+        }
+    }
+
+    fn set_trust(&mut self, trust: PageTrust) {
+        if self.trust != trust {
+            self.trust = trust;
+            warn(self.load(&self.source.clone()));
         }
     }
 
@@ -581,15 +585,6 @@ fn css_pixels_per_point(ctx: &Context, canvas: &web_sys::DomRect) -> f32 {
     } else {
         ctx.zoom_factor()
     }
-}
-
-/// The origin of the app's document.
-fn app_origin() -> Result<String, Error> {
-    web_sys::window()
-        .ok_or_else(|| Error::backend("No window"))?
-        .location()
-        .origin()
-        .map_err(js_error)
 }
 
 /// Runs `script` in the loaded page of `iframe`.

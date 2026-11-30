@@ -8,7 +8,7 @@ use egui::{Context, EmbeddedViewOutput, Id, Sense, Ui, Vec2, ViewportId};
 use crate::instance::show_widget;
 use crate::mailbox::{Command, Mailbox};
 use crate::{
-    Error, PageStyle, PageWidget, Url, UrlTrust, WebViewEvent, WebViewInstance, WebViewResponse,
+    Error, PageStyle, PageTrust, PageWidget, Url, WebViewEvent, WebViewInstance, WebViewResponse,
     WebViewSource, warn,
 };
 
@@ -152,21 +152,27 @@ impl WebViews {
             pages,
         } = self;
 
-        let Some((source, style, was_shown, commands)) = mailbox.with_view_state(id, |state| {
-            let commands = std::mem::take(&mut state.page_command_queue);
-            (
-                state.source.clone(),
-                Arc::clone(&state.style),
-                state.was_shown(pass),
-                commands,
-            )
-        }) else {
+        let Some((source, style, trust, was_shown, commands)) =
+            mailbox.with_view_state(id, |state| {
+                let commands = std::mem::take(&mut state.page_command_queue);
+                (
+                    state.source.clone(),
+                    Arc::clone(&state.style),
+                    state.trust,
+                    state.was_shown(pass),
+                    commands,
+                )
+            })
+        else {
             return;
         };
 
         let mut is_new_page = false;
 
         let page = if let Some(page) = pages.iter_mut().find(|page| page.id == id) {
+            if let Ok(instance) = &mut page.instance {
+                instance.set_trust(trust);
+            }
             if let Some(new) = &source
                 && page.source.as_ref() != Some(new)
             {
@@ -175,7 +181,7 @@ impl WebViews {
                     warn(instance.load(new));
                 } else {
                     is_new_page = true;
-                    page.instance = create_page(create, ctx, id, source.as_deref());
+                    page.instance = create_page(create, ctx, id, source.as_deref(), trust);
                 }
                 page.source = source;
             }
@@ -184,7 +190,7 @@ impl WebViews {
             is_new_page = true;
             pages.push_mut(Page {
                 id,
-                instance: create_page(create, ctx, id, source.as_deref()),
+                instance: create_page(create, ctx, id, source.as_deref(), trust),
                 source,
             })
         };
@@ -241,22 +247,29 @@ impl WebViews {
     }
 }
 
-/// Creates a page. A [`WebView`] without a source gets an empty page.
+/// Creates a page with `trust`. A [`WebView`] without a source gets an empty page.
 fn create_page(
     create: &mut Create,
     ctx: &Context,
     id: Id,
     source: Option<&WebViewSource>,
+    trust: PageTrust,
 ) -> Result<WebViewInstance, String> {
-    create(
-        ctx,
-        id,
-        source.unwrap_or(&WebViewSource::Html(String::new())),
-    )
-    .map_err(|err| {
+    let failed = |err: Error| {
         log::warn!("egui_webview: failed to create the page of {id:?}: {err}");
         err.to_string()
-    })
+    };
+    let empty = WebViewSource::Html(String::new());
+    if trust == PageTrust::default() {
+        return create(ctx, id, source.unwrap_or(&empty)).map_err(failed);
+    }
+    // Load the source only once the page has its trust.
+    let mut instance = create(ctx, id, &empty).map_err(failed)?;
+    instance.set_trust(trust);
+    if let Some(source) = source {
+        instance.load(source).map_err(failed)?;
+    }
+    Ok(instance)
 }
 
 /// A web page, shown with one call:
@@ -286,28 +299,22 @@ fn create_page(
 pub struct WebView<'a> {
     id: Id,
     source: Option<SourceRef<'a>>,
-    url_trust: UrlTrust,
     style: &'a PageStyle,
+    trust: PageTrust,
     size: Option<Vec2>,
 }
 
 /// A [`WebViewSource`] that borrows its content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SourceRef<'a> {
-    Url { url: &'a Url, trust: UrlTrust },
+    Url(&'a Url),
     Html(&'a str),
 }
 
 impl<S: AsRef<WebViewSource>> PartialEq<S> for SourceRef<'_> {
     fn eq(&self, other: &S) -> bool {
         match (self, other.as_ref()) {
-            (
-                Self::Url { url, trust },
-                WebViewSource::Url {
-                    url: other_url,
-                    trust: other_trust,
-                },
-            ) => *url == other_url && trust == other_trust,
+            (Self::Url(a), WebViewSource::Url(b)) => *a == b,
             (Self::Html(a), WebViewSource::Html(b)) => a == b,
             _ => false,
         }
@@ -317,10 +324,7 @@ impl<S: AsRef<WebViewSource>> PartialEq<S> for SourceRef<'_> {
 impl From<SourceRef<'_>> for WebViewSource {
     fn from(val: SourceRef<'_>) -> Self {
         match val {
-            SourceRef::Url { url, trust } => Self::Url {
-                url: url.clone(),
-                trust,
-            },
+            SourceRef::Url(url) => Self::Url(url.clone()),
             SourceRef::Html(html) => Self::Html(html.to_owned()),
         }
     }
@@ -333,34 +337,19 @@ impl<'a> WebView<'a> {
         Self {
             id: id.into(),
             source: None,
-            url_trust: UrlTrust::default(),
             style: &PageStyle::EngineDefault,
+            trust: PageTrust::Isolated,
             size: None,
         }
     }
 
-    /// Shows the page at `url`, with the trust of [`Self::url_trust`].
+    /// Shows the page at `url`.
     ///
     /// The page is loaded when the value you pass changes. It isn't loaded again when the user
     /// navigates somewhere else in the page. Use [`Self::load_url`] for that.
     #[inline]
     pub fn url(mut self, url: &'a Url) -> Self {
-        self.source = Some(SourceRef::Url {
-            url,
-            trust: self.url_trust,
-        });
-        self
-    }
-
-    /// How much the app trusts the page of [`Self::url`]. Default: [`UrlTrust::Isolated`].
-    ///
-    /// The page is loaded again when the trust changes.
-    #[inline]
-    pub fn url_trust(mut self, url_trust: UrlTrust) -> Self {
-        self.url_trust = url_trust;
-        if let Some(SourceRef::Url { trust, .. }) = &mut self.source {
-            *trust = url_trust;
-        }
+        self.source = Some(SourceRef::Url(url));
         self
     }
 
@@ -377,7 +366,7 @@ impl<'a> WebView<'a> {
     #[inline]
     pub fn source(self, source: &'a WebViewSource) -> Self {
         match source {
-            WebViewSource::Url { url, trust } => self.url(url).url_trust(*trust),
+            WebViewSource::Url(url) => self.url(url),
             WebViewSource::Html(html) => self.html(html),
         }
     }
@@ -386,6 +375,15 @@ impl<'a> WebView<'a> {
     #[inline]
     pub fn style(mut self, style: &'a PageStyle) -> Self {
         self.style = style;
+        self
+    }
+
+    /// How much the app trusts the page. Default: [`PageTrust::Isolated`].
+    ///
+    /// On the web, the page loads its current source again when the trust changes.
+    #[inline]
+    pub fn trust(mut self, trust: PageTrust) -> Self {
+        self.trust = trust;
         self
     }
 
@@ -405,8 +403,8 @@ impl<'a> WebView<'a> {
         let Self {
             id,
             source: new_source,
-            url_trust: _,
             style,
+            trust,
             size,
         } = self;
         let size = size.unwrap_or_else(|| ui.available_size());
@@ -428,6 +426,7 @@ impl<'a> WebView<'a> {
             if *state.style != *style {
                 state.style = Arc::new(style.clone());
             }
+            state.trust = trust;
             if !unchanged {
                 state.source = new_source.map(|source| Arc::new(source.into()));
             }
@@ -488,10 +487,9 @@ impl WebView<'_> {
         push_command(ctx, id.into(), Command::Load(source));
     }
 
-    /// Loads the page at `url` in the page of `id`, with the least trust:
-    /// [`UrlTrust::Isolated`].
+    /// Loads the page at `url` in the page of `id`.
     pub fn load_url(ctx: &Context, id: impl Into<Id>, url: Url) {
-        Self::load(ctx, id, WebViewSource::url(url));
+        Self::load(ctx, id, WebViewSource::Url(url));
     }
 
     /// Runs `script` in the page of `id`. See [`WebViewInstance::evaluate_script`].
@@ -623,6 +621,10 @@ mod tests {
 
         fn set_document_start_script(&mut self, _script: Option<&JavaScript>) {}
 
+        fn set_trust(&mut self, trust: PageTrust) {
+            self.log.borrow_mut().push(format!("trust {trust:?}"));
+        }
+
         fn has_focus(&self) -> bool {
             self.focused.get()
         }
@@ -714,29 +716,25 @@ mod tests {
     }
 
     /// What the log says about `source`.
-    fn describe(source: &WebViewSource) -> String {
+    fn describe(source: &WebViewSource) -> &str {
         match source {
-            WebViewSource::Url {
-                url,
-                trust: UrlTrust::Isolated,
-            } => url.to_string(),
-            WebViewSource::Url { url, trust } => format!("{url} with {trust:?}"),
-            WebViewSource::Html(html) => html.clone(),
+            WebViewSource::Url(url) => url.as_str(),
+            WebViewSource::Html(html) => html,
         }
     }
 
     /// Shows the page at `https://{name}.example/`.
     fn show(ui: &mut Ui, name: &str) -> WebViewResponse {
-        show_with_trust(ui, name, UrlTrust::default())
+        show_with_trust(ui, name, PageTrust::default())
     }
 
     /// Shows the page at `https://{name}.example/`, with `trust`.
-    fn show_with_trust(ui: &mut Ui, name: &str, trust: UrlTrust) -> WebViewResponse {
+    fn show_with_trust(ui: &mut Ui, name: &str, trust: PageTrust) -> WebViewResponse {
         let url = format!("https://{name}.example/");
         let url = Url::parse(&url).unwrap_or_else(|err| panic!("Invalid URL {url:?}: {err}"));
         WebView::new(id())
             .url(&url)
-            .url_trust(trust)
+            .trust(trust)
             .size(vec2(100.0, 100.0))
             .show(ui)
     }
@@ -761,25 +759,34 @@ mod tests {
     }
 
     #[test]
-    fn a_page_is_loaded_again_when_its_trust_changes() {
+    fn a_trusted_page_loads_its_source_only_once_it_has_its_trust() {
         let mut harness = Harness::new(false);
         harness.frame(vec![], |ui| {
-            show_with_trust(ui, "a", UrlTrust::OwnOrigin);
+            show_with_trust(ui, "a", PageTrust::Full);
         });
         assert_eq!(
             harness.log(),
-            ["create https://a.example/ with OwnOrigin", "place"]
+            ["create ", "trust Full", "load https://a.example/", "place"]
         );
+    }
 
-        harness.frame(vec![], |ui| {
-            show_with_trust(ui, "a", UrlTrust::OwnOrigin);
-        });
-        assert_eq!(harness.log(), ["place"]);
-
+    #[test]
+    fn a_page_gets_a_new_trust_without_being_created_again() {
+        let mut harness = Harness::new(false);
         harness.frame(vec![], |ui| {
             show(ui, "a");
         });
-        assert_eq!(harness.log(), ["load https://a.example/", "place"]);
+        harness.log();
+
+        harness.frame(vec![], |ui| {
+            show_with_trust(ui, "a", PageTrust::OwnOrigin);
+        });
+        assert_eq!(harness.log(), ["trust OwnOrigin", "place"]);
+
+        harness.frame(vec![], |ui| {
+            show_with_trust(ui, "a", PageTrust::OwnOrigin);
+        });
+        assert_eq!(harness.log(), ["place"]);
     }
 
     #[test]

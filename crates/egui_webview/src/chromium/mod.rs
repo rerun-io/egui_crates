@@ -36,7 +36,7 @@ use egui::{
     Vec2, ViewportId, pos2,
 };
 
-use crate::{Backend, Error, JavaScript, PageWidget, WebViewEvent, WebViewSource};
+use crate::{Backend, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource};
 use context::Context;
 use handlers::MenuItem;
 
@@ -502,6 +502,10 @@ impl Backend for CefBackend {
         self.context.state.lock().document_start_script = script.cloned();
     }
 
+    fn set_trust(&mut self, _trust: PageTrust) {
+        // CEF keeps every page in a process apart from the app.
+    }
+
     fn set_theme(&mut self, theme: Theme) {
         // A windowless browser ignores CEF's color scheme setting, so emulate the media feature
         // through DevTools instead. The emulation stays when the page navigates.
@@ -644,7 +648,7 @@ fn source_url(source: &WebViewSource) -> String {
     use base64::Engine as _;
 
     match source {
-        WebViewSource::Url { url, .. } => url.as_str().to_owned(),
+        WebViewSource::Url(url) => url.as_str().to_owned(),
         WebViewSource::Html(html) => {
             let mut url = String::from("data:text/html;charset=utf-8;base64,");
             base64::engine::general_purpose::STANDARD.encode_string(html, &mut url);
@@ -706,7 +710,7 @@ mod tests {
     #[test]
     fn source_urls() -> Result<(), crate::url::ParseError> {
         let url = "https://example.com/a?c=d";
-        assert_eq!(source_url(&WebViewSource::url(url.parse()?)), url);
+        assert_eq!(source_url(&WebViewSource::Url(url.parse()?)), url);
         assert_eq!(
             source_url(&WebViewSource::Html("<a>é%#".to_owned())),
             "data:text/html;charset=utf-8;base64,PGE+w6klIw=="

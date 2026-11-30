@@ -55,7 +55,7 @@ pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse};
 pub use runtime::Runtime;
 pub use style::PageStyle;
-pub use trust::UrlTrust;
+pub use trust::PageTrust;
 pub use webviews::{WebView, WebViews};
 
 pub use url::{self, Url};
@@ -75,37 +75,23 @@ pub enum WebViewSource {
     /// An HTML document, given as its source text.
     Html(String),
 
-    /// The page at a URL.
-    Url {
-        /// The URL of the page.
-        url: Url,
-
-        /// How much the app trusts the page. Only the web backend uses it.
-        trust: UrlTrust,
-    },
+    /// The URL of a page.
+    Url(Url),
 }
 
 impl WebViewSource {
-    /// The page at `url`, with the least trust: [`UrlTrust::Isolated`].
-    pub fn url(url: Url) -> Self {
-        Self::Url {
-            url,
-            trust: UrlTrust::default(),
-        }
-    }
-
     /// Returns the HTML source if this is [`Self::Html`].
     pub fn html(&self) -> Option<&str> {
         match self {
             Self::Html(html) => Some(html),
-            Self::Url { .. } => None,
+            Self::Url(_) => None,
         }
     }
 }
 
 impl From<Url> for WebViewSource {
     fn from(url: Url) -> Self {
-        Self::url(url)
+        Self::Url(url)
     }
 }
 
@@ -181,19 +167,9 @@ pub enum Error {
     /// The backend reported an error.
     Backend(Box<dyn std::error::Error + Send + Sync>),
 
-    /// On the web, only a page with [`UrlTrust::Full`] can be loaded from a URL that is
+    /// On the web, only a page with [`PageTrust::Full`] can be loaded from a URL that is
     /// neither `http` nor `https`.
     UnsupportedScheme {
-        /// The URL that wasn't loaded.
-        url: Url,
-    },
-
-    /// On the web, a page with [`UrlTrust::OwnOrigin`] can't be loaded from the app's own
-    /// origin, because it could remove its sandbox and then control the app.
-    ///
-    /// Load the URL with [`UrlTrust::Isolated`] to keep the page apart from the app, or with
-    /// [`UrlTrust::Full`] if the app trusts the page.
-    SameOriginAsApp {
         /// The URL that wasn't loaded.
         url: Url,
     },
@@ -219,10 +195,6 @@ impl std::fmt::Display for Error {
             Self::UnsupportedScheme { url } => {
                 write!(f, "Only http and https URLs can be loaded: {url}")
             }
-            Self::SameOriginAsApp { url } => write!(
-                f,
-                "Refused to load a page from the app's own origin, where it could control the app: {url}"
-            ),
         }
     }
 }
@@ -230,10 +202,7 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::NoRuntime
-            | Self::Unsupported
-            | Self::UnsupportedScheme { .. }
-            | Self::SameOriginAsApp { .. } => None,
+            Self::NoRuntime | Self::Unsupported | Self::UnsupportedScheme { .. } => None,
             Self::Backend(err) => Some(err.as_ref()),
         }
     }

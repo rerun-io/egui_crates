@@ -6,7 +6,8 @@ use egui::{
 };
 
 use crate::{
-    Backend, Css, Error, JavaScript, PageStyle, PageWidget, Url, WebViewEvent, WebViewSource,
+    Backend, Css, Error, JavaScript, PageStyle, PageTrust, PageWidget, Url, WebViewEvent,
+    WebViewSource,
 };
 
 /// A web page shown as an egui widget.
@@ -37,6 +38,9 @@ pub struct WebViewInstance {
 
     /// See [`Self::set_page_style`].
     style: StyleState,
+
+    /// See [`Self::set_trust`].
+    trust: PageTrust,
 }
 
 /// The [`PageStyle`] of a page, and what the page was last given of it.
@@ -264,6 +268,7 @@ impl WebViewInstance {
             page_focused: false,
             theme: None,
             style: StyleState::default(),
+            trust: PageTrust::default(),
         }
     }
 
@@ -285,6 +290,23 @@ impl WebViewInstance {
     /// See [`Self::set_page_style`].
     pub fn page_style(&self) -> &PageStyle {
         &self.style.page_style
+    }
+
+    /// Sets how much the app trusts the page. The default is [`PageTrust::Isolated`].
+    ///
+    /// On the web, the page loads its current source again, with the new trust. To load a
+    /// source only with the new trust, create the webview with an empty
+    /// [`WebViewSource::Html`], set the trust, and then [`Self::load`] the source.
+    pub fn set_trust(&mut self, trust: PageTrust) {
+        if self.trust != trust {
+            self.trust = trust;
+            self.backend.set_trust(trust);
+        }
+    }
+
+    /// See [`Self::set_trust`].
+    pub fn trust(&self) -> PageTrust {
+        self.trust
     }
 
     fn update_style_sheet(&mut self, ctx: &Context) {
@@ -355,12 +377,12 @@ impl WebViewInstance {
         self.backend.load(source)
     }
 
-    /// Loads the page at `url`, with the least trust: [`crate::UrlTrust::Isolated`].
+    /// Loads the page at `url`.
     ///
     /// # Errors
     /// See [`Self::load`].
     pub fn load_url(&mut self, url: Url) -> Result<(), Error> {
-        self.load(&WebViewSource::url(url))
+        self.load(&WebViewSource::Url(url))
     }
 
     /// Runs `script` in the page.

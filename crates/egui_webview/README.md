@@ -101,17 +101,16 @@ So pages that follow the OS theme, such as ones built with Pico CSS or Tailwind'
 ## Trust on the web
 
 On the web, a page is an `<iframe>` in the app's own document, so the browser has to keep it apart from the app.
-A page given as HTML always runs in a sandbox, with an origin of its own.
-For a page from a URL, `UrlTrust` says how much the app trusts it:
+`PageTrust` says how much the app trusts a page, whether it comes from a URL or from HTML:
 
-* `UrlTrust::Isolated` (the default): the same sandbox as for HTML. The page has no cookies and no storage, so a user can't sign in to it. Use it for a URL from anywhere, such as one a user typed.
-* `UrlTrust::OwnOrigin`: the same sandbox, but the page keeps the origin of its URL, with its cookies and storage. A URL with the app's own origin is refused.
-* `UrlTrust::Full`: no sandbox. Only use it for a URL that the app chose itself.
+* `PageTrust::Isolated` (the default): a sandbox with an origin of its own. The page has no cookies and no storage, so a user can't sign in to it. Use it for a page from anywhere, such as a URL a user typed.
+* `PageTrust::OwnOrigin`: the same sandbox, but the page keeps the origin of its URL, with its cookies and storage. A page with the app's origin, which includes HTML, can remove the sandbox.
+* `PageTrust::Full`: no sandbox. Only use it for a page that the app chose itself.
 
 ```rust,ignore
 let response = egui_webview::WebView::new(egui::Id::unique("dashboard"))
     .url(&url)
-    .url_trust(egui_webview::UrlTrust::OwnOrigin)
+    .trust(egui_webview::PageTrust::OwnOrigin)
     .show(ui);
 ```
 
