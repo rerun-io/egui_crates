@@ -20,17 +20,14 @@ const ARCHIVE: &str = env!("EGUI_WEBVIEW_CEF_ARCHIVE");
 #[cfg(feature = "cef-download")]
 const ARCHIVE_SHA1: &str = env!("EGUI_WEBVIEW_CEF_SHA1");
 
-/// The file in the folder with CEF's files that tells us CEF is there.
-#[cfg(target_os = "macos")]
-pub const LIBRARY: &str = "Chromium Embedded Framework.framework/Chromium Embedded Framework";
-
-/// The file in the folder with CEF's files that tells us CEF is there.
-#[cfg(target_os = "linux")]
-pub const LIBRARY: &str = "libcef.so";
-
-/// The file in the folder with CEF's files that tells us CEF is there.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub const LIBRARY: &str = "libcef.dll";
+/// The CEF library, as a path inside the CEF folder. A folder that has this file has CEF.
+pub const LIBRARY: &str = if cfg!(target_os = "macos") {
+    "Chromium Embedded Framework.framework/Chromium Embedded Framework"
+} else if cfg!(target_os = "linux") {
+    "libcef.so"
+} else {
+    "libcef.dll"
+};
 
 /// Whether CEF is on this machine. See [`crate::cef_status`].
 #[derive(Clone, Debug, PartialEq, Eq)]
