@@ -626,7 +626,7 @@ struct TableSplitScrollDelegate<'a> {
 
     do_full_sizing_pass: bool,
 
-    /// Give every other row [`egui::style::TableStyle::stripe_fill`]?
+    /// Give odd rows [`egui::style::TableStyle::stripe_fill`]?
     striped: bool,
 
     /// The visible part of the space given to the table, including the header.
