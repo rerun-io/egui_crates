@@ -69,6 +69,8 @@ test("Tab and Shift-Tab move the focus through egui and the page", async ({ page
   await page.keyboard.press("Shift+Tab");
   await expectState(page, { eguiFocus: "before" });
   await expect(frame.owner()).not.toBeFocused();
+
+  await tabToElement("Tab", elements[0]);
 });
 
 test("a click moves the focus to the page, and a click on egui takes it back", async ({ page }) => {
