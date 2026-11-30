@@ -98,8 +98,6 @@ pub struct CefInitOptions {
     ///
     /// If CEF is in none of them, creating a webview fails with
     /// [`Error::CefNotInstalled`], and [`crate::cef_status`] is [`CefStatus::NotInstalled`].
-    ///
-    /// Windows ignores this. There, the CEF library is linked at build time.
     pub cef_dir: Option<PathBuf>,
 }
 
@@ -289,10 +287,8 @@ fn load_library(options: &CefInitOptions) -> Result<&'static Path, StartError> {
     let exe = std::env::current_exe().map_err(|err| err.to_string())?;
     let dir = install::find(options, &exe).map_err(StartError::NotInstalled)?;
     cfg_select! {
-        target_os = "linux" => { super::loader::load(&dir)?; }
         target_os = "macos" => { load_framework(&dir)?; }
-        // On Windows, the CEF library is linked at build time.
-        _ => {}
+        _ => { super::loader::load(&dir)?; }
     }
     _ = cef::api_hash(sys::CEF_API_VERSION_LAST, 0);
     Ok(CEF_DIR.get_or_init(|| dir))
@@ -399,7 +395,8 @@ pub fn status() -> CefStatus {
 ///
 /// The download is the archive of the CEF build that this crate was built with, from CEF's
 /// build server, or from `CEF_DOWNLOAD_URL` if that is set. For Linux on x86-64, it is about
-/// 330 MB, and 1.5 GB unpacked. Its SHA-1 is checked before anything uses it.
+/// 330 MB, and 1.5 GB unpacked. For Windows on x86-64, it is about 175 MB, and 410 MB unpacked.
+/// Its SHA-1 is checked before anything uses it.
 ///
 /// Follow the install with [`status`]. `ctx` is repainted when the status changes. Once it is
 /// [`CefStatus::Installed`], new webviews work, and a [`crate::WebView`] that was waiting for
