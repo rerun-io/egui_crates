@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use egui::{Context, EmbeddedViewOutput, FocusDirection, Id, Response, Theme, Ui, Vec2};
 
-use crate::{Error, JavaScript, WebViewEvent, WebViewSource};
+use crate::{Error, JavaScript, PageTrust, WebViewEvent, WebViewSource};
 
 /// The half of a page that runs in egui's pass.
 ///
@@ -117,6 +117,13 @@ pub trait Backend: std::fmt::Debug {
     ///
     /// The script only needs to run in the main frame.
     fn set_document_start_script(&mut self, script: Option<&JavaScript>);
+
+    /// Sets how much the app trusts the page. A backend that keeps every page apart from the
+    /// app ignores it.
+    ///
+    /// A backend that uses the trust loads the current source again with the new trust, and
+    /// every later source with it too.
+    fn set_trust(&mut self, trust: PageTrust);
 
     /// Gives the page the keyboard focus, because egui's focus moved to the webview.
     ///
