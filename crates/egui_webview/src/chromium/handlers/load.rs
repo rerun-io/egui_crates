@@ -10,7 +10,7 @@ use cef::{
 };
 
 use crate::chromium::context::Context;
-use crate::{Url, WebViewEvent, reported_url};
+use crate::{JavaScript, Url, WebViewEvent, reported_url};
 
 wrap_load_handler! {
     pub struct EguiLoadHandler {
@@ -31,7 +31,7 @@ wrap_load_handler! {
             // The state must not stay locked across the call into CEF.
             let script = self.context.state.lock().document_start_script.clone();
             if let Some(frame) = &frame
-                && let Some(script) = script
+                && let Some(JavaScript(script)) = script
             {
                 frame.execute_java_script(Some(&script.as_str().into()), None, 0);
             }

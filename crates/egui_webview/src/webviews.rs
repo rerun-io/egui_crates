@@ -525,7 +525,7 @@ mod tests {
     use egui::{FocusDirection, vec2};
 
     use super::*;
-    use crate::{Backend, EmbeddedWidget};
+    use crate::{Backend, EmbeddedWidget, JavaScript};
 
     type Log = Rc<RefCell<Vec<String>>>;
 
@@ -593,7 +593,7 @@ mod tests {
 
         fn set_theme(&mut self, _theme: egui::Theme) {}
 
-        fn set_document_start_script(&mut self, _script: Option<&str>) {}
+        fn set_document_start_script(&mut self, _script: Option<&JavaScript>) {}
 
         fn has_focus(&self) -> bool {
             self.focused.get()

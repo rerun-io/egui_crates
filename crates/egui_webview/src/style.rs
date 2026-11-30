@@ -1,8 +1,10 @@
 //! Gives pages egui's look where they set no style of their own.
 
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
 use egui::{Color32, Context, FontDefinitions, FontFamily, FontId, Style, TextStyle};
+
+use crate::{Css, JavaScript};
 
 /// The id of the `<style>` element that holds the [`PageStyle`].
 const ELEMENT_ID: &str = "egui-webview-style";
@@ -21,52 +23,47 @@ const LAYER: &str = "egui-webview";
 /// forbids inline styles doesn't get it. On the web, neither does a cross-origin page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum PageStyle {
-    /// No style: the defaults of the engine that shows the page, with a white or dark
-    /// background that follows egui's theme.
-    ///
-    /// On the web, the engine is the user's browser, so the page also gets the user's settings,
-    /// such as the default font. Natively, the engine is that of the backend, such as Chromium
-    /// for CEF.
-    ///
-    /// No standard sets the default font, but every major browser uses a 16-pixel serif font.
+    /// The defaults of the engine: the user's browser on the web, and the backend's engine
+    /// natively. The background follows egui's theme.
     #[default]
     EngineDefault,
 
-    /// egui's style, as [`style_sheet`] translates it. The page follows changes to the style.
+    /// egui's global style: the background, text, link and selection colors, and the font
+    /// families and sizes of [`TextStyle::Body`] and [`TextStyle::Monospace`]. The page follows
+    /// changes to the style.
+    ///
+    /// One ui point is one CSS pixel, since pages zoom together with egui.
+    ///
+    /// The page gets the names of egui's fonts, not the fonts themselves. So it only shows
+    /// a font that is installed on the system, and that the engine lets pages use. Otherwise it
+    /// falls back to the system's default font.
     Egui,
 
     /// This CSS.
     ///
-    /// Start from [`style_sheet`] to extend egui's style. The page doesn't follow changes to
-    /// egui's style then, unless you set the new CSS.
-    Css(String),
+    /// Start from `PageStyle::Egui.css(ctx)` to extend egui's style. The page doesn't follow
+    /// changes to egui's style then, unless you set the new CSS.
+    Custom(Css),
 }
 
 impl PageStyle {
     /// The CSS of this style now, if it has any.
-    pub(crate) fn css(&self, ctx: &Context) -> Option<String> {
+    pub fn css(&self, ctx: &Context) -> Option<Css> {
         match self {
             Self::EngineDefault => None,
-            Self::Egui => Some(style_sheet(ctx)),
-            Self::Css(css) => Some(css.clone()),
+            Self::Egui => {
+                let style = ctx.global_style();
+                Some(Css(
+                    ctx.fonts(|fonts| style_sheet(&style, fonts.definitions()))
+                ))
+            }
+            Self::Custom(css) => Some(css.clone()),
         }
     }
 }
 
-/// The global style of `ctx` as CSS: the background, text, link and selection colors, and the
-/// font families and sizes of [`TextStyle::Body`] and [`TextStyle::Monospace`].
-///
-/// One ui point is one CSS pixel, since pages zoom together with egui.
-///
-/// The page gets the names of egui's fonts, not the fonts themselves. So it only shows
-/// a font that is installed on the system, and that the engine lets pages use. Otherwise it
-/// falls back to the system's default font.
-pub fn style_sheet(ctx: &Context) -> String {
-    let style = ctx.global_style();
-    ctx.fonts(|fonts| style_sheet_of(&style, fonts.definitions()))
-}
-
-fn style_sheet_of(style: &Style, fonts: &FontDefinitions) -> String {
+/// The CSS of [`PageStyle::Egui`].
+fn style_sheet(style: &Style, fonts: &FontDefinitions) -> String {
     let visuals = &style.visuals;
     let body = style.text_styles.get(&TextStyle::Body);
     let monospace = style.text_styles.get(&TextStyle::Monospace);
@@ -86,8 +83,8 @@ fn style_sheet_of(style: &Style, fonts: &FontDefinitions) -> String {
         writeln!(
             css,
             "@font-face {{ font-family: {}; src: local({}); }}",
-            css_string(&local_alias(name)),
-            css_string(name),
+            CssString(&local_alias(name)),
+            CssString(name),
         )
         .ok();
     }
@@ -153,8 +150,8 @@ fn write_font(css: &mut String, indent: &str, fonts: &FontDefinitions, font: &Fo
         write!(
             css,
             "{}, {}, ",
-            css_string(&local_alias(name)),
-            css_string(name)
+            CssString(&local_alias(name)),
+            CssString(name)
         )
         .ok();
     }
@@ -170,46 +167,43 @@ fn color(color: Color32) -> String {
     color.to_hex()
 }
 
-/// `text` as a CSS string.
-fn css_string(text: &str) -> String {
-    let mut string = String::with_capacity(text.len() + 2);
-    string.push('"');
-    for c in text.chars() {
-        match c {
-            '"' | '\\' => {
-                string.push('\\');
-                string.push(c);
+/// Displays a text as a CSS string.
+struct CssString<'a>(&'a str);
+
+impl fmt::Display for CssString<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_char('"')?;
+        for c in self.0.chars() {
+            match c {
+                '"' | '\\' => write!(f, "\\{c}")?,
+                // A CSS string can't span lines, and the escape of a code point ends with a space.
+                c if c.is_control() => write!(f, "\\{:x} ", u32::from(c))?,
+                c => f.write_char(c)?,
             }
-            // A CSS string can't span lines, and the escape of a code point ends with a space.
-            c if c.is_control() => {
-                write!(string, "\\{:x} ", u32::from(c)).ok();
-            }
-            c => string.push(c),
         }
+        f.write_char('"')
     }
-    string.push('"');
-    string
 }
 
-/// `text` as a `JavaScript` string literal, which is also safe inside a `<script>` element.
-fn js_string(text: &str) -> String {
-    let mut string = String::with_capacity(text.len() + 2);
-    string.push('"');
-    for c in text.chars() {
-        match c {
-            '"' | '\\' => {
-                string.push('\\');
-                string.push(c);
+/// Displays a text as a `JavaScript` string literal, which is also safe inside a `<script>`
+/// element.
+struct JsString<'a>(&'a str);
+
+impl fmt::Display for JsString<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_char('"')?;
+        for c in self.0.chars() {
+            match c {
+                '"' | '\\' => write!(f, "\\{c}")?,
+                // `<` could end a `<script>` element, and the separators end a line in JavaScript.
+                c if matches!(c, '<' | '\u{2028}' | '\u{2029}') || c.is_control() => {
+                    write!(f, "\\u{:04x}", u32::from(c))?;
+                }
+                c => f.write_char(c)?,
             }
-            // `<` could end a `<script>` element, and the separators end a line in JavaScript.
-            c if matches!(c, '<' | '\u{2028}' | '\u{2029}') || c.is_control() => {
-                write!(string, "\\u{:04x}", u32::from(c)).ok();
-            }
-            c => string.push(c),
         }
+        f.write_char('"')
     }
-    string.push('"');
-    string
 }
 
 /// A script that gives the current document the style sheet `css`, in place of the one from
@@ -217,14 +211,15 @@ fn js_string(text: &str) -> String {
 ///
 /// The script works at any time in the life of a document, including before the document has
 /// its root element.
-pub(crate) fn script(css: Option<&str>) -> String {
-    let id = js_string(ELEMENT_ID);
-    let Some(css) = css else {
-        return format!("document.getElementById({id})?.remove();");
+pub(crate) fn script(css: Option<&Css>) -> JavaScript {
+    let id = JsString(ELEMENT_ID);
+    let Some(Css(css)) = css else {
+        return JavaScript(format!("document.getElementById({id})?.remove();"));
     };
     // The layer is the first of the document, so the page's own layers win over it too.
-    let css = js_string(&format!("@layer {LAYER} {{\n{css}\n}}"));
-    format!(
+    let css = format!("@layer {LAYER} {{\n{css}\n}}");
+    let css = JsString(&css);
+    JavaScript(format!(
         r"(() => {{
     const css = {css};
     const apply = () => {{
@@ -249,7 +244,7 @@ pub(crate) fn script(css: Option<&str>) -> String {
         }}).observe(document, {{ childList: true }});
     }}
 }})();"
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -258,9 +253,9 @@ mod tests {
 
     #[test]
     fn strings_cannot_escape_their_quotes() {
-        assert_eq!(css_string("a\"b\\c\nd"), r#""a\"b\\c\a d""#);
+        assert_eq!(CssString("a\"b\\c\nd").to_string(), r#""a\"b\\c\a d""#);
         assert_eq!(
-            js_string("</script>\"\\\n\u{2028}"),
+            JsString("</script>\"\\\n\u{2028}").to_string(),
             r#""\u003c/script>\"\\\u000a\u2028""#
         );
     }
@@ -277,7 +272,7 @@ mod tests {
             FontFamily::Monospace,
             vec!["Hack".to_owned(), "Ubuntu-Light".to_owned()],
         );
-        let css = style_sheet_of(&Style::default(), &fonts);
+        let css = style_sheet(&Style::default(), &fonts);
 
         assert_eq!(
             css.matches("@font-face").count(),
@@ -302,14 +297,15 @@ mod tests {
     fn a_style_without_fonts_still_has_colors() {
         let mut style = Style::default();
         style.text_styles.clear();
-        let css = style_sheet_of(&style, &FontDefinitions::empty());
+        let css = style_sheet(&style, &FontDefinitions::empty());
         assert!(!css.contains("font-family"), "{css}");
         assert!(css.contains("background-color"), "{css}");
     }
 
     #[test]
     fn no_style_removes_the_element() {
-        assert!(script(None).contains("remove()"));
-        assert!(script(Some("</style>")).contains(r"\u003c/style>"));
+        assert!(script(None).0.contains("remove()"));
+        let css = Css("</style>".to_owned());
+        assert!(script(Some(&css)).0.contains(r"\u003c/style>"));
     }
 }

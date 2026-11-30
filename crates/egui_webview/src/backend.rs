@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use egui::{Context, EmbeddedViewOutput, FocusDirection, Id, Response, Theme, Ui, Vec2};
 
-use crate::{Error, WebViewEvent, WebViewSource};
+use crate::{Error, JavaScript, WebViewEvent, WebViewSource};
 
 /// The half of a page that runs in egui's pass.
 ///
@@ -116,11 +116,7 @@ pub trait Backend: std::fmt::Debug {
     /// only removes that one. The script doesn't run in the current document.
     ///
     /// The script only needs to run in the main frame.
-    ///
-    /// The webview uses it to give each document its [`crate::PageStyle`] before the first
-    /// paint. It also runs the script when the page reports that it loads, so a backend that
-    /// ignores the call still gets the style, only later.
-    fn set_document_start_script(&mut self, script: Option<&str>);
+    fn set_document_start_script(&mut self, script: Option<&JavaScript>);
 
     /// Gives the page the keyboard focus, because egui's focus moved to the webview.
     ///

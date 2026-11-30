@@ -5,7 +5,9 @@ use egui::{
     Context, EmbeddedViewOutput, FocusDirection, Id, Key, Modifiers, Response, Theme, Ui, Vec2,
 };
 
-use crate::{Backend, Error, PageStyle, PageWidget, Url, WebViewEvent, WebViewSource};
+use crate::{
+    Backend, Css, Error, JavaScript, PageStyle, PageWidget, Url, WebViewEvent, WebViewSource,
+};
 
 /// A web page shown as an egui widget.
 ///
@@ -44,10 +46,10 @@ struct StyleState {
     page_style: PageStyle,
 
     /// The CSS of [`Self::page_style`] that the page was last given.
-    sheet: Option<String>,
+    sheet: Option<Css>,
 
     /// The script that gives a document [`Self::sheet`].
-    script: Option<String>,
+    script: Option<JavaScript>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -296,7 +298,7 @@ impl WebViewInstance {
         }
         let css = page_style.css(ctx);
         if *sheet != css {
-            let script = crate::style::script(css.as_deref());
+            let script = crate::style::script(css.as_ref());
             self.backend
                 .set_document_start_script(css.is_some().then_some(&script));
             self.apply_style(&script);
@@ -306,9 +308,9 @@ impl WebViewInstance {
     }
 
     /// Runs `script` from [`crate::style::script`] in the current document.
-    fn apply_style(&mut self, script: &str) {
+    fn apply_style(&mut self, script: &JavaScript) {
         // On the web, the app can't run scripts in a cross-origin page.
-        if let Err(err) = self.backend.evaluate_script(script) {
+        if let Err(err) = self.backend.evaluate_script(&script.0) {
             log::debug!("egui_webview: can't style the page: {err}");
         }
     }
