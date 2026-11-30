@@ -13,33 +13,14 @@ use egui::vec2;
 use egui_webview::{WebViewEvent, WebViewInstance, WebViewSource};
 
 /// Two text fields and a button that posts `clicked`.
-///
-/// Whenever the focus changes, the page posts `focus:` and the id of the focused element: `body`
-/// if no element has the focus, or nothing if the document doesn't have it.
 const PAGE: &str = r#"<input id="a" style="display: block; margin: 8px">
 <input id="b" style="display: block; margin: 8px">
-<button id="send" style="margin: 8px" onclick="window.ipc.postMessage('clicked')">Send</button>
-<script>
-    let last = null;
-    setInterval(() => {
-        const now = document.hasFocus() ? (document.activeElement?.id || "body") : "";
-        if (now !== last) {
-            last = now;
-            window.ipc.postMessage("focus:" + now);
-        }
-    }, 30);
-</script>"#;
-
-/// The prefix of the messages in which [`PAGE`] reports its focus.
-const FOCUS_PREFIX: &str = "focus:";
+<button id="send" style="margin: 8px" onclick="window.ipc.postMessage('clicked')">Send</button>"#;
 
 struct App {
     webview: WebViewInstance,
 
-    /// The page's last focus report, see [`PAGE`]. `None` until the page has loaded.
-    page_focus: Option<String>,
-
-    /// The other messages of the page.
+    /// The messages received from the page.
     messages: Vec<String>,
 
     /// The text that egui got as [`egui::Event::Text`].
@@ -51,7 +32,6 @@ impl App {
     ///
     /// * `eguiFocus`: the widget with egui's keyboard focus: `before`, `page`, `after`, or
     ///   `elsewhere`.
-    /// * `pageFocus`: [`Self::page_focus`], or `null`.
     /// * `messages`: [`Self::messages`].
     /// * `eguiText`: [`Self::egui_text`].
     #[cfg(target_arch = "wasm32")]
@@ -60,14 +40,12 @@ impl App {
 
         let Self {
             webview: _,
-            page_focus,
             messages,
             egui_text,
         } = self;
         let messages: js_sys::Array = messages.iter().map(JsValue::from).collect();
         let fields = [
             ("eguiFocus", JsValue::from(egui_focus)),
-            ("pageFocus", JsValue::from(page_focus.as_deref())),
             ("messages", messages.into()),
             ("eguiText", JsValue::from(egui_text.as_str())),
         ];
@@ -94,10 +72,7 @@ impl eframe::App for App {
 
         for event in page.events {
             if let WebViewEvent::Message(message) = event {
-                match message.strip_prefix(FOCUS_PREFIX) {
-                    Some(focus) => self.page_focus = Some(focus.to_owned()),
-                    None => self.messages.push(message),
-                }
+                self.messages.push(message);
             }
         }
         ui.input(|input| {
@@ -144,7 +119,6 @@ fn main() -> eframe::Result {
             )?;
             Ok(Box::new(App {
                 webview,
-                page_focus: None,
                 messages: Vec::new(),
                 egui_text: String::new(),
             }))
