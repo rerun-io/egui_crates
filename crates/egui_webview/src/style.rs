@@ -24,10 +24,10 @@ pub enum PageStyle {
     /// The browser's defaults, and a white or dark background that follows egui's theme.
     ///
     /// No standard sets the default font, but every major browser uses a 16-pixel serif font.
-    #[default]
     Browser,
 
     /// egui's style, as [`style_sheet`] translates it. The page follows changes to the style.
+    #[default]
     Egui,
 
     /// This CSS.
