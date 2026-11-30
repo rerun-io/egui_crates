@@ -323,7 +323,7 @@ impl<'a> WebView<'a> {
         Self {
             id: id.into(),
             source: None,
-            style: &PageStyle::Egui,
+            style: &PageStyle::EngineDefault,
             size: None,
         }
     }
@@ -356,7 +356,7 @@ impl<'a> WebView<'a> {
         }
     }
 
-    /// How the page looks where it sets no style of its own. Default: [`PageStyle::Egui`].
+    /// How the page looks where it sets no style of its own. Default: [`PageStyle::EngineDefault`].
     #[inline]
     pub fn style(mut self, style: &'a PageStyle) -> Self {
         self.style = style;
@@ -693,14 +693,12 @@ mod tests {
         }
     }
 
-    /// Shows the page at `https://{name}.example/`, without a style, so that the log only has
-    /// what the test is about.
+    /// Shows the page at `https://{name}.example/`.
     fn show(ui: &mut Ui, name: &str) -> WebViewResponse {
         let url = format!("https://{name}.example/");
         let url = Url::parse(&url).unwrap_or_else(|err| panic!("Invalid URL {url:?}: {err}"));
         WebView::new(id())
             .url(&url)
-            .style(&PageStyle::EngineDefault)
             .size(vec2(100.0, 100.0))
             .show(ui)
     }

@@ -266,7 +266,7 @@ impl WebViewInstance {
     }
 
     /// Sets how the page looks where it sets no style of its own. The default is
-    /// [`PageStyle::Egui`].
+    /// [`PageStyle::EngineDefault`].
     ///
     /// The current document gets the style now, and so does every document that the page
     /// loads later. Call this right after you create the webview, so that the first document

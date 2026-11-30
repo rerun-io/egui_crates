@@ -29,10 +29,10 @@ pub enum PageStyle {
     /// for CEF.
     ///
     /// No standard sets the default font, but every major browser uses a 16-pixel serif font.
+    #[default]
     EngineDefault,
 
     /// egui's style, as [`style_sheet`] translates it. The page follows changes to the style.
-    #[default]
     Egui,
 
     /// This CSS.
