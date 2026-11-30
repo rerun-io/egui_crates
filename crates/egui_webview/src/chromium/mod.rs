@@ -37,7 +37,7 @@ use egui::{
     Vec2, ViewportId, pos2,
 };
 
-use crate::{Backend, Error, PageWidget, WebViewEvent, WebViewSource};
+use crate::{Backend, Error, JavaScript, PageWidget, WebViewEvent, WebViewSource};
 use context::Context;
 use handlers::MenuItem;
 
@@ -498,6 +498,10 @@ impl Backend for CefBackend {
 
     fn widget(&self) -> Arc<dyn PageWidget> {
         Arc::<Context>::clone(&self.context)
+    }
+
+    fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
+        self.context.state.lock().document_start_script = script.cloned();
     }
 
     fn set_theme(&mut self, theme: Theme) {

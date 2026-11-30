@@ -12,7 +12,7 @@ use egui::mutex::Mutex;
 use egui::{Context, Id, IdMap, ViewportId};
 
 use crate::instance::FocusChange;
-use crate::{PageWidget, WebViewEvent, WebViewSource};
+use crate::{PageStyle, PageWidget, WebViewEvent, WebViewSource};
 
 /// How many passes of the root viewport may go by without [`crate::WebViews::update`], before
 /// the widgets tell the user that it is missing.
@@ -85,6 +85,9 @@ impl Mailbox {
 #[derive(Default)]
 pub(crate) struct WebViewState {
     pub source: Option<Arc<WebViewSource>>,
+
+    /// The style that [`crate::WebView::show`] last asked for.
+    pub style: Arc<PageStyle>,
 
     pub alive_pass: Option<u64>,
 
