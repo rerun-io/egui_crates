@@ -375,6 +375,8 @@ impl Backend for IframeBackend {
         let iframe = &self.iframe;
         match source {
             WebViewSource::Html(html) => {
+                // An HTML page is always isolated: with its origin, a `srcdoc` page has the
+                // app's origin, which `UrlTrust::OwnOrigin` refuses too.
                 // A change to `sandbox` takes effect at the next navigation, so set it before
                 // `srcdoc`.
                 iframe
