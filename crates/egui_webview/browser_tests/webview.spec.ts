@@ -1,4 +1,4 @@
-import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
+import { expect, test as base, type FrameLocator, type Locator, type Page } from "@playwright/test";
 
 /** What `examples/browser_test.rs` reports as `window.eguiWebviewTest`. */
 interface AppState {
@@ -28,17 +28,30 @@ async function expectState(page: Page, expected: Partial<AppState>): Promise<voi
     .toMatchObject(expected);
 }
 
-/** Opens the app, waits for its page to load, and returns the page's frame. */
-async function openApp(page: Page): Promise<FrameLocator> {
-  await page.goto("/");
-  const frame = page.frameLocator("iframe");
-  await expect(frame.locator("#a")).toBeVisible();
-  await expectState(page, { eguiFocus: "elsewhere" });
-  return frame;
-}
+const test = base.extend<{ frame: FrameLocator }>({
+  frame: async ({ page }, use) => {
+    const errors: Error[] = [];
+    page.on("pageerror", (err) => errors.push(err));
+    page.on("console", (msg) => {
+      if (msg.type() === "warning" || msg.type() === "error") {
+        console.log(`[browser ${msg.type()}] ${msg.text()}`);
+      }
+    });
 
-test("Tab and Shift-Tab move the focus through egui and the page", async ({ page }) => {
-  const frame = await openApp(page);
+    // Evaluating a locator inside the iframe can grant it user activation before the first Tab.
+    const [frame] = await Promise.all([
+      page.waitForEvent("framenavigated", (frame) => frame.url() === "about:srcdoc"),
+      page.goto("/"),
+    ]);
+    await frame.waitForLoadState();
+    await expectState(page, { eguiFocus: "elsewhere" });
+    await use(page.frameLocator("iframe"));
+
+    expect(errors).toEqual([]);
+  },
+});
+
+test("Tab and Shift-Tab move the focus through egui and the page", async ({ page, frame }) => {
   await page.mouse.click(EMPTY_CANVAS.x, EMPTY_CANVAS.y);
 
   const elements = ["#a", "#b", "#send"].map((selector) => frame.locator(selector));
@@ -73,9 +86,7 @@ test("Tab and Shift-Tab move the focus through egui and the page", async ({ page
   await tabToElement("Tab", elements[0]);
 });
 
-test("a click moves the focus to the page, and a click on egui takes it back", async ({ page }) => {
-  const frame = await openApp(page);
-
+test("clicking the iframe and the canvas transfers focus", async ({ page, frame }) => {
   await frame.locator("#b").click();
   await expect(frame.locator("#b")).toBeFocused();
   await expectState(page, { eguiFocus: "page" });
@@ -85,16 +96,13 @@ test("a click moves the focus to the page, and a click on egui takes it back", a
   await expect(frame.owner()).not.toBeFocused();
 });
 
-test("the app gets the messages that the page posts", async ({ page }) => {
-  const frame = await openApp(page);
-
+test("the app gets the messages that the page posts", async ({ page, frame }) => {
   await frame.locator("#send").click();
 
   await expectState(page, { messages: ["clicked"] });
 });
 
-test("text typed in the page stays in the page", async ({ page }) => {
-  const frame = await openApp(page);
+test("text typed in the page stays in the page", async ({ page, frame }) => {
   await frame.locator("#a").click();
   await expect(frame.locator("#a")).toBeFocused();
   await expectState(page, { eguiFocus: "page" });
