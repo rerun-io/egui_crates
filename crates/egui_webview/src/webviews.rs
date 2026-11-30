@@ -119,6 +119,7 @@ impl WebViews {
     /// puts every page where egui put its rect, and closes the pages that were neither shown
     /// nor kept alive.
     pub fn update(&mut self, ctx: &Context, output: &egui::FullOutput) {
+        profiling::function_scope!();
         let views = &output.platform_output.embedded_views;
 
         // Put the mailbox back in every frame. If something reset egui's memory, the mailbox
@@ -558,6 +559,18 @@ mod tests {
             self.log.borrow_mut().push("forward".to_owned());
         }
 
+        fn can_go_back(&self) -> bool {
+            true
+        }
+
+        fn can_go_forward(&self) -> bool {
+            true
+        }
+
+        fn widget(&self) -> Arc<dyn PageWidget> {
+            Arc::new(EmbeddedWidget)
+        }
+
         fn place(&mut self, _ctx: &Context, output: Option<&EmbeddedViewOutput>) {
             let what = if output.is_some() { "place" } else { "hide" };
             self.log.borrow_mut().push(what.to_owned());
@@ -573,8 +586,14 @@ mod tests {
             self.focused.set(false);
         }
 
+        fn set_theme(&mut self, _theme: egui::Theme) {}
+
         fn has_focus(&self) -> bool {
             self.focused.get()
+        }
+
+        fn poll_focus_left(&mut self) -> Option<FocusDirection> {
+            None
         }
 
         fn take_events(&mut self) -> Vec<WebViewEvent> {
