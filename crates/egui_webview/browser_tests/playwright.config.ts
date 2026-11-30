@@ -13,7 +13,9 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
     // Builds the app before it serves it, so the timeout covers a build from scratch.
-    command: "trunk serve --example browser_test --port 8734",
+    // Playwright writes its results into this directory. Trunk must not rebuild the app and
+    // reload the page for them in the middle of a test.
+    command: "trunk serve --example browser_test --port 8734 --no-autoreload --ignore browser_tests",
     cwd: "..",
     url: URL,
     timeout: 20 * 60 * 1000,
