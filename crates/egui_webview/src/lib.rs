@@ -43,6 +43,7 @@ mod instance;
 mod mailbox;
 mod runtime;
 mod style;
+mod trust;
 #[cfg(platform_backend)]
 mod web;
 mod webviews;
@@ -56,6 +57,7 @@ pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse};
 pub use runtime::Runtime;
 pub use style::PageStyle;
+pub use trust::PageTrust;
 pub use webviews::{WebView, WebViews};
 
 pub use url::{self, Url};
@@ -207,6 +209,14 @@ pub enum Error {
     /// The backend reported an error. For the CEF backend, it is a [`CefError`].
     #[error(transparent)]
     Backend(Box<dyn std::error::Error + Send + Sync>),
+
+    /// On the web, only a page with [`PageTrust::Full`] can be loaded from a URL that is
+    /// neither `http` nor `https`.
+    #[error("Only http and https URLs can be loaded: {url}")]
+    UnsupportedScheme {
+        /// The URL that wasn't loaded.
+        url: Url,
+    },
 }
 
 impl Error {

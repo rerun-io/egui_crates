@@ -26,7 +26,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlCanvasElement, HtmlElement, HtmlIFrameElement, KeyboardEvent, MessageEvent};
 
 use crate::{
-    Backend, EmbeddedWidget, Error, JavaScript, PageWidget, WebViewEvent, WebViewSource,
+    Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
     reported_url, warn,
 };
 
@@ -166,6 +166,9 @@ pub struct IframeBackend {
     /// See [`Backend::set_document_start_script`]. Only a [`WebViewSource::Html`] page runs it.
     document_start_script: Option<JavaScript>,
 
+    /// See [`Backend::set_trust`]. The `<iframe>` gets its sandbox from it.
+    trust: PageTrust,
+
     /// The [`FocusEdge`]s before and after the `<iframe>`, in that order.
     focus_edges: [FocusEdge; 2],
 
@@ -292,6 +295,7 @@ impl IframeBackend {
             last_style: None,
             theme: Theme::Light,
             document_start_script: None,
+            trust: PageTrust::default(),
             focus_edges: [before, after],
             focus_left,
             focus_parked,
@@ -368,22 +372,25 @@ impl IframeBackend {
 
 impl Backend for IframeBackend {
     fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
+        if let WebViewSource::Url(url) = source {
+            self.trust.check(url)?;
+        }
         self.loaded.set(false);
         // Scripts queued for the previous page must not run in the new one.
         self.pending_scripts.borrow_mut().clear();
         let iframe = &self.iframe;
+        // A change to `sandbox` takes effect at the next navigation, so set it before `srcdoc`
+        // and `src`.
+        match self.trust.sandbox() {
+            Some(sandbox) => iframe.set_attribute("sandbox", sandbox),
+            None => iframe.remove_attribute("sandbox"),
+        }
+        .map_err(js_error)?;
         match source {
             WebViewSource::Html(html) => {
-                // Without `allow-same-origin`, the sandbox gives the page an opaque origin, so
-                // it can't access the app's document. A change to `sandbox` takes effect at the
-                // next navigation, so set it before `srcdoc`.
-                iframe
-                    .set_attribute("sandbox", "allow-scripts allow-forms allow-popups")
-                    .map_err(js_error)?;
                 iframe.set_srcdoc(&with_prelude(html, self.document_start_script.as_ref()));
             }
             WebViewSource::Url(url) => {
-                iframe.remove_attribute("sandbox").map_err(js_error)?;
                 // `srcdoc` takes precedence over `src`, and removing `srcdoc` navigates to
                 // `src`. Set `src` first, or the `<iframe>` loads its old `src` (`about:blank`
                 // if it had none) and then the URL.
@@ -476,6 +483,16 @@ impl Backend for IframeBackend {
             && let WebViewSource::Html(html) = &self.source
         {
             self.iframe.set_srcdoc(&with_prelude(html, script));
+        }
+    }
+
+    fn set_trust(&mut self, trust: PageTrust) {
+        if self.trust != trust {
+            self.trust = trust;
+            warn(
+                "load the page again with its new trust",
+                self.load(&self.source.clone()),
+            );
         }
     }
 

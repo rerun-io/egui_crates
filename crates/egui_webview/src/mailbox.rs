@@ -12,7 +12,7 @@ use egui::mutex::Mutex;
 use egui::{Context, Id, IdMap, ViewportId};
 
 use crate::instance::FocusChange;
-use crate::{PageStyle, PageWidget, WebViewEvent, WebViewSource};
+use crate::{PageStyle, PageTrust, PageWidget, WebViewEvent, WebViewSource};
 
 /// How many passes of the root viewport may go by without [`crate::WebViews::update`], before
 /// the widgets tell the user that it is missing.
@@ -88,6 +88,9 @@ pub(crate) struct WebViewState {
 
     /// The style that [`crate::WebView::show`] last asked for.
     pub style: Arc<PageStyle>,
+
+    /// The trust that [`crate::WebView::show`] last asked for.
+    pub trust: PageTrust,
 
     pub alive_pass: Option<u64>,
 
