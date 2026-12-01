@@ -12,7 +12,7 @@ use egui::mutex::Mutex;
 use egui::{Context, Id, IdMap, ViewportId};
 
 use crate::instance::FocusChange;
-use crate::{PageStyle, PageWidget, WebViewEvent, WebViewSource};
+use crate::{PageStyle, PageTrust, PageWidget, WebViewEvent, WebViewSource};
 
 /// The mailbox itself. The widget and the registry each hold a clone.
 #[derive(Clone)]
@@ -69,6 +69,9 @@ pub(crate) struct WebViewState {
 
     /// The style that [`crate::WebView::show`] last asked for.
     pub style: Arc<PageStyle>,
+
+    /// The trust that [`crate::WebView::show`] last asked for.
+    pub trust: PageTrust,
 
     pub alive_pass: Option<u64>,
 

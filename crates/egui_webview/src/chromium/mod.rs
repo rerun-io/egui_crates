@@ -36,7 +36,7 @@ use egui::{
     Vec2, ViewportId, pos2,
 };
 
-use crate::{Backend, Error, JavaScript, PageWidget, WebViewEvent, WebViewSource};
+use crate::{Backend, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource};
 use context::Context;
 use handlers::MenuItem;
 
@@ -500,6 +500,10 @@ impl Backend for CefBackend {
 
     fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
         self.context.state.lock().document_start_script = script.cloned();
+    }
+
+    fn set_trust(&mut self, _trust: PageTrust) {
+        // CEF keeps every page in a process apart from the app.
     }
 
     fn set_theme(&mut self, theme: Theme) {
