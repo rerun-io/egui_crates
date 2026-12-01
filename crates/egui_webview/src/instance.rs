@@ -127,7 +127,7 @@ pub struct WebViewResponse {
 ///
 /// ```ignore
 /// let needs_install =
-///     egui_webview::uses_cef() && egui_webview::cef_status() != CefInstallStatus::Installed;
+///     egui_webview::uses_cef() && !egui_webview::cef_status().is_installed();
 /// ```
 ///
 /// On a platform with a system webview, `cef_status` alone would say that CEF is missing,
@@ -261,7 +261,7 @@ impl WebViewInstance {
     ///
     /// [`Error::CefNotInstalled`] if CEF's files aren't on this machine. Show
     /// `egui_webview::cef_install_ui` or a UI of your own, and call this again once
-    /// `egui_webview::cef_status` is `CefInstallStatus::Installed`.
+    /// `egui_webview::cef_status().is_installed()`.
     ///
     /// [`Error::Backend`] if CEF fails to initialize or to create the browser.
     #[cfg(cef_backend)]

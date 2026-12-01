@@ -3,8 +3,10 @@
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
+use super::super::error::CefInstallError;
 use super::{ARCHIVE, ARCHIVE_SHA1, CefInstallStatus, LIBRARY, versioned_dir};
 
 /// CEF's build server, which the `cef` crate also downloads from at build time.
@@ -14,73 +16,6 @@ const DOWNLOAD_URL: &str = "https://cef-builds.spotifycdn.com";
 /// download. Without a limit, a connection that dies silently would leave the install waiting
 /// forever.
 const TIMEOUT: Duration = Duration::from_secs(30);
-
-/// Why an install failed. [`CefInstallStatus::InstallFailed`] gets its message.
-#[derive(Debug, thiserror::Error)]
-enum InstallError {
-    /// The app set no folder to install CEF in.
-    #[error("Set `CefInitOptions::cef_dir` to the folder that CEF should be installed in")]
-    NoCefDir,
-
-    /// The build script found no `archive.json` with the name and hash of the CEF archive.
-    #[error(
-        "This build doesn't know which CEF archive to download, because the `cef` crate left \
-         no `archive.json` at build time"
-    )]
-    UnknownArchive,
-
-    /// The thread that installs CEF couldn't be started.
-    #[error("Failed to start the thread that installs CEF: {0}")]
-    Spawn(std::io::Error),
-
-    /// The thread that installs CEF ended without a result, so it panicked.
-    #[error("The CEF install stopped unexpectedly. Try again")]
-    Stopped,
-
-    /// A file or folder of the install couldn't be created, written, renamed or removed.
-    #[error("Failed to {action} `{}`: {err}", path.display())]
-    Io {
-        /// What we tried, as in "failed to {action}".
-        action: &'static str,
-        path: PathBuf,
-        err: std::io::Error,
-    },
-
-    /// The server didn't answer, or the connection broke.
-    #[error("Failed to download CEF from {base}: {err}")]
-    Download {
-        /// The server, without the archive's name.
-        base: String,
-        err: Box<dyn std::error::Error + Send + Sync>,
-    },
-
-    /// The server closed the connection before the whole archive had arrived.
-    #[error(
-        "The CEF download from {base} stopped after {} of {} MB. Try again",
-        downloaded / 1_000_000,
-        total / 1_000_000
-    )]
-    CutOff {
-        base: String,
-
-        /// How many bytes arrived.
-        downloaded: u64,
-
-        /// The size of the archive in bytes.
-        total: u64,
-    },
-
-    /// The archive isn't the one that this crate was built with.
-    #[error(
-        "The CEF download from {base} is corrupt, or another file: its SHA-1 is {sha1}, \
-         expected {ARCHIVE_SHA1}"
-    )]
-    WrongSha1 { base: String, sha1: String },
-
-    /// The archive couldn't be read or unpacked.
-    #[error("Failed to unpack CEF: {}", chain(.0))]
-    Unpack(std::io::Error),
-}
 
 /// What [`install`] is doing. `None` until it is called.
 #[expect(clippy::disallowed_types)] // egui's `Mutex` has no `const` constructor.
@@ -127,13 +62,13 @@ pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>, download_url: Opti
                 }
                 *lock_install() = Some(match result {
                     Ok(()) => CefInstallStatus::Installed,
-                    Err(err) => CefInstallStatus::InstallFailed(err.to_string()),
+                    Err(err) => CefInstallStatus::InstallFailed(err),
                 });
             }
         });
     if let Err(err) = spawned {
-        let err = InstallError::Spawn(err);
-        *lock_install() = Some(CefInstallStatus::InstallFailed(err.to_string()));
+        let err = CefInstallError::Spawn(Arc::new(err));
+        *lock_install() = Some(CefInstallStatus::InstallFailed(err));
         ctx.request_repaint();
     }
 }
@@ -148,9 +83,7 @@ impl Drop for Finish {
     fn drop(&mut self) {
         let mut install = lock_install();
         if matches!(*install, Some(CefInstallStatus::Installing { .. })) {
-            *install = Some(CefInstallStatus::InstallFailed(
-                InstallError::Stopped.to_string(),
-            ));
+            *install = Some(CefInstallStatus::InstallFailed(CefInstallError::Stopped));
         }
         drop(install);
         self.0.request_repaint();
@@ -162,13 +95,13 @@ fn run(
     cef_dir: Option<&Path>,
     download_url: Option<&str>,
     ctx: &egui::Context,
-) -> Result<(), InstallError> {
-    let cef_dir = cef_dir.ok_or(InstallError::NoCefDir)?;
+) -> Result<(), CefInstallError> {
+    let cef_dir = cef_dir.ok_or(CefInstallError::NoCefDir)?;
     if ARCHIVE.is_empty() || ARCHIVE_SHA1.is_empty() {
-        return Err(InstallError::UnknownArchive);
+        return Err(CefInstallError::UnknownArchive);
     }
     // Without a version in its name, the archive isn't one of CEF's.
-    let dest = versioned_dir(cef_dir).ok_or(InstallError::UnknownArchive)?;
+    let dest = versioned_dir(cef_dir).ok_or(CefInstallError::UnknownArchive)?;
     // `dest` is `<cef_dir>/<version>/cef_<os>_<arch>`, so it always has a parent.
     let parent = dest.parent().unwrap_or(cef_dir);
     std::fs::create_dir_all(parent).map_err(|err| io_error("create", parent, err))?;
@@ -208,7 +141,7 @@ fn run(
 }
 
 /// Removes `dir` and what is in it, if it exists.
-fn remove_dir(dir: &Path) -> Result<(), InstallError> {
+fn remove_dir(dir: &Path) -> Result<(), CefInstallError> {
     match std::fs::remove_dir_all(dir) {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
             Err(io_error("remove", dir, err))
@@ -217,11 +150,11 @@ fn remove_dir(dir: &Path) -> Result<(), InstallError> {
     }
 }
 
-fn io_error(action: &'static str, path: &Path, err: std::io::Error) -> InstallError {
-    InstallError::Io {
+fn io_error(action: &'static str, path: &Path, err: std::io::Error) -> CefInstallError {
+    CefInstallError::Io {
         action,
         path: path.to_owned(),
-        err,
+        err: Arc::new(err),
     }
 }
 
@@ -233,7 +166,7 @@ fn download_and_unpack(
     dest: &Path,
     download_url: Option<&str>,
     ctx: &egui::Context,
-) -> Result<(), InstallError> {
+) -> Result<(), CefInstallError> {
     // The environment variable is from whoever runs the app, so it wins over the app's own
     // choice.
     let base = std::env::var("CEF_DOWNLOAD_URL")
@@ -252,14 +185,15 @@ fn download_and_unpack(
         .timeout_per_read(Some(TIMEOUT))
         .build()
         .into();
-    let download_error = |err: Box<dyn std::error::Error + Send + Sync>| InstallError::Download {
-        base: base.to_owned(),
-        err,
-    };
+    let download_error =
+        |err: Arc<dyn std::error::Error + Send + Sync>| CefInstallError::Download {
+            base: base.to_owned(),
+            err,
+        };
     let response = agent
         .get(&url)
         .call()
-        .map_err(|err| download_error(err.into()))?;
+        .map_err(|err| download_error(Arc::new(err)))?;
     let total = response.body().content_length();
     let mut download = Download {
         body: response.into_body().into_reader(),
@@ -275,14 +209,14 @@ fn download_and_unpack(
     if unpacked.is_ok() {
         // Read what the archive reader left, so that the hash covers the whole file.
         std::io::copy(&mut download, &mut std::io::sink())
-            .map_err(|err| download_error(err.into()))?;
+            .map_err(|err| download_error(Arc::new(err)))?;
     }
     // A download that was cut off also fails to unpack. Say what really happened.
     if download.ended
         && let Some(total) = total
         && download.downloaded < total
     {
-        return Err(InstallError::CutOff {
+        return Err(CefInstallError::CutOff {
             base: base.to_owned(),
             downloaded: download.downloaded,
             total,
@@ -291,9 +225,10 @@ fn download_and_unpack(
     unpacked?;
     let sha1 = download.sha1.digest().to_string();
     if sha1 != ARCHIVE_SHA1 {
-        return Err(InstallError::WrongSha1 {
+        return Err(CefInstallError::WrongSha1 {
             base: base.to_owned(),
             sha1,
+            expected: ARCHIVE_SHA1.to_owned(),
         });
     }
     Ok(())
@@ -301,8 +236,8 @@ fn download_and_unpack(
 
 /// Unpacks the files that CEF needs at run time from the `.tar.bz2` in `archive` into
 /// `dest`.
-fn unpack(archive: &mut impl Read, dest: &Path) -> Result<(), InstallError> {
-    let unpack_error = InstallError::Unpack;
+fn unpack(archive: &mut impl Read, dest: &Path) -> Result<(), CefInstallError> {
+    let unpack_error = |err: std::io::Error| CefInstallError::Unpack(Arc::new(err));
     let decoder = bzip2::read::BzDecoder::new(BufReader::new(archive));
     let mut archive = tar::Archive::new(decoder);
     for entry in archive.entries().map_err(unpack_error)? {
@@ -327,18 +262,6 @@ fn unpack(archive: &mut impl Read, dest: &Path) -> Result<(), InstallError> {
         // archives for Linux and Windows have none.
     }
     Ok(())
-}
-
-/// `err` and what caused it. The `tar` crate keeps the cause, such as a full disk, out of
-/// its own message.
-fn chain(err: &dyn std::error::Error) -> String {
-    let mut text = err.to_string();
-    let mut source = err.source();
-    while let Some(err) = source {
-        text = format!("{text}: {err}");
-        source = err.source();
-    }
-    text
 }
 
 /// Where the archive's file `path` goes in the folder with CEF's files. `None` for a file
