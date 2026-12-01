@@ -18,7 +18,7 @@ wrap_focus_handler! {
         /// Called when Tab moves the focus past the page's last element (`next` is nonzero), or
         /// Shift-Tab past its first.
         fn on_take_focus(&self, _browser: Option<&mut Browser>, next: ::std::os::raw::c_int) {
-            self.context.state.lock().took_focus_away = Some(if next == 0 {
+            self.context.lock_state().took_focus_away = Some(if next == 0 {
                 FocusDirection::Previous
             } else {
                 FocusDirection::Next

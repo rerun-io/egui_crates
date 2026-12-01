@@ -17,6 +17,7 @@
 #![allow(clippy::transmute_ptr_to_ptr)] // Triggered by what the cef-rs `wrap_*` macros expand to.
 
 mod context;
+mod error;
 mod handlers;
 mod input;
 mod keys;
@@ -36,10 +37,11 @@ use egui::{
     Vec2, ViewportId, pos2,
 };
 
-use crate::{Backend, Error, JavaScript, PageWidget, WebViewEvent, WebViewSource};
+use crate::{Backend, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource};
 use context::Context;
 use handlers::MenuItem;
 
+pub use error::CefError;
 pub use runtime::{CefInitOptions, CefProcess, init, run_subprocess, shutdown};
 
 /// How CEF renders a page. Pass it to [`crate::WebViewInstance::new_cef_with_options`].
@@ -223,9 +225,8 @@ impl CefBackend {
                 None,
                 None,
             )
-        })
-        .flatten()
-        .ok_or_else(|| Error::backend("CEF failed to create a browser"))?;
+        })?
+        .ok_or(CefError::CreateBrowser)?;
         // A windowless browser starts out focused. Blur it, so that it has the focus only while
         // egui's focus is on the webview.
         if let Some(host) = browser.host() {
@@ -252,7 +253,7 @@ impl CefBackend {
     fn main_frame(&self) -> Result<cef::Frame, Error> {
         self.browser
             .main_frame()
-            .ok_or_else(|| Error::backend("the CEF browser has no main frame"))
+            .ok_or_else(|| CefError::NoMainFrame.into())
     }
 }
 
@@ -273,7 +274,7 @@ impl PageWidget for Context {
         let visible = ui.is_rect_visible(rect);
         let pass = ctx.cumulative_pass_nr_for(ViewportId::ROOT);
         let (menu_open, popup) = {
-            let mut state = self.state.lock();
+            let mut state = self.lock_state();
             if visible {
                 state.shown_pass = Some(pass);
             }
@@ -288,7 +289,7 @@ impl PageWidget for Context {
         }
         if !response.enabled() {
             response.surrender_focus();
-            let mut state = self.state.lock();
+            let mut state = self.lock_state();
             state.inbox.batches.clear();
             state.inbox.release_pointer = true;
             if let Some(menu) = state.context_menu.take() {
@@ -334,7 +335,7 @@ impl PageWidget for Context {
         // is closed.
         let batch = input::Batch::record(ui, response, popup, !menu_open);
         if !batch.is_empty() {
-            let mut state = self.state.lock();
+            let mut state = self.lock_state();
             let batches = &mut state.inbox.batches;
             batches.push(batch);
             let waiting = batches.len();
@@ -345,7 +346,7 @@ impl PageWidget for Context {
 
         self.show_context_menu(ui, response);
 
-        let state = self.state.lock();
+        let state = self.lock_state();
         if response.contains_pointer() {
             ctx.set_cursor_icon(state.cursor);
             if let Some(tooltip) = &state.tooltip {
@@ -377,7 +378,7 @@ impl Context {
     /// Picking an item, pressing Escape or pressing outside the menu closes it. The backend
     /// completes its CEF callback after the pass.
     fn show_context_menu(&self, ui: &Ui, page: &egui::Response) {
-        let mut state = self.state.lock();
+        let mut state = self.lock_state();
         let Some(open) = state.context_menu.as_mut() else {
             return;
         };
@@ -436,7 +437,7 @@ impl Context {
         let painter = ui.painter_at(rect);
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
 
-        let mut state = self.state.lock();
+        let mut state = self.lock_state();
         if let Some(texture) = state.view.upload(ctx, "egui_webview") {
             // Paint at the texture's own size, so that a frame rendered before a resize isn't
             // stretched to the new rect. While the view grows, what is behind the widget shows
@@ -507,7 +508,11 @@ impl Backend for CefBackend {
     }
 
     fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
-        self.context.state.lock().document_start_script = script.cloned();
+        self.context.lock_state().document_start_script = script.cloned();
+    }
+
+    fn set_trust(&mut self, _trust: PageTrust) {
+        // CEF keeps every page in a process apart from the app.
     }
 
     fn set_theme(&mut self, theme: Theme) {
@@ -522,11 +527,14 @@ impl Backend for CefBackend {
         );
         if let Some(host) = self.browser.host() {
             // CEF only takes DevTools messages on its UI thread.
-            runtime::on_ui_thread(move || {
+            let posted = runtime::on_ui_thread(move || {
                 if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
                     log::warn!("egui_webview: CEF didn't take the color scheme");
                 }
             });
+            if let Err(err) = posted {
+                log::warn!("egui_webview: failed to set the color scheme: {err}");
+            }
         }
     }
 
@@ -543,7 +551,7 @@ impl Backend for CefBackend {
         };
         // CEF can run the handlers from inside the calls below, so the state can't stay locked.
         let (inbox, shown_pass, size) = {
-            let mut state = self.context.state.lock();
+            let mut state = self.context.lock_state();
             (
                 std::mem::take(&mut state.inbox),
                 state.shown_pass,
@@ -621,7 +629,7 @@ impl Backend for CefBackend {
     }
 
     fn poll_focus_left(&mut self) -> Option<FocusDirection> {
-        self.context.state.lock().took_focus_away.take()
+        self.context.lock_state().took_focus_away.take()
     }
 
     fn take_events(&mut self) -> Vec<WebViewEvent> {
@@ -633,7 +641,7 @@ impl Drop for CefBackend {
     fn drop(&mut self) {
         // The widget can outlive the browser. Release its CEF callbacks before shutdown.
         let (open, done) = {
-            let mut state = self.context.state.lock();
+            let mut state = self.context.lock_state();
             (state.context_menu.take(), state.inbox.menu_done.take())
         };
         for menu in open.into_iter().chain(done.map(|(menu, _)| menu)) {
@@ -701,7 +709,7 @@ mod tests {
         });
         output.textures_delta.clear();
 
-        let state = page.state.lock();
+        let state = page.lock_state();
         assert!(state.inbox.batches.is_empty());
         assert!(state.inbox.release_pointer);
         assert!(state.shown_pass.is_some());

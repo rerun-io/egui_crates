@@ -29,6 +29,7 @@ use tempfile::TempDir;
 
 use self::open_browsers::OpenBrowsers;
 use super::context::Context;
+use super::error::CefError;
 use crate::{Error, Runtime, runtime::Engine};
 
 /// The name of the process message that brings the text of a page's
@@ -139,7 +140,7 @@ enum State {
     },
 
     /// CEF failed to start, and can't be started again.
-    Failed(String),
+    Failed(CefError),
 
     /// Shutdown has started and CEF can't be started again.
     ShutDown,
@@ -181,14 +182,14 @@ pub fn run_subprocess(options: CefInitOptions) -> CefProcess {
     let _sandbox = match helper_sandbox(&options, &args) {
         Ok(sandbox) => sandbox,
         Err(err) => {
-            log::error!("egui_webview: {err}");
+            log::error!("egui_webview: a CEF helper process failed to start: {err}");
             return CefProcess::Helper { exit_code: 1 };
         }
     };
 
     if let Err(err) = load_library() {
         if is_helper() {
-            log::error!("egui_webview: {err}");
+            log::error!("egui_webview: a CEF helper process failed to start: {err}");
             return CefProcess::Helper { exit_code: 1 };
         }
     } else {
@@ -230,19 +231,17 @@ fn is_helper() -> bool {
 fn helper_sandbox(
     options: &CefInitOptions,
     args: &cef::args::Args,
-) -> Result<Option<cef::sandbox::Sandbox>, String> {
+) -> Result<Option<cef::sandbox::Sandbox>, CefError> {
     if !options.sandbox || !is_helper() {
         return Ok(None);
     }
     // The path that `cef::sandbox::Sandbox::new` loads, which panics if it is missing.
-    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+    let exe = current_exe()?;
     let library = exe.parent().map(|dir| {
         dir.join("../../../Chromium Embedded Framework.framework/Libraries/libcef_sandbox.dylib")
     });
     if !library.is_some_and(|library| library.exists()) {
-        return Err(
-            "the CEF sandbox needs the helper to run from a helper app in an app bundle".to_owned(),
-        );
+        return Err(CefError::SandboxedHelperOutsideBundle);
     }
     let mut sandbox = cef::sandbox::Sandbox::new();
     sandbox.initialize(args.as_main_args());
@@ -257,8 +256,8 @@ fn lock_state() -> std::sync::MutexGuard<'static, State> {
 
 /// Loads the CEF library, and selects the CEF API version that these bindings were generated
 /// for. Both come before every other CEF call, and happen once per process.
-fn load_library() -> Result<(), String> {
-    static LOADED: LazyLock<Result<(), String>> = LazyLock::new(|| {
+fn load_library() -> Result<(), CefError> {
+    static LOADED: LazyLock<Result<(), CefError>> = LazyLock::new(|| {
         // On other platforms, the CEF library is linked at build time.
         #[cfg(target_os = "macos")]
         load_framework()?;
@@ -271,32 +270,38 @@ fn load_library() -> Result<(), String> {
 /// Loads the CEF framework on macOS, from the app bundle if there is one, and otherwise from where
 /// the `cef` crate downloaded it at build time.
 #[cfg(target_os = "macos")]
-fn load_framework() -> Result<(), String> {
+fn load_framework() -> Result<(), CefError> {
     use std::os::unix::ffi::OsStrExt as _;
 
     const FRAMEWORK: &str = "Chromium Embedded Framework.framework/Chromium Embedded Framework";
-    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
-    let exe_dir = exe.parent().ok_or("no executable directory")?;
+    let exe = current_exe()?;
+    let exe_dir = exe
+        .parent()
+        .ok_or_else(|| CefError::NoExeDir { exe: exe.clone() })?;
     // The framework is in `Contents/Frameworks`. That is `../Frameworks` from the main
     // executable in `Contents/MacOS`, and `../../..` from a helper's executable in
     // `Contents/Frameworks/<App> Helper.app/Contents/MacOS`.
-    let bundled = [exe_dir.join("../Frameworks"), exe_dir.join("../../..")]
-        .into_iter()
-        .map(|dir| dir.join(FRAMEWORK))
-        .find(|path| path.exists());
+    let bundled =
+        [exe_dir.join("../Frameworks"), exe_dir.join("../../..")].map(|dir| dir.join(FRAMEWORK));
     let path = bundled
+        .iter()
+        .find(|path| path.exists())
+        .cloned()
         .or_else(|| sys::get_cef_dir().map(|dir| dir.join(FRAMEWORK)))
-        .ok_or("CEF framework not found")?;
-    let path =
-        std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|err| err.to_string())?;
+        .ok_or_else(|| CefError::FrameworkNotFound {
+            bundled: bundled.to_vec(),
+        })?;
+    // A path with a NUL byte names no file.
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_err| CefError::LoadFramework { path: path.clone() })?;
     // SAFETY: `path` is a NUL-terminated C string that lives until after `cef::load_library`
     // returns.
     #[expect(unsafe_code)]
-    let name = unsafe { &*path.as_ptr() };
+    let name = unsafe { &*c_path.as_ptr() };
     if cef::load_library(Some(name)) == 1 {
         Ok(())
     } else {
-        Err(format!("Failed to load the CEF framework from {path:?}"))
+        Err(CefError::LoadFramework { path })
     }
 }
 
@@ -314,9 +319,7 @@ pub fn initialize(ctx: &egui::Context) -> Result<Engine, Error> {
     if let State::Ready { thread, .. } | State::Running { thread, .. } = &*state
         && *thread != std::thread::current().id()
     {
-        return Err(Error::backend(
-            "CEF: create webviews on the thread that created the `egui_webview::Runtime`",
-        ));
+        return Err(CefError::WrongThread.into());
     }
     if let State::Ready { options, .. } = &*state {
         let options = options.clone();
@@ -340,21 +343,16 @@ pub fn initialize(ctx: &egui::Context) -> Result<Engine, Error> {
         }
         // CEF starts its helper processes from this executable. Refuse to start them before the
         // app has shown that its `main` handles being one.
-        State::Unchecked | State::Ready { .. } => {
-            "create the `egui_webview::Runtime` with `Runtime::new` first in `main`"
-        }
-        State::Failed(err) => err.as_str(),
-        State::ShutDown => {
-            "CEF has shut down, because the `egui_webview::Runtime` was dropped. \
-             Keep it until `eframe::run_native` returns"
-        }
+        State::Unchecked | State::Ready { .. } => CefError::NoRuntimeInMain,
+        State::Failed(err) => err.clone(),
+        State::ShutDown => CefError::ShutDown,
     };
-    Err(Error::backend(format!("CEF: {err}")))
+    Err(err.into())
 }
 
 /// Initializes CEF with `options`. Returns the cache directory to delete at shutdown, if any.
-fn start(options: &CefInitOptions) -> Result<Option<TempDir>, String> {
-    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+fn start(options: &CefInitOptions) -> Result<Option<TempDir>, CefError> {
+    let exe = current_exe()?;
     check_sandbox(options.sandbox, &exe)?;
     load_library()?;
 
@@ -376,13 +374,16 @@ fn start(options: &CefInitOptions) -> Result<Option<TempDir>, String> {
     }
     let temp_dir = if let Some(dir) = &options.cache_dir {
         // CEF needs an absolute path, and the profile in `cache_path` to persist it.
-        let dir = std::path::absolute(dir).map_err(|err| err.to_string())?;
+        let dir = std::path::absolute(dir).map_err(|err| CefError::CacheDir {
+            dir: dir.clone(),
+            err: Arc::new(err),
+        })?;
         settings.root_cache_path = dir.to_string_lossy().as_ref().into();
         settings.cache_path = dir.to_string_lossy().as_ref().into();
         None
     } else {
         // Without a `cache_path`, the profile lives in memory.
-        let dir = temp_cache_dir().map_err(|err| format!("failed to create CEF cache: {err}"))?;
+        let dir = temp_cache_dir().map_err(|err| CefError::TempCacheDir(Arc::new(err)))?;
         settings.root_cache_path = dir.path().to_string_lossy().as_ref().into();
         Some(dir)
     };
@@ -400,29 +401,36 @@ fn start(options: &CefInitOptions) -> Result<Option<TempDir>, String> {
     {
         Ok(temp_dir)
     } else {
-        Err("CEF failed to initialize".to_owned())
+        Err(CefError::Initialize {
+            exit_code: cef::get_exit_code(),
+            cache_dir: options.cache_dir.clone(),
+        })
     }
 }
 
+/// The path of this process's executable.
+fn current_exe() -> Result<PathBuf, CefError> {
+    std::env::current_exe().map_err(|err| CefError::CurrentExe(Arc::new(err)))
+}
+
 /// Fails if `sandbox` asks for the sandbox, and it can't work here.
-fn check_sandbox(sandbox: bool, exe: &Path) -> Result<(), String> {
+fn check_sandbox(sandbox: bool, exe: &Path) -> Result<(), CefError> {
     if !sandbox {
         return Ok(());
     }
     if !cfg!(feature = "cef-sandbox") {
-        return Err("`CefInitOptions::sandbox` needs the `cef-sandbox` feature".to_owned());
+        return Err(CefError::SandboxNeedsFeature);
     }
     cfg_select! {
         windows => {
             _ = exe;
-            Err("the CEF sandbox isn't supported on Windows".to_owned())
+            Err(CefError::SandboxOnWindows)
         }
         target_os = "macos" => {
             if in_app_bundle(exe) {
                 Ok(())
             } else {
-                Err("the CEF sandbox needs an app bundle with CEF's helper apps on macOS"
-                    .to_owned())
+                Err(CefError::SandboxNeedsAppBundle)
             }
         }
         _ => {
@@ -581,27 +589,45 @@ wrap_task! {
 /// Use it for the few CEF calls that only work on that thread. Most calls work on any thread.
 /// Where egui's passes pump CEF, egui's thread is the UI thread, and `job` runs right away.
 ///
-/// If CEF isn't running, `job` is dropped.
-pub fn on_ui_thread(job: impl FnOnce() + Send + 'static) {
+/// # Errors
+/// [`CefError::PostTask`] if CEF doesn't take the task, such as once it shuts down. `job` is
+/// dropped then.
+pub fn on_ui_thread(job: impl FnOnce() + Send + 'static) -> Result<(), CefError> {
     let ui_thread = sys::cef_thread_id_t::TID_UI.into();
     if cef::currently_on(ui_thread) == 1 {
         job();
+        return Ok(());
+    }
+    let job: Job = Box::new(job);
+    let mut task = JobTask::new(Arc::new(egui::mutex::Mutex::new(Some(job))));
+    if cef::post_task(ui_thread, Some(&mut task)) == 1 {
+        Ok(())
     } else {
-        let job: Job = Box::new(job);
-        let mut task = JobTask::new(Arc::new(egui::mutex::Mutex::new(Some(job))));
-        cef::post_task(ui_thread, Some(&mut task));
+        Err(CefError::PostTask)
     }
 }
 
-/// Runs `job` on CEF's UI thread, and waits for what it returns. `None` if CEF didn't run it.
+/// Runs `job` on CEF's UI thread, and waits for what it returns.
 ///
 /// Don't hold a lock that a CEF handler takes while you call this. The handlers run on the
 /// thread this waits for.
-pub fn wait_on_ui_thread<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+///
+/// # Errors
+/// [`CefError::PostTask`] if CEF doesn't take the task, and [`CefError::TaskDropped`] if it
+/// drops the task without running it.
+pub fn wait_on_ui_thread<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, CefError> {
+    profiling::function_scope!();
     let (sender, receiver) = mpsc::channel();
-    on_ui_thread(move || _ = sender.send(job()));
+    // `receiver` lives until `job` has run or is dropped, so the send can't fail.
+    on_ui_thread(move || {
+        sender.send(job()).ok();
+    })?;
     // If CEF drops the job, it drops the sender with it, and this returns.
-    receiver.recv().ok()
+    receiver
+        .recv()
+        .map_err(|mpsc::RecvError| CefError::TaskDropped)
 }
 
 /// Requests a repaint of the egui context of every page in [`PAGES`] after `delay`, so that its

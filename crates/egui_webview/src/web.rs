@@ -26,7 +26,7 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlCanvasElement, HtmlElement, HtmlIFrameElement, KeyboardEvent, MessageEvent};
 
 use crate::{
-    Backend, EmbeddedWidget, Error, JavaScript, PageWidget, WebViewEvent, WebViewSource,
+    Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
     reported_url, warn,
 };
 
@@ -166,6 +166,9 @@ pub struct IframeBackend {
     /// See [`Backend::set_document_start_script`]. Only a [`WebViewSource::Html`] page runs it.
     document_start_script: Option<JavaScript>,
 
+    /// See [`Backend::set_trust`]. The `<iframe>` gets its sandbox from it.
+    trust: PageTrust,
+
     /// The [`FocusEdge`]s before and after the `<iframe>`, in that order.
     focus_edges: [FocusEdge; 2],
 
@@ -236,7 +239,10 @@ impl IframeBackend {
             Closure::<dyn FnMut()>::new(move || {
                 loaded.set(true);
                 for script in pending_scripts.take() {
-                    warn(run_script(&iframe, &script));
+                    warn(
+                        "run a script that waited for the page to load",
+                        run_script(&iframe, &script),
+                    );
                 }
                 if let Some(url) = reported_url(&url(&iframe)) {
                     events.borrow_mut().push(WebViewEvent::Loaded { url });
@@ -289,6 +295,7 @@ impl IframeBackend {
             last_style: None,
             theme: Theme::Light,
             document_start_script: None,
+            trust: PageTrust::default(),
             focus_edges: [before, after],
             focus_left,
             focus_parked,
@@ -365,22 +372,25 @@ impl IframeBackend {
 
 impl Backend for IframeBackend {
     fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
+        if let WebViewSource::Url(url) = source {
+            self.trust.check(url)?;
+        }
         self.loaded.set(false);
         // Scripts queued for the previous page must not run in the new one.
         self.pending_scripts.borrow_mut().clear();
         let iframe = &self.iframe;
+        // A change to `sandbox` takes effect at the next navigation, so set it before `srcdoc`
+        // and `src`.
+        match self.trust.sandbox() {
+            Some(sandbox) => iframe.set_attribute("sandbox", sandbox),
+            None => iframe.remove_attribute("sandbox"),
+        }
+        .map_err(js_error)?;
         match source {
             WebViewSource::Html(html) => {
-                // Without `allow-same-origin`, the sandbox gives the page an opaque origin, so
-                // it can't access the app's document. A change to `sandbox` takes effect at the
-                // next navigation, so set it before `srcdoc`.
-                iframe
-                    .set_attribute("sandbox", "allow-scripts allow-forms allow-popups")
-                    .map_err(js_error)?;
                 iframe.set_srcdoc(&with_prelude(html, self.document_start_script.as_ref()));
             }
             WebViewSource::Url(url) => {
-                iframe.remove_attribute("sandbox").map_err(js_error)?;
                 // `srcdoc` takes precedence over `src`, and removing `srcdoc` navigates to
                 // `src`. Set `src` first, or the `<iframe>` loads its old `src` (`about:blank`
                 // if it had none) and then the URL.
@@ -413,15 +423,21 @@ impl Backend for IframeBackend {
     fn reload(&mut self) {
         // A cross-origin page doesn't let the app call `location.reload()`, so load the source
         // again. This discards any navigation within the page since the last `load`.
-        warn(self.load(&self.source.clone()));
+        warn("reload the page", self.load(&self.source.clone()));
     }
 
     fn back(&mut self) {
-        warn(self.evaluate_script("history.back()"));
+        warn(
+            "go back in the page's history",
+            self.evaluate_script("history.back()"),
+        );
     }
 
     fn forward(&mut self) {
-        warn(self.evaluate_script("history.forward()"));
+        warn(
+            "go forward in the page's history",
+            self.evaluate_script("history.forward()"),
+        );
     }
 
     fn can_go_back(&self) -> bool {
@@ -470,12 +486,23 @@ impl Backend for IframeBackend {
         }
     }
 
+    fn set_trust(&mut self, trust: PageTrust) {
+        if self.trust != trust {
+            self.trust = trust;
+            warn(
+                "load the page again with its new trust",
+                self.load(&self.source.clone()),
+            );
+        }
+    }
+
     fn set_theme(&mut self, theme: Theme) {
         // The page's `prefers-color-scheme` follows the `<iframe>`'s `color-scheme`. `place`
         // includes it when it writes the whole style. Set it here too, so that a hidden page
         // gets it before `place` runs again.
         self.theme = theme;
         warn(
+            "set the color scheme of the page",
             self.iframe
                 .style()
                 .set_property("color-scheme", color_scheme(theme))
