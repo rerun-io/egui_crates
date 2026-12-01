@@ -44,6 +44,7 @@ use crate::{Backend, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, Web
 use context::Context;
 use handlers::MenuItem;
 
+pub use error::CefError;
 pub use install::CefInstallStatus;
 pub use runtime::{CefInitOptions, CefProcess, init, run_subprocess, shutdown, status};
 #[cfg(feature = "cef-download")]

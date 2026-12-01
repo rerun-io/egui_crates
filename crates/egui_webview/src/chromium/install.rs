@@ -9,6 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::error::CefError;
 use super::runtime::CefInitOptions;
 
 /// The archive with the CEF build that the `cef` crate's bindings were made for, such as
@@ -66,8 +67,10 @@ fn versioned_dir(cef_dir: &Path) -> Option<PathBuf> {
 }
 
 /// Finds the folder with CEF's files. See [`CefInitOptions::cef_dir`] for where we look.
-pub fn find(options: &CefInitOptions, exe: &Path) -> Result<PathBuf, String> {
-    let exe_dir = exe.parent().ok_or("no executable directory")?;
+pub fn find(options: &CefInitOptions, exe: &Path) -> Result<PathBuf, CefError> {
+    let exe_dir = exe.parent().ok_or_else(|| CefError::NoExeDir {
+        exe: exe.to_owned(),
+    })?;
     let from_options = options
         .cef_dir
         .iter()
@@ -90,17 +93,13 @@ pub fn find(options: &CefInitOptions, exe: &Path) -> Result<PathBuf, String> {
         .flatten()
         .filter_map(|dir| std::path::absolute(dir).ok())
         .collect();
-    if let Some(dir) = candidates.iter().find(|dir| dir.join(LIBRARY).exists()) {
-        return Ok(dir.clone());
-    }
-    let searched: Vec<String> = candidates
+    let found = candidates
         .iter()
-        .map(|dir| dir.display().to_string())
-        .collect();
-    Err(format!(
-        "CEF isn't installed. Looked for `{LIBRARY}` in: {}",
-        searched.join(", ")
-    ))
+        .find(|dir| dir.join(LIBRARY).exists())
+        .cloned();
+    found.ok_or(CefError::NotFound {
+        searched: candidates,
+    })
 }
 
 /// Where the `cef` crate put CEF at build time, or where `CEF_PATH` says it is. This helps

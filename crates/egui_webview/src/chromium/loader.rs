@@ -14,7 +14,10 @@
 
 use std::ffi::c_void;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicPtr, Ordering};
+
+use super::error::CefError;
 
 cfg_select! {
     windows => {
@@ -73,14 +76,17 @@ fn open(path: &Path) -> Result<Library, libloading::Error> {
 ///
 /// Call it once, before the first call of a CEF function. The library stays loaded until the
 /// process exits.
-pub fn load(dir: &Path) -> Result<(), String> {
+pub fn load(dir: &Path) -> Result<(), CefError> {
     // Refer to the stubs, so that the linker takes them along with this function. Without
     // this, the `cef` crate's calls could end up in the CEF library, and then the app would
     // need the library to start. `black_box` keeps the optimizer from removing the reference.
     std::hint::black_box(&raw const egui_webview_cef_stubs);
 
     let path = dir.join(super::install::LIBRARY);
-    let library = open(&path).map_err(|err| format!("failed to load {}: {err}", path.display()))?;
+    let library = open(&path).map_err(|err| CefError::LoadLibrary {
+        path: path.clone(),
+        err: Arc::new(err),
+    })?;
 
     let mut missing = 0;
     for (name, slot) in NAMES.iter().zip(&SLOTS) {

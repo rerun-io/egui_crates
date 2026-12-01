@@ -175,7 +175,10 @@ impl WebViews {
                 matches!(&page.instance, Err(err) if is_cef_missing(err)) && cef_is_installed();
             if cef_arrived {
                 is_new_page = true;
-                page.instance = create_page(create, ctx, id, page.source.as_deref());
+                page.instance = create_page(create, ctx, id, page.source.as_deref(), trust);
+            }
+            if let Ok(instance) = &mut page.instance {
+                instance.set_trust(trust);
             }
             if let Some(new) = &source
                 && page.source.as_ref() != Some(new)
@@ -281,16 +284,23 @@ fn create_page(
     ctx: &Context,
     id: Id,
     source: Option<&WebViewSource>,
+    trust: PageTrust,
 ) -> Result<WebViewInstance, Arc<Error>> {
-    create(
-        ctx,
-        id,
-        source.unwrap_or(&WebViewSource::Html(String::new())),
-    )
-    .map_err(|err| {
+    let failed = |err: Error| {
         log::warn!("egui_webview: failed to create the page of {id:?}: {err}");
         Arc::new(err)
-    })
+    };
+    let empty = WebViewSource::Html(String::new());
+    if trust == PageTrust::default() {
+        return create(ctx, id, source.unwrap_or(&empty)).map_err(failed);
+    }
+    // Load the source only once the page has its trust.
+    let mut instance = create(ctx, id, &empty).map_err(failed)?;
+    instance.set_trust(trust);
+    if let Some(source) = source {
+        instance.load(source).map_err(failed)?;
+    }
+    Ok(instance)
 }
 
 /// Whether a page couldn't be created because CEF's files aren't on this machine.
@@ -711,7 +721,7 @@ pub fn cef_install_ui(ui: &mut Ui) -> crate::CefInstallStatus {
         CefInstallStatus::InstallFailed(err) => {
             ui.colored_label(
                 ui.visuals().error_fg_color,
-                format!("Installing Chromium (CEF) failed: {err}"),
+                format!("Chromium (CEF) couldn't be installed. {err}"),
             );
             install_button(ui, "Try again");
         }

@@ -30,31 +30,64 @@ pub enum CefError {
     CurrentExe(Arc<std::io::Error>),
 
     /// The executable has no parent directory to look for CEF in.
-    #[cfg(target_os = "macos")]
     #[error("CEF: the executable `{}` has no parent directory", exe.display())]
     NoExeDir {
         /// The path of the executable.
         exe: PathBuf,
     },
 
-    /// The CEF framework is in none of the places it can be.
-    #[cfg(target_os = "macos")]
+    /// CEF's files are in none of the places they can be. See
+    /// [`crate::CefInitOptions::cef_dir`] for the places.
+    ///
+    /// A webview reports this as [`crate::Error::CefNotInstalled`], and tries again once CEF
+    /// is installed. As a `CefError`, it only shows up in the log.
     #[error(
-        "The CEF framework is neither in the app bundle ({bundled:?}) nor in the download \
-         directory of the `cef` crate. Bundle the framework with the app, or set `CEF_PATH` to \
-         the directory of a CEF download"
+        "CEF isn't installed. Looked for `{}` in: {}",
+        super::install::LIBRARY,
+        display_paths(searched)
     )]
-    FrameworkNotFound {
-        /// Where the framework would be in an app bundle.
-        bundled: Vec<PathBuf>,
+    NotFound {
+        /// The folders that were searched.
+        searched: Vec<PathBuf>,
     },
 
     /// The CEF framework is there, but can't be loaded.
+    ///
+    /// CEF doesn't say why. The usual reason is the one in the message: the downloaded
+    /// framework isn't signed by the app's team.
     #[cfg(target_os = "macos")]
-    #[error("Failed to load the CEF framework from `{}`", path.display())]
+    #[error(
+        "Failed to load the CEF framework from `{}`. An app with the hardened runtime needs \
+         the `com.apple.security.cs.disable-library-validation` entitlement to load a CEF that \
+         it downloaded",
+        path.display()
+    )]
     LoadFramework {
         /// The path of the framework's library.
         path: PathBuf,
+    },
+
+    /// The CEF library is there, but can't be loaded.
+    #[cfg(any(target_os = "linux", windows))]
+    #[error("Failed to load the CEF library `{}`: {err}", path.display())]
+    LoadLibrary {
+        /// The path of the library.
+        path: PathBuf,
+
+        /// Why the system didn't load it.
+        err: Arc<libloading::Error>,
+    },
+
+    /// The CEF that was found is older than the one this app was built for. Calling into it
+    /// would crash.
+    #[error(
+        "The CEF in `{}` is older than the one this app was built for. Remove it, so that the \
+         right one can be installed",
+        dir.display()
+    )]
+    WrongVersion {
+        /// The folder with CEF's files.
+        dir: PathBuf,
     },
 
     /// [`crate::CefInitOptions::sandbox`] is set without the `cef-sandbox` feature.
@@ -110,6 +143,15 @@ pub enum CefError {
     /// The browser has no main frame, which is the case once it is closed.
     #[error("The CEF browser has no main frame")]
     NoMainFrame,
+}
+
+/// `paths`, separated by commas.
+fn display_paths(paths: &[PathBuf]) -> String {
+    let paths: Vec<String> = paths
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    paths.join(", ")
 }
 
 /// What to check when CEF fails to initialize with a cache directory.

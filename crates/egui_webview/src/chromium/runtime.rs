@@ -23,6 +23,7 @@ use egui::Ui;
 use tempfile::TempDir;
 
 use super::context::Context;
+use super::error::CefError;
 use super::install::{self, CefInstallStatus};
 use crate::{Error, Runtime, runtime::Engine};
 
@@ -199,7 +200,7 @@ pub fn run_subprocess(options: CefInitOptions) -> CefProcess {
     // The app itself doesn't load CEF here. That waits until the first webview needs it.
     if is_helper() {
         let exit_code = run_helper(&options).unwrap_or_else(|err| {
-            log::error!("egui_webview: {err}");
+            log::error!("egui_webview: a CEF helper process failed to start: {err}");
             1
         });
         return CefProcess::Helper { exit_code };
@@ -214,7 +215,7 @@ pub fn run_subprocess(options: CefInitOptions) -> CefProcess {
 }
 
 /// Runs this process as a CEF helper process, and returns its exit code.
-fn run_helper(options: &CefInitOptions) -> Result<i32, String> {
+fn run_helper(options: &CefInitOptions) -> Result<i32, CefError> {
     let args = cef::args::Args::new();
     // macOS helpers must enter the sandbox before loading the CEF framework.
     #[cfg(all(target_os = "macos", feature = "cef-sandbox"))]
@@ -222,7 +223,7 @@ fn run_helper(options: &CefInitOptions) -> Result<i32, String> {
 
     // The app loaded CEF before it started this helper, so the helper finds it in the same
     // place.
-    load_library(options).map_err(StartError::into_message)?;
+    load_library(options)?;
     let mut app = EguiApp::new(options.cache_dir.is_none());
     let exit_code = cef::execute_process(
         Some(args.as_main_args()),
@@ -250,7 +251,7 @@ fn is_helper() -> bool {
 fn helper_sandbox(
     options: &CefInitOptions,
     args: &cef::args::Args,
-) -> Result<Option<cef::sandbox::Sandbox>, String> {
+) -> Result<Option<cef::sandbox::Sandbox>, CefError> {
     if !options.sandbox {
         return Ok(None);
     }
@@ -273,40 +274,17 @@ fn lock_state() -> std::sync::MutexGuard<'static, State> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Why CEF didn't start.
-enum StartError {
-    /// CEF's files weren't found. The app can install them and try again.
-    NotInstalled(String),
-
-    /// CEF can't start in this process anymore.
-    Failed(String),
-}
-
-impl StartError {
-    fn into_message(self) -> String {
-        match self {
-            Self::NotInstalled(err) | Self::Failed(err) => err,
-        }
-    }
-}
-
-impl From<String> for StartError {
-    fn from(err: String) -> Self {
-        Self::Failed(err)
-    }
-}
-
 /// Loads the CEF library, and selects the CEF API version that these bindings were generated
 /// for. Both come before every other CEF call, and happen once per process.
 ///
 /// Returns the folder with CEF's files.
-fn load_library(options: &CefInitOptions) -> Result<&'static Path, StartError> {
+fn load_library(options: &CefInitOptions) -> Result<&'static Path, CefError> {
     static CEF_DIR: OnceLock<PathBuf> = OnceLock::new();
     if let Some(dir) = CEF_DIR.get() {
         return Ok(dir);
     }
-    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
-    let dir = install::find(options, &exe).map_err(StartError::NotInstalled)?;
+    let exe = current_exe()?;
+    let dir = install::find(options, &exe)?;
     cfg_select! {
         target_os = "macos" => { load_framework(&dir)?; }
         _ => { super::loader::load(&dir)?; }
@@ -314,22 +292,20 @@ fn load_library(options: &CefInitOptions) -> Result<&'static Path, StartError> {
     // A CEF that doesn't know the API version of these bindings answers with a null pointer.
     // It is older than the CEF this app was built for, and calling into it would crash.
     if cef::api_hash(sys::CEF_API_VERSION_LAST, 0).is_null() {
-        return Err(StartError::Failed(format!(
-            "the CEF in {} is another version than the one this app was built for",
-            dir.display()
-        )));
+        return Err(CefError::WrongVersion { dir });
     }
     Ok(CEF_DIR.get_or_init(|| dir))
 }
 
 /// Loads the CEF framework on macOS from `dir`.
 #[cfg(target_os = "macos")]
-fn load_framework(dir: &Path) -> Result<(), String> {
+fn load_framework(dir: &Path) -> Result<(), CefError> {
     use std::os::unix::ffi::OsStrExt as _;
 
     let path = dir.join(install::LIBRARY);
-    let path =
-        std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|err| err.to_string())?;
+    // A path with a NUL byte names no file.
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_err| CefError::LoadFramework { path: path.clone() })?;
     // SAFETY: `path` is a NUL-terminated C string that lives until after `cef::load_library`
     // returns.
     #[expect(unsafe_code)]
@@ -337,13 +313,7 @@ fn load_framework(dir: &Path) -> Result<(), String> {
     if cef::load_library(Some(name)) == 1 {
         Ok(())
     } else {
-        // CEF doesn't say why. The usual reason for a framework that is there is the one in
-        // the hint: the downloaded framework isn't signed by the app's team.
-        Err(format!(
-            "Failed to load the CEF framework from {path:?}. An app with the hardened runtime \
-             needs the `com.apple.security.cs.disable-library-validation` entitlement to load \
-             a CEF that it downloaded"
-        ))
+        Err(CefError::LoadFramework { path })
     }
 }
 
@@ -351,10 +321,14 @@ fn load_framework(dir: &Path) -> Result<(), String> {
 /// each of its passes.
 ///
 /// # Errors
-/// [`Error::NoRuntime`] if no [`Runtime`] runs on this thread. [`Error::Backend`] if CEF runs, or
-/// is to start, on another thread, if the CEF library can't be loaded, if CEF fails to
-/// initialize, or if CEF has shut down. The first failure is kept, so later calls fail in the
-/// same way.
+/// [`Error::NoRuntime`] if no [`Runtime`] runs on this thread.
+///
+/// [`Error::CefNotInstalled`] if CEF's files aren't on this machine. A later call looks for
+/// them again, so it works once the app has installed CEF.
+///
+/// [`Error::Backend`] with a [`CefError`] if CEF runs, or is to start, on another thread, if
+/// the CEF library can't be loaded, if CEF fails to initialize, or if CEF has shut down. The
+/// first such failure is kept, so later calls fail in the same way.
 pub fn initialize(ctx: &egui::Context) -> Result<Engine, Error> {
     profiling::function_scope!();
     let engine = Runtime::engine()?;
@@ -375,11 +349,11 @@ pub fn initialize(ctx: &egui::Context) -> Result<Engine, Error> {
                 }
             }
             // Stay ready, so that the next webview tries again after the app installed CEF.
-            Err(StartError::NotInstalled(err)) => {
+            Err(err @ CefError::NotFound { .. }) => {
                 log::debug!("egui_webview: {err}");
                 return Err(Error::CefNotInstalled);
             }
-            Err(StartError::Failed(err)) => State::Failed(err),
+            Err(err) => State::Failed(err),
         };
     }
     let err = match &*state {
@@ -461,8 +435,8 @@ pub fn can_install() -> bool {
 }
 
 /// Initializes CEF with `options`. Returns the cache directory to delete at shutdown, if any.
-fn start(options: &CefInitOptions) -> Result<Option<TempDir>, StartError> {
-    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+fn start(options: &CefInitOptions) -> Result<Option<TempDir>, CefError> {
+    let exe = current_exe()?;
     check_sandbox(options.sandbox, &exe)?;
     let cef_dir = load_library(options)?;
 
@@ -510,7 +484,10 @@ fn start(options: &CefInitOptions) -> Result<Option<TempDir>, StartError> {
     {
         Ok(temp_dir)
     } else {
-        Err("CEF failed to initialize".to_owned().into())
+        Err(CefError::Initialize {
+            exit_code: cef::get_exit_code(),
+            cache_dir: options.cache_dir.clone(),
+        })
     }
 }
 
