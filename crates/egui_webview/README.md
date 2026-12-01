@@ -125,6 +125,7 @@ The native backends ignore the trust: there the engine keeps every page apart fr
 
 The [`cef`](https://crates.io/crates/cef) crate downloads CEF (about 1 GB) the first time it is built.
 On Windows and macOS it also builds a small C++ wrapper library, which requires CMake and Ninja. On Linux it needs neither.
+Without them, the build of `cef-dll-sys` fails with a CMake error that doesn't name the missing tool. Install them with `brew install cmake ninja` on macOS. On Windows, use `winget install Kitware.CMake` and `winget install Ninja-build.Ninja`.
 Set `CEF_PATH` to share one download between projects.
 
 CEF launches its helper processes (renderer, GPU, …) from the app's own executable, so `main` also runs in each of them. That is why `egui_webview::Runtime::new` must run at the start of `main`, before anything but logging: in a helper process, it hands the process over to CEF and exits when the helper is done. In the app's own process, it returns the `Runtime`.
@@ -140,14 +141,18 @@ Creating the `Runtime` is cheap. It starts no engine, process, or thread. CEF it
 CEF is over 1 GB unpacked, so you may not want it in your installer.
 The app starts without CEF's files, and CEF is loaded when the first webview needs it.
 
-* `CefInitOptions::cef_dir` is a folder of your choice for CEF, such as your app's cache folder. CEF for this build goes in `<cef_dir>/<CEF version>/cef_<os>_<arch>`. CEF is also found next to the executable, and where the `cef` crate put it at build time.
+* `CefInitOptions::cef_dir` is a folder of your choice for CEF, such as your app's cache folder. CEF for this build goes in `<cef_dir>/<CEF version>/cef_<os>_<arch>`. CEF is also found next to the executable. During development, it is found where the `cef` crate put it at build time, too.
 * `egui_webview::cef_status` says whether CEF is there.
-* With the `cef-download` feature, `egui_webview::cef_install` downloads the CEF build that the crate was built with into `cef_dir`, on its own thread. For Linux on x86-64, that is about 330 MB, and 1.5 GB unpacked. For Windows on x86-64, it is about 175 MB, and 410 MB unpacked. Nothing is downloaded unless you call it, so ask the user first.
+* With the `cef-download` feature, `egui_webview::cef_install` downloads the CEF build that the crate was built with into `cef_dir`, on its own thread. For Linux on x86-64, that is about 330 MB, and 1.5 GB unpacked. For Windows on x86-64, it is about 175 MB, and 410 MB unpacked. Nothing is downloaded unless you call it, so ask the user first. It needs `cef_dir`. Without one, the install fails, and the webview offers no download.
 * `egui_webview::uses_cef` says whether `WebView` and `WebViewInstance::new` use CEF at all. On a platform with a system webview they don't, and `cef_status` alone would report a missing CEF that nothing needs.
 * A `WebView` whose page can't be created because CEF is missing says so in the page's place, offers the download, shows its progress, and shows the page once CEF is there. To show your own UI in its place, turn that off with `WebView::cef_install_ui(false)` and look at `WebViewResponse::error`.
 * `WebViewInstance::new` returns `Error::CefNotInstalled`. Show `egui_webview::cef_install_ui`, which is the UI that `WebView` shows, and create the page once `cef_status` is `CefInstallStatus::Installed`. The `cef_install` example does this.
 
 The helper processes look for CEF in the same places, so pass the same `cef_dir` in every run of `main`.
+
+An app update that comes with a newer CEF installs it next to the old one, and the old one stays. Another version of your app may still need it. Each version takes up to 1.5 GB, so remove the folders of versions that you no longer need.
+
+On macOS, an app with the hardened runtime, which notarization requires, only loads libraries that Apple or your own team signed. The downloaded CEF is signed by neither. Give the app the `com.apple.security.cs.disable-library-validation` entitlement, or it fails to load the CEF that it downloaded.
 
 #### Where to put CEF
 
@@ -168,11 +173,13 @@ That is `$XDG_CACHE_HOME` or `~/.cache` on Linux, `~/Library/Caches` on macOS, a
 They are two different things:
 
 * `CefInitOptions::cef_dir` is your app's folder, set in code. It is searched first, and it is the only place `cef_install` writes to.
-* `CEF_PATH` is an environment variable of the `cef` crate. At build time it says where the build keeps its CEF, instead of in `target`. At run time it is searched last, as a help for development. Without it, the last place searched is the build's own copy in `target`.
+* `CEF_PATH` is an environment variable of the `cef` crate. At build time it says where the build keeps its CEF, instead of in `target`. At run time it is searched last, as a help for development. Without it, the last place searched is the build's own copy in `target`. That copy only counts while the executable is in the same `target` folder, so an app on a user's machine never looks there. Neither does an app that `cargo install` put in `~/.cargo/bin`. It needs the download, or `CEF_PATH`. If you set Cargo's `build.build-dir`, the executable isn't in the folder of the build's copy either, so set `CEF_PATH` for development.
 
 When `CEF_PATH` is set, the build's copy in `target` isn't searched. That is how `CEF_PATH=/nonexistent` hides it below.
 
-Both use the same layout: CEF is in `<folder>/<CEF version>/cef_<os>_<arch>`, or directly in the folder. So one folder can be the build's `CEF_PATH` and an app's `cef_dir`.
+Both use the same layout. CEF is in `<folder>/<CEF version>/cef_<os>_<arch>`, or directly in the folder. So an app finds the CEF of a build if its `cef_dir` is the build's `CEF_PATH`.
+
+Don't let `cef_install` write into the build's `CEF_PATH`, though. It only unpacks the files that CEF needs at run time. A later build that finds that folder takes it for a complete CEF, and fails because the headers are missing.
 
 A build on your machine finds CEF by itself, and nothing is downloaded during normal development. If you built with `CEF_PATH`, set it when you run, too. An app on a user's machine has neither, and finds CEF in `cef_dir` or next to the executable.
 
@@ -194,7 +201,7 @@ Remove-Item Env:CEF_PATH
 
 Run the binary itself. With `cargo run`, the `CEF_PATH` would also reach the build of the `cef` crate, which would then try to download CEF to `/nonexistent`.
 
-* Click "Download Chromium", or set `EGUI_WEBVIEW_CEF_INSTALL=1` to start the download without a click. The second is a switch of the examples for tests, not of the library.
+* Click "Download Chromium".
 * The files land in the examples' cache folder, such as `~/.cache/egui_webview_examples/cef/156.0.26/cef_linux_x86_64` on Linux, or `%LOCALAPPDATA%\egui_webview_examples\cef\156.0.26\cef_windows_x86_64` on Windows. Delete `egui_webview_examples` to try again.
 * On Linux, `XDG_CACHE_HOME=/tmp/some_folder` moves the cache folder for one run. It moves every cache of the process, so fonts and shaders are cached there again, and the first run starts a bit slower.
 * `CEF_DOWNLOAD_URL=http://127.0.0.1:9` makes the download fail, to see the error and "Try again". The variable replaces CEF's build server with a mirror of your own. Only set it when you run the binary. The `cef` crate reads it at build time too.

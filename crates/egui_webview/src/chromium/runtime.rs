@@ -111,7 +111,11 @@ pub struct CefInitOptions {
     ///    layout that the `cef` crate uses for `CEF_PATH` at build time.
     /// 2. `cef_dir` itself.
     /// 3. Next to the executable, or in the app bundle on macOS.
-    /// 4. Where the `cef` crate put CEF at build time.
+    /// 4. Where the `CEF_PATH` environment variable says, or where the `cef` crate put CEF at
+    ///    build time. The second only counts while the executable is in the `target` folder
+    ///    it was built in, so not in an app that you ship.
+    ///
+    /// `cef_install` needs this folder. Without it, there is nowhere to install CEF.
     ///
     /// If CEF is in none of them, creating a webview fails with
     /// [`Error::CefNotInstalled`], and [`crate::cef_status`] is [`CefInstallStatus::NotInstalled`].
@@ -307,7 +311,14 @@ fn load_library(options: &CefInitOptions) -> Result<&'static Path, StartError> {
         target_os = "macos" => { load_framework(&dir)?; }
         _ => { super::loader::load(&dir)?; }
     }
-    _ = cef::api_hash(sys::CEF_API_VERSION_LAST, 0);
+    // A CEF that doesn't know the API version of these bindings answers with a null pointer.
+    // It is older than the CEF this app was built for, and calling into it would crash.
+    if cef::api_hash(sys::CEF_API_VERSION_LAST, 0).is_null() {
+        return Err(StartError::Failed(format!(
+            "the CEF in {} is another version than the one this app was built for",
+            dir.display()
+        )));
+    }
     Ok(CEF_DIR.get_or_init(|| dir))
 }
 
@@ -326,7 +337,13 @@ fn load_framework(dir: &Path) -> Result<(), String> {
     if cef::load_library(Some(name)) == 1 {
         Ok(())
     } else {
-        Err(CefError::LoadFramework { path })
+        // CEF doesn't say why. The usual reason for a framework that is there is the one in
+        // the hint: the downloaded framework isn't signed by the app's team.
+        Err(format!(
+            "Failed to load the CEF framework from {path:?}. An app with the hardened runtime \
+             needs the `com.apple.security.cs.disable-library-validation` entitlement to load \
+             a CEF that it downloaded"
+        ))
     }
 }
 
@@ -412,6 +429,9 @@ pub fn status() -> CefInstallStatus {
 /// Downloads CEF and installs it into [`CefInitOptions::cef_dir`], on a new thread. It does
 /// nothing if CEF is already installed, or while an install is running.
 ///
+/// The app must have set `cef_dir`. Without it the install fails, and
+/// [`crate::cef_install_ui`] shows no download button.
+///
 /// The download is the archive of the CEF build that this crate was built with, from CEF's
 /// build server, or from `CEF_DOWNLOAD_URL` if that is set. For Linux on x86-64, it is about
 /// 330 MB, and 1.5 GB unpacked. For Windows on x86-64, it is about 175 MB, and 410 MB unpacked.
@@ -432,6 +452,13 @@ pub fn install(ctx: &egui::Context) {
         _ => None,
     };
     install::install(ctx, cef_dir);
+}
+
+/// Whether [`install`] has a folder to install CEF in: the app created its [`Runtime`] with a
+/// [`CefInitOptions::cef_dir`].
+#[cfg(feature = "cef-download")]
+pub fn can_install() -> bool {
+    matches!(&*lock_state(), State::Ready { options, .. } if options.cef_dir.is_some())
 }
 
 /// Initializes CEF with `options`. Returns the cache directory to delete at shutdown, if any.
@@ -521,11 +548,21 @@ fn check_sandbox(sandbox: bool, exe: &Path) -> Result<(), CefError> {
     }
 }
 
-/// Whether `exe` is the main executable of an app bundle, with CEF in its `Frameworks`.
+/// Whether `exe` is the main executable of an app bundle, which has a `Frameworks` folder.
 #[cfg(target_os = "macos")]
 fn in_app_bundle(exe: &Path) -> bool {
     exe.parent()
         .is_some_and(|dir| dir.join("../Frameworks").exists())
+}
+
+/// Whether `cef_dir` is the `Frameworks` folder of the app bundle that `exe` is the main
+/// executable of.
+#[cfg(target_os = "macos")]
+fn is_bundle_frameworks(cef_dir: &Path, exe: &Path) -> bool {
+    let frameworks = exe
+        .parent()
+        .and_then(|dir| dir.join("../Frameworks").canonicalize().ok());
+    frameworks.is_some() && frameworks == cef_dir.canonicalize().ok()
 }
 
 /// Shuts CEF down, if it runs. Called when the [`Runtime`] and the last webview are dropped.
@@ -623,7 +660,9 @@ fn temp_cache_dir() -> std::io::Result<TempDir> {
 fn resource_paths(cef_dir: &Path, exe: &Path, settings: &mut cef::Settings) {
     cfg_select! {
         target_os = "macos" => {
-            if !in_app_bundle(exe) {
+            // CEF only looks for its framework in the app bundle. An app bundle that ships
+            // without CEF loads it from `cef_dir`, so CEF needs to be told.
+            if !is_bundle_frameworks(cef_dir, exe) {
                 settings.framework_dir_path = cef_dir
                     .join("Chromium Embedded Framework.framework")
                     .to_string_lossy()
