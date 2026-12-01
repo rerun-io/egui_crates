@@ -57,12 +57,13 @@ struct Placement {
 fn window_view(window: &impl HasWindowHandle) -> Result<Retained<NSView>, Error> {
     let handle = window.window_handle().map_err(Error::backend)?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return Err(Error::Unsupported);
+        return Err(Error::UnsupportedWindow("it has no AppKit window handle"));
     };
     // SAFETY: The handle points to an `NSView` that is alive while the handle is borrowed.
     // Retaining the view keeps it alive afterwards.
-    let view = unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }
-        .ok_or(Error::Unsupported)?;
+    let view = unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }.ok_or(
+        Error::UnsupportedWindow("its AppKit window handle has no view"),
+    )?;
 
     // egui's Metal layer is a sublayer of the view's layer, so the pages can go below it.
     // OpenGL draws into the view's backing layer, below all sublayers.

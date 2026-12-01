@@ -248,15 +248,19 @@ pub enum Error {
     )]
     NoRuntime,
 
-    /// This build has no backend for this platform, or the window handle of
-    /// [`eframe::EmbeddedViews`] is not one the platform's backend can use.
+    /// This build has no backend for this platform.
     ///
-    /// Natively, the backend is CEF, which needs the `cef` feature. See [`is_supported`].
+    /// On Linux and Windows, the backend is CEF, which needs the `cef` feature. See
+    /// [`is_supported`].
     #[error(
         "This build of `egui_webview` has no backend that can show a page here{}",
         if is_supported() { "" } else { ". Enable its `cef` feature" }
     )]
     Unsupported,
+
+    /// The window of [`eframe::EmbeddedViews`] is not one that the backend can show a page in.
+    #[error("egui_webview can't show a page in this window: {0}")]
+    UnsupportedWindow(&'static str),
 
     /// The backend reported an error. For the CEF backend, it is a [`CefError`].
     #[error(transparent)]

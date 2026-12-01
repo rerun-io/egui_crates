@@ -179,8 +179,9 @@ impl WebViewInstance {
     /// `id` must be unique in `ctx`: it is the id of both the widget and its embedded view.
     ///
     /// # Errors
-    /// [`Error::NoRuntime`] natively without a running [`crate::Runtime`], [`Error::Unsupported`] if no
-    /// backend supports this platform or the window of `embedded_views`, and
+    /// [`Error::NoRuntime`] natively without a running [`crate::Runtime`],
+    /// [`Error::Unsupported`] if no backend supports this platform,
+    /// [`Error::UnsupportedWindow`] if the backend can't use the window of `embedded_views`, and
     /// [`Error::Backend`] if the backend fails to create the page.
     pub fn new(
         ctx: &Context,
