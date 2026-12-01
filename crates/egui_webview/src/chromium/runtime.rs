@@ -4,8 +4,10 @@
 //! On Linux and Windows, CEF runs its message loop on a thread of its own. See [`THREADED`]. On
 //! macOS it can't, so egui's passes pump it there.
 
+mod open_browsers;
+
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Weak, mpsc};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
@@ -25,6 +27,7 @@ use cef::{
 use egui::Ui;
 use tempfile::TempDir;
 
+use self::open_browsers::OpenBrowsers;
 use super::context::Context;
 use super::error::CefError;
 use crate::{Error, Runtime, runtime::Engine};
@@ -57,21 +60,18 @@ pub const THREADED: bool = cfg!(any(target_os = "linux", target_os = "windows"))
 /// `on_schedule_message_pump_work`, but it can also have work pending that it didn't schedule.
 pub const MAX_PUMP_DELAY: Duration = Duration::from_millis(100);
 
-/// How long [`shutdown`] waits for the browsers to close.
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+/// Warn if CEF still has open browsers after this long during shutdown.
+const SLOW_SHUTDOWN: Duration = Duration::from_secs(3);
 
 /// Where CEF is in its life, which happens once per process.
 #[expect(clippy::disallowed_types)] // egui's `Mutex` has no `const` constructor for a `static`.
 static STATE: std::sync::Mutex<State> = std::sync::Mutex::new(State::Unchecked);
 
-/// Whether the last owner timed out waiting for an asynchronous browser close.
-static SHUTDOWN_PENDING: AtomicBool = AtomicBool::new(false);
-
 /// Whether CEF is initialized and not shut down, so that egui's passes may pump its message loop.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// The number of browsers that CEF created and hasn't closed yet.
-static OPEN_BROWSERS: AtomicUsize = AtomicUsize::new(0);
+static OPEN_BROWSERS: LazyLock<OpenBrowsers> = LazyLock::new(OpenBrowsers::default);
 
 /// The live pages, whose egui contexts [`wake`] repaints when CEF schedules work.
 ///
@@ -142,7 +142,7 @@ enum State {
     /// CEF failed to start, and can't be started again.
     Failed(CefError),
 
-    /// CEF has shut down, and can't be started again.
+    /// Shutdown has started and CEF can't be started again.
     ShutDown,
 }
 
@@ -305,8 +305,7 @@ fn load_framework() -> Result<(), CefError> {
     }
 }
 
-/// Initializes CEF once per process, and has `ctx` run CEF's message loop work at the start of
-/// each of its passes.
+/// Initializes CEF once per process and installs its external message pump when needed.
 ///
 /// # Errors
 /// [`Error::NoRuntime`] if no [`Runtime`] runs on this thread. [`Error::Backend`] if CEF runs, or
@@ -337,8 +336,9 @@ pub fn initialize(ctx: &egui::Context) -> Result<Engine, Error> {
     }
     let err = match &*state {
         State::Running { .. } => {
-            // egui ignores a second plugin of the same type.
-            ctx.add_plugin(CefPlugin);
+            if !THREADED {
+                ctx.add_plugin(CefPlugin);
+            }
             return Ok(engine);
         }
         // CEF starts its helper processes from this executable. Refuse to start them before the
@@ -449,66 +449,50 @@ fn in_app_bundle(exe: &Path) -> bool {
 
 /// Shuts CEF down, if it runs. Called when the [`Runtime`] and the last webview are dropped.
 ///
-/// If closing takes longer than [`SHUTDOWN_TIMEOUT`], a later pass of egui finishes shutdown.
+/// Waits for every browser to close before shutting down on the thread that initialized CEF.
 /// The temporary cache directory is deleted after shutdown. CEF can't start again in this process.
 pub fn shutdown() {
     profiling::function_scope!();
     let mut state = lock_state();
     let this_thread = std::thread::current().id();
-    // CEF belongs to the thread that created the first `Runtime`. Dropping the runtime of
-    // another thread leaves CEF alone.
     if let State::Ready { thread, .. } | State::Running { thread, .. } = &*state
         && *thread != this_thread
     {
         return;
     }
-    let State::Running { temp_dir, .. } = &mut *state else {
-        // CEF never started, so there is nothing to shut down. It can't start later either.
-        *state = State::ShutDown;
+    let State::Running { temp_dir, .. } = std::mem::replace(&mut *state, State::ShutDown) else {
         return;
     };
+    drop(state);
 
-    // Closing a browser takes a few turns of the message loop. CEF's own thread runs them, or we
-    // do.
-    let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
-    while 0 < OPEN_BROWSERS.load(Ordering::Relaxed) {
-        if deadline < Instant::now() {
-            log::warn!(
-                "egui_webview: deferring CEF shutdown until {} browsers finish closing",
-                OPEN_BROWSERS.load(Ordering::Relaxed)
-            );
-            SHUTDOWN_PENDING.store(true, Ordering::Relaxed);
-            return;
-        }
-        if !THREADED {
-            cef::do_message_loop_work();
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
     RUNNING.store(false, Ordering::Relaxed);
+    let started = Instant::now();
+    let pump = (!THREADED).then_some(|| {
+        cef::do_message_loop_work();
+        std::thread::sleep(Duration::from_millis(5));
+    });
+    OPEN_BROWSERS.wait_until_closed(pump, SLOW_SHUTDOWN);
     cef::shutdown();
-    let temp_dir = temp_dir.take();
-    *state = State::ShutDown;
 
     if let Some(dir) = temp_dir
         && let Err(err) = dir.close()
     {
         log::warn!("egui_webview: failed to delete temporary CEF cache: {err}");
     }
+    let elapsed = started.elapsed();
+    if SLOW_SHUTDOWN <= elapsed {
+        log::info!("egui_webview: CEF shutdown finished after {elapsed:?}");
+    }
 }
 
 /// Counts a browser that CEF created. Call from `on_after_created`.
 pub fn browser_opened() {
-    OPEN_BROWSERS.fetch_add(1, Ordering::Relaxed);
+    OPEN_BROWSERS.opened();
 }
 
 /// Counts a browser that CEF closed. Call from `on_before_close`.
 pub fn browser_closed() {
-    let was_last = OPEN_BROWSERS.fetch_sub(1, Ordering::Relaxed) == 1;
-    if was_last && SHUTDOWN_PENDING.load(Ordering::Relaxed) {
-        // The next pass finishes the shutdown. The closing page's context is still alive.
-        wake(Duration::ZERO);
-    }
+    OPEN_BROWSERS.closed();
 }
 
 /// Has [`wake`] repaint the egui context of `page` while the page lives.
@@ -566,8 +550,7 @@ fn resource_paths(exe: &Path, settings: &mut cef::Settings) {
     }
 }
 
-/// An egui plugin that runs CEF's message loop work at the start of every pass, unless CEF
-/// runs it on its own thread.
+/// Pumps CEF at the start of each egui pass on platforms with an external message pump.
 struct CefPlugin;
 
 impl egui::Plugin for CefPlugin {
@@ -577,16 +560,8 @@ impl egui::Plugin for CefPlugin {
 
     fn on_begin_pass(&mut self, _ui: &mut Ui) {
         if RUNNING.load(Ordering::Relaxed) {
-            if !THREADED {
-                profiling::scope!("cef::do_message_loop_work");
-                cef::do_message_loop_work();
-            }
-            if SHUTDOWN_PENDING.load(Ordering::Relaxed)
-                && OPEN_BROWSERS.load(Ordering::Relaxed) == 0
-            {
-                SHUTDOWN_PENDING.store(false, Ordering::Relaxed);
-                shutdown();
-            }
+            profiling::scope!("cef::do_message_loop_work");
+            cef::do_message_loop_work();
         }
     }
 }

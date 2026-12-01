@@ -1748,6 +1748,7 @@ dependencies = [
  "env_logger",
  "js-sys",
  "log",
+ "parking_lot",
  "profiling",
  "tempfile",
  "thiserror 2.0.21",

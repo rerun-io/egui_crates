@@ -39,9 +39,9 @@ thread_local! {
 ///
 /// Natively, only one [`Runtime`] may be alive at a time. Creating a second one panics.
 ///
-/// Each CEF webview keeps the engine alive until dropped. After the [`Runtime`] and the last
-/// webview are dropped, CEF shuts down once its browsers finish closing, and can't start again in
-/// this process.
+/// Each CEF webview keeps the engine alive until dropped. Dropping the last owner waits for all
+/// CEF browsers to close, then shuts down CEF. If a browser never closes, this wait can last
+/// indefinitely. CEF can't start again in this process.
 #[must_use = "keep the runtime until `eframe::run_native` returns"]
 #[derive(Debug)]
 #[cfg_attr(target_arch = "wasm32", expect(missing_copy_implementations))] // Not `Copy` natively.
