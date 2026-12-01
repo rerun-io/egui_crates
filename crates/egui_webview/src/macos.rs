@@ -16,16 +16,19 @@ mod focus_observer;
 use std::cell::Cell;
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use egui::{Context, EmbeddedViewOutput, FocusDirection, Pos2, Rect, Theme};
 use objc2::rc::Retained;
-use objc2::{DefinedClass as _, MainThreadMarker};
+use objc2::{DefinedClass as _, MainThreadMarker, MainThreadOnly as _};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization as _, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     NSAutoresizingMaskOptions, NSResponder, NSView,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::NSString;
 use objc2_quartz_core::CAMetalLayer;
+use objc2_web_kit::{WKUserScript, WKUserScriptInjectionTime};
 use raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle};
 use wry::WebViewExtMacOS as _;
 
@@ -33,7 +36,9 @@ use self::clip_view::ClipView;
 use self::focus_edge::FocusEdge;
 use self::focus_observer::FocusObserver;
 use crate::wry_page::WryPage;
-use crate::{Backend, Error, WebViewEvent, WebViewSource};
+use crate::{
+    Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
+};
 
 /// The output last applied to the views.
 #[derive(Debug, PartialEq)]
@@ -112,6 +117,9 @@ pub struct WryBackend {
     ///
     /// Also set when a focused page is hidden, so that it gets the focus back when shown again.
     pending_focus: Option<FocusDirection>,
+
+    /// The user script of [`Backend::set_document_start_script`], if any.
+    document_start_script: Option<Retained<WKUserScript>>,
 }
 
 impl WryBackend {
@@ -169,6 +177,7 @@ impl WryBackend {
             _focus_observer: focus_observer,
             focus_left,
             pending_focus: None,
+            document_start_script: None,
         })
     }
 
@@ -228,6 +237,45 @@ impl Backend for WryBackend {
 
     fn can_go_forward(&self) -> bool {
         self.page.can_go_forward()
+    }
+
+    fn widget(&self) -> Arc<dyn PageWidget> {
+        Arc::new(EmbeddedWidget)
+    }
+
+    fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
+        let controller = self.page.webview.manager();
+        // SAFETY: The controller is private to this webview, and we are on the main thread, as
+        // its `mtm` shows.
+        unsafe {
+            if let Some(old) = self.document_start_script.take() {
+                // `WebKit` can only remove all user scripts, so add back the others, such as
+                // wry's initialization scripts.
+                let others: Vec<_> = controller
+                    .userScripts()
+                    .iter()
+                    .filter(|user_script| Retained::as_ptr(user_script) != Retained::as_ptr(&old))
+                    .collect();
+                controller.removeAllUserScripts();
+                for user_script in &others {
+                    controller.addUserScript(user_script);
+                }
+            }
+            if let Some(JavaScript(source)) = script {
+                let user_script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    WKUserScript::alloc(controller.mtm()),
+                    &NSString::from_str(source),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    true,
+                );
+                controller.addUserScript(&user_script);
+                self.document_start_script = Some(user_script);
+            }
+        }
+    }
+
+    fn set_trust(&mut self, _trust: PageTrust) {
+        // `WebKit` keeps every page in a process apart from the app.
     }
 
     fn set_theme(&mut self, theme: Theme) {

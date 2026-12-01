@@ -118,7 +118,7 @@ flowchart TB
         CefWidget["<b>chromium::Context</b><br/>widget of Cef; paints a texture"]
         Wry["<b>WryBackend</b> (macOS)<br/>WKWebView below egui"]
         Iframe["<b>IframeBackend</b> (web)<br/>&lt;iframe&gt; below the canvas"]
-        Cef["<b>CefBackend</b> (not macOS, or feature cef)<br/>off-screen Chromium"]
+        Cef["<b>CefBackend</b> (feature cef)<br/>off-screen Chromium"]
     end
 
     subgraph egui
@@ -145,14 +145,32 @@ For the embedded backends (web, macOS) it is an `egui::EmbeddedView`, which egui
 `Backend::place` then moves the page there.
 The CEF backend paints the page as a texture instead, and its `place` always gets `None`.
 
+## Trust on the web
+
+On the web, a page is an `<iframe>` in the app's own document, so the browser has to keep it apart from the app.
+`PageTrust` says how much the app trusts a page, whether it comes from a URL or from HTML:
+
+* `PageTrust::Isolated` (the default): a sandbox with an origin of its own. The page has no cookies and no storage, so a user can't sign in to it. Use it for a page from anywhere, such as a URL a user typed.
+* `PageTrust::OwnOrigin`: the same sandbox, but the page keeps the origin of its URL, with its cookies and storage. A page with the app's origin, which includes HTML, can remove the sandbox.
+* `PageTrust::Full`: no sandbox. Only use it for a page that the app chose itself.
+
+```rust,ignore
+let response = egui_webview::WebView::new(egui::Id::unique("dashboard"))
+    .url(&url)
+    .trust(egui_webview::PageTrust::OwnOrigin)
+    .show(ui);
+```
+
+A page in the sandbox can't navigate the app's window, show dialogs such as `alert`, or download files, and it can only be loaded from an `http` or `https` URL.
+The native backends ignore the trust: there the engine keeps every page apart from the app.
+
 ## CEF
 
 The [`cef`](https://crates.io/crates/cef) crate downloads CEF (about 1 GB) the first time it is built.
 On Windows and macOS it also builds a small C++ wrapper library, which requires CMake and Ninja; on Linux it links `libcef.so` directly.
 Set `CEF_PATH` to share one download between projects.
 
-CEF runs its helper processes from the app's own executable, which is why `egui_webview::init` must run first in `main`.
-Where CEF is built, it calls `egui_webview::cef_init`: in a helper process that runs CEF and exits, and otherwise it returns the shutdown guard.
+CEF launches its helper processes (renderer, GPU, …) from the app's own executable, so `main` also runs in each of them. That is why `egui_webview::Runtime::new` must run at the start of `main`, before anything but logging: in a helper process, it hands the process over to CEF and exits when the helper is done. In the app's own process, it returns the `Runtime`.
 
 Creating the `Runtime` is cheap. It starts no engine, process, or thread. CEF itself starts when the first CEF webview is created, so there is no reason to create the `Runtime` later than at the start of `main`.
 

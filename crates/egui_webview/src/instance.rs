@@ -193,14 +193,12 @@ impl WebViewInstance {
         match DefaultBackend::pick() {
             DefaultBackend::Cef => {
                 _ = embedded_views;
-                #[cfg(cef_backend)]
-                {
-                    Self::new_cef(ctx, id, source)
-                }
-                #[cfg(not(cef_backend))]
-                {
-                    _ = (ctx, id, source);
-                    Err(Error::Unsupported)
+                cfg_select! {
+                    cef_backend => { Self::new_cef(ctx, id, source) }
+                    _ => {
+                        _ = (ctx, id, source);
+                        Err(Error::Unsupported)
+                    }
                 }
             }
             DefaultBackend::Platform => {
@@ -237,14 +235,14 @@ impl WebViewInstance {
     ///
     /// This works with every egui renderer (wgpu on Vulkan, Metal or DX12, or glow) on every
     /// native platform. [`Self::new`] uses it on platforms without a system webview, such as
-    /// Linux, and when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`. On macOS it
-    /// requires the `cef` feature. It always requires a call to [`crate::init`] first in `main`.
+    /// Linux, and on macOS when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`. It
+    /// requires the `cef` feature, and a running [`crate::Runtime`].
     ///
     /// `id` must be unique in `ctx`.
     ///
     /// # Errors
-    /// [`Error::Backend`] if [`crate::init`] hasn't run, or if CEF fails to initialize or to
-    /// create the browser.
+    /// [`Error::NoRuntime`] without a running [`crate::Runtime`], and [`Error::Backend`] if CEF
+    /// fails to initialize or to create the browser.
     #[cfg(cef_backend)]
     pub fn new_cef(
         ctx: &Context,
@@ -385,6 +383,7 @@ impl WebViewInstance {
             .iter()
             .find(|output| output.id == self.id && output.visible.is_positive());
         self.update_theme(ctx);
+        self.update_style_sheet(ctx);
         self.backend.place(ctx, output);
     }
 

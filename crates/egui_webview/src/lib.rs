@@ -23,7 +23,7 @@
 //! }
 //!
 //! fn main() -> eframe::Result {
-//!     let _guard = egui_webview::init(); // Must come first, see `init`.
+//!     let _runtime = egui_webview::Runtime::new(); // Must come first, see `Runtime`.
 //!
 //!     eframe::run_native(
 //!         "My app",
@@ -50,8 +50,8 @@
 //!
 //! A [`WebViewInstance`] shows its page through a [`Backend`], in one of two ways:
 //!
-//! - Off-screen rendering (CEF, except on macOS without the `cef` feature): the page renders into a texture that egui
-//!   paints like any other image, and the widget forwards egui's input to the page.
+//! - Off-screen rendering (CEF, with the `cef` feature): the page renders into a texture that
+//!   egui paints like any other image, and the widget forwards egui's input to the page.
 //! - An embedded view (`WKWebView` on macOS, an `<iframe>` on the web): the page lies below egui's
 //!   surface. Its rect is an [`egui::EmbeddedView`], which clears the rect to
 //!   transparent so the page shows through. After every pass of the root viewport,
@@ -94,7 +94,7 @@ mod mailbox;
 mod runtime;
 mod style;
 mod trust;
-#[cfg(platform_backend)]
+#[cfg(target_arch = "wasm32")]
 mod web;
 mod webviews;
 #[cfg(wry_backend)]
@@ -116,41 +116,11 @@ pub use url::{self, Url};
 
 /// Whether this build has a backend that can show pages.
 ///
-/// ```no_run
-/// let _guard = egui_webview::init();
-/// // … run the app
-/// ```
-///
-/// Currently, it only does something where CEF is built, and then it calls
-/// `egui_webview::cef_init`: CEF starts its helper processes (renderer, GPU, …) from the app's
-/// own executable, and in such a process this function runs the helper and then exits the
-/// process instead of returning. Elsewhere, such as on the web, it does nothing.
-pub fn init() -> ShutdownGuard {
-    cfg_select! {
-        cef_backend => { cef_init() }
-        _ => { ShutdownGuard { _runtime: None } }
-    }
-}
-
-/// Keeps the webview runtime alive on the thread that initialized it.
-///
-/// Keep the guard until `eframe::run_native` returns. Repeated calls to [`init`] on that
-/// thread share the runtime. Each CEF webview also holds it until dropped. After the last
-/// owner is dropped, CEF shuts down once its browsers finish closing.
-#[must_use = "keep the guard while using webviews"]
-#[derive(Debug)]
-pub struct ShutdownGuard {
-    _runtime: Option<std::rc::Rc<Shutdown>>,
-}
-
-#[derive(Debug)]
-struct Shutdown;
-
-impl Drop for Shutdown {
-    fn drop(&mut self) {
-        #[cfg(cef_backend)]
-        chromium::shutdown();
-    }
+/// That is the `<iframe>` backend on the web, the `WKWebView` backend on macOS, and CEF on
+/// Linux, macOS, and Windows with the `cef` feature.
+/// Without a backend, [`WebViewInstance::new`] returns an error.
+pub const fn is_supported() -> bool {
+    cfg!(any(cef_backend, platform_backend))
 }
 
 /// What should the webview load?

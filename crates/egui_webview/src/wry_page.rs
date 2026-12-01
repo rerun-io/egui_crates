@@ -107,20 +107,20 @@ impl WryPage {
     pub fn set_zoom(&self, zoom: f32) {
         if self.zoom.get() != zoom {
             self.zoom.set(zoom);
-            warn(self.webview.zoom(zoom.into()));
+            warn("zoom the page", self.webview.zoom(zoom.into()));
         }
     }
 
     pub fn reload(&self) {
-        warn(self.webview.reload());
+        warn("reload the page", self.webview.reload());
     }
 
     pub fn back(&self) {
-        warn(self.webview.go_back());
+        warn("go back", self.webview.go_back());
     }
 
     pub fn forward(&self) {
-        warn(self.webview.go_forward());
+        warn("go forward", self.webview.go_forward());
     }
 
     pub fn can_go_back(&self) -> bool {
