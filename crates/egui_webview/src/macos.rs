@@ -35,7 +35,7 @@ use wry::WebViewExtMacOS as _;
 use self::clip_view::ClipView;
 use self::focus_edge::FocusEdge;
 use self::focus_observer::FocusObserver;
-use crate::wry_page::WryPage;
+use crate::wry_page::{WryError, WryPage};
 use crate::{
     Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
 };
@@ -55,7 +55,7 @@ struct Placement {
 /// If `window` has no `AppKit` window handle, or if egui doesn't render with Metal, since the
 /// pages would then cover egui.
 fn window_view(window: &impl HasWindowHandle) -> Result<Retained<NSView>, Error> {
-    let handle = window.window_handle().map_err(Error::backend)?;
+    let handle = window.window_handle().map_err(WryError::from)?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
         return Err(Error::UnsupportedWindow("it has no AppKit window handle"));
     };
@@ -77,10 +77,7 @@ fn window_view(window: &impl HasWindowHandle) -> Result<Retained<NSView>, Error>
     if has_metal_layer {
         Ok(view)
     } else {
-        Err(Error::backend(
-            "egui doesn't render with Metal, so the page would cover egui. \
-             Use eframe's wgpu renderer.",
-        ))
+        Err(WryError::NotMetal.into())
     }
 }
 
@@ -130,8 +127,7 @@ impl WryBackend {
         window: &impl HasWindowHandle,
     ) -> Result<Self, Error> {
         profiling::function_scope!();
-        let mtm = MainThreadMarker::new()
-            .ok_or_else(|| Error::backend("webviews have to be made on the main thread"))?;
+        let mtm = MainThreadMarker::new().ok_or(WryError::NotMainThread)?;
         let parent = window_view(window)?;
 
         let clip = ClipView::new(mtm);

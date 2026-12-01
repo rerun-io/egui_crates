@@ -1,6 +1,9 @@
 //! A wry webview and the events it reports, shared by the backends built on wry.
 
+mod error;
 mod ipc;
+
+pub use error::WryError;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -71,7 +74,7 @@ impl WryPage {
             profiling::scope!("build_as_child");
             ipc::prepare(builder, &on_message)
                 .build_as_child(parent)
-                .map_err(Error::backend)?
+                .map_err(WryError::from)?
         };
         let ipc = ipc::Ipc::new(&webview, on_message);
         let page = Self {
@@ -94,12 +97,14 @@ impl WryPage {
             }
             WebViewSource::Url(url) => self.webview.load_url(url.as_str()),
         }
-        .map_err(Error::backend)
+        .map_err(|err| WryError::from(err).into())
     }
 
     pub fn evaluate_script(&self, script: &str) -> Result<(), Error> {
         profiling::function_scope!();
-        self.webview.evaluate_script(script).map_err(Error::backend)
+        self.webview
+            .evaluate_script(script)
+            .map_err(|err| WryError::from(err).into())
     }
 
     /// Zooms the page by `zoom`, so that it scales together with egui's
@@ -149,7 +154,7 @@ fn check_url(source: &WebViewSource) -> Result<(), Error> {
             if let WebViewSource::Url(url) = source
                 && NSURL::URLWithString(&NSString::from_str(url.as_str())).is_none()
             {
-                return Err(Error::backend(format!("NSURL can't parse {url}")));
+                return Err(WryError::InvalidUrl { url: url.clone() }.into());
             }
             Ok(())
         }

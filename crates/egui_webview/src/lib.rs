@@ -111,6 +111,8 @@ pub use runtime::Runtime;
 pub use style::PageStyle;
 pub use trust::PageTrust;
 pub use webviews::{WebView, WebViews};
+#[cfg(wry_backend)]
+pub use wry_page::WryError;
 
 pub use url::{self, Url};
 
@@ -262,7 +264,8 @@ pub enum Error {
     #[error("egui_webview can't show a page in this window: {0}")]
     UnsupportedWindow(&'static str),
 
-    /// The backend reported an error. For the CEF backend, it is a [`CefError`].
+    /// The backend reported an error. For the CEF backend, it is a `CefError`, and for the
+    /// `WKWebView` backend on macOS a `WryError`.
     #[error(transparent)]
     Backend(Box<dyn std::error::Error + Send + Sync>),
 
