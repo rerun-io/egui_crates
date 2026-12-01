@@ -65,18 +65,16 @@ fn export_archive(cef_dir: &Path) {
     println!("cargo::rerun-if-changed={}", path.display());
     // Without the file, the crate still builds. It just can't install CEF at run time.
     let json = std::fs::read_to_string(&path).unwrap_or_default();
-    let name = json_string(&json, "name").unwrap_or_default();
-    let sha1 = json_string(&json, "sha1").unwrap_or_default();
+    let archive: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+    let string = |key| {
+        archive
+            .get(key)
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+    };
+    let (name, sha1) = (string("name"), string("sha1"));
     println!("cargo::rustc-env=EGUI_WEBVIEW_CEF_ARCHIVE={name}");
     println!("cargo::rustc-env=EGUI_WEBVIEW_CEF_SHA1={sha1}");
-}
-
-/// The string value of `key` in the flat JSON object `json`. It doesn't handle escapes, which
-/// file names and hashes don't have.
-fn json_string<'a>(json: &'a str, key: &str) -> Option<&'a str> {
-    let (_, after_key) = json.split_once(&format!("\"{key}\""))?;
-    let (_, after_quote) = after_key.split_once(':')?.1.split_once('"')?;
-    Some(after_quote.split_once('"')?.0)
 }
 
 /// Writes `contents` to `name` in the build's output directory.

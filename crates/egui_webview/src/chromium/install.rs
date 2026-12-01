@@ -138,8 +138,8 @@ cfg_select! {
         pub use download::{install, status};
     }
     _ => {
-        /// Without the `cef-download` feature, nothing installs CEF, so it is there or it
-        /// isn't.
+        /// No install can run without the `cef-download` feature, so there is never one to
+        /// report.
         pub fn status() -> Option<CefInstallStatus> {
             None
         }

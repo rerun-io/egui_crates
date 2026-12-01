@@ -143,7 +143,7 @@ The app starts without CEF's files, and CEF is loaded when the first webview nee
 
 * `CefInitOptions::cef_dir` is a folder of your choice for CEF, such as your app's cache folder. CEF for this build goes in `<cef_dir>/<CEF version>/cef_<os>_<arch>`. CEF is also found next to the executable. During development, it is found where the `cef` crate put it at build time, too.
 * `egui_webview::cef_status` says whether CEF is there.
-* With the `cef-download` feature, `egui_webview::cef_install` downloads the CEF build that the crate was built with into `cef_dir`, on its own thread. For Linux on x86-64, that is about 330 MB, and 1.5 GB unpacked. For Windows on x86-64, it is about 175 MB, and 410 MB unpacked. Nothing is downloaded unless you call it, so ask the user first. It needs `cef_dir`. Without one, the install fails, and the webview offers no download.
+* With the `cef-download` feature, `egui_webview::cef_install` downloads the CEF build that the crate was built with into `cef_dir`, on its own thread. It is a few hundred MB. Nothing is downloaded unless you call it, so ask the user first. It needs `cef_dir`. Without one, the install fails, and the webview offers no download. The download comes from CEF's build server. Set `CefInitOptions::download_url` to serve the same archive from a server of your own.
 * `egui_webview::uses_cef` says whether `WebView` and `WebViewInstance::new` use CEF at all. On a platform with a system webview they don't, and `cef_status` alone would report a missing CEF that nothing needs.
 * A `WebView` whose page can't be created because CEF is missing says so in the page's place, offers the download, shows its progress, and shows the page once CEF is there. To show your own UI in its place, turn that off with `WebView::cef_install_ui(false)` and look at `WebViewResponse::error`.
 * `WebViewInstance::new` returns `Error::CefNotInstalled`. Show `egui_webview::cef_install_ui`, which is the UI that `WebView` shows, and create the page once `cef_status` is `CefInstallStatus::Installed`. The `cef_install` example does this.
@@ -204,8 +204,6 @@ Run the binary itself. With `cargo run`, the `CEF_PATH` would also reach the bui
 * Click "Download Chromium".
 * The files land in the examples' cache folder, such as `~/.cache/egui_webview_examples/cef/156.0.26/cef_linux_x86_64` on Linux, or `%LOCALAPPDATA%\egui_webview_examples\cef\156.0.26\cef_windows_x86_64` on Windows. Delete `egui_webview_examples` to try again.
 * On Linux, `XDG_CACHE_HOME=/tmp/some_folder` moves the cache folder for one run. It moves every cache of the process, so fonts and shaders are cached there again, and the first run starts a bit slower.
-* `CEF_DOWNLOAD_URL=http://127.0.0.1:9` makes the download fail, to see the error and "Try again". The variable replaces CEF's build server with a mirror of your own. Only set it when you run the binary. The `cef` crate reads it at build time too.
-* `cargo test -p egui_webview --features cef-download --lib -- --ignored install` runs the download and install into a temporary folder, without a window.
 
 ### Sandbox
 

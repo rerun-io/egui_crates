@@ -74,6 +74,9 @@ fn open(path: &Path) -> Result<Library, libloading::Error> {
 /// Call it once, before the first call of a CEF function. The library stays loaded until the
 /// process exits.
 pub fn load(dir: &Path) -> Result<(), String> {
+    // Refer to the stubs, so that the linker takes them along with this function. Without
+    // this, the `cef` crate's calls could end up in the CEF library, and then the app would
+    // need the library to start. `black_box` keeps the optimizer from removing the reference.
     std::hint::black_box(&raw const egui_webview_cef_stubs);
 
     let path = dir.join(super::install::LIBRARY);

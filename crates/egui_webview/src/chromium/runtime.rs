@@ -120,6 +120,23 @@ pub struct CefInitOptions {
     /// If CEF is in none of them, creating a webview fails with
     /// [`Error::CefNotInstalled`], and [`crate::cef_status`] is [`CefInstallStatus::NotInstalled`].
     pub cef_dir: Option<PathBuf>,
+
+    /// Where `cef_install` downloads CEF from, such as `https://cdn.example.com/cef`. With
+    /// `None`, the default, it is CEF's build server, `https://cef-builds.spotifycdn.com`.
+    ///
+    /// Use it to serve CEF from a server of your own. An app that you ship then doesn't
+    /// depend on how long CEF's build server keeps a build.
+    ///
+    /// The archive is downloaded from `<download_url>/<archive name>`. The name is the one
+    /// on CEF's build server, such as `cef_binary_156.0.31+…_linux64_minimal.tar.bz2`. You
+    /// find it in the `archive.json` of the CEF that the build downloaded.
+    ///
+    /// Copy the file from CEF's build server as it is. Its SHA-1 is checked, so a file that
+    /// was packed again is rejected.
+    ///
+    /// The `CEF_DOWNLOAD_URL` environment variable wins over this, so that whoever runs the
+    /// app can still pick a mirror.
+    pub download_url: Option<String>,
 }
 
 /// What [`crate::run_cef_subprocess`] found this process to be.
@@ -432,10 +449,9 @@ pub fn status() -> CefInstallStatus {
 /// The app must have set `cef_dir`. Without it the install fails, and
 /// [`crate::cef_install_ui`] shows no download button.
 ///
-/// The download is the archive of the CEF build that this crate was built with, from CEF's
-/// build server, or from `CEF_DOWNLOAD_URL` if that is set. For Linux on x86-64, it is about
-/// 330 MB, and 1.5 GB unpacked. For Windows on x86-64, it is about 175 MB, and 410 MB unpacked.
-/// Its SHA-1 is checked before anything uses it.
+/// The download is the archive of the CEF build that this crate was built with. It comes from
+/// CEF's build server, or from [`CefInitOptions::download_url`]. Its SHA-1 is checked before
+/// anything uses it.
 ///
 /// Follow the install with [`status`]. `ctx` is repainted when the status changes. Once it is
 /// [`CefInstallStatus::Installed`], new webviews work, and a [`crate::WebView`] that was waiting for
@@ -447,11 +463,11 @@ pub fn install(ctx: &egui::Context) {
     if status() == CefInstallStatus::Installed {
         return;
     }
-    let cef_dir = match &*lock_state() {
-        State::Ready { options, .. } => options.cef_dir.clone(),
-        _ => None,
+    let (cef_dir, download_url) = match &*lock_state() {
+        State::Ready { options, .. } => (options.cef_dir.clone(), options.download_url.clone()),
+        _ => (None, None),
     };
-    install::install(ctx, cef_dir);
+    install::install(ctx, cef_dir, download_url);
 }
 
 /// Whether [`install`] has a folder to install CEF in: the app created its [`Runtime`] with a

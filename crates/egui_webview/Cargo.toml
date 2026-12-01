@@ -43,6 +43,7 @@ cef-download = ["cef", "dep:bzip2", "dep:sha1_smol", "dep:tar", "dep:ureq"]
 
 [build-dependencies]
 cfg_aliases.workspace = true
+serde_json.workspace = true
 
 [dependencies]
 eframe = { workspace = true, default-features = false }
