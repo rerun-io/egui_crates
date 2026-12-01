@@ -1332,7 +1332,7 @@ dependencies = [
 [[package]]
 name = "ecolor"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 dependencies = [
  "bytemuck",
  "color-hex",
@@ -1378,7 +1378,7 @@ dependencies = [
 [[package]]
 name = "eframe"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1435,7 +1435,7 @@ dependencies = [
 [[package]]
 name = "egui"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 dependencies = [
  "accesskit 0.25.2",
  "ahash",
@@ -1475,7 +1475,7 @@ dependencies = [
 [[package]]
 name = "egui-wgpu"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1515,7 +1515,7 @@ dependencies = [
 [[package]]
 name = "egui-winit"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 dependencies = [
  "accesskit_winit 0.34.2",
  "arboard",
@@ -1538,7 +1538,7 @@ dependencies = [
 [[package]]
 name = "egui_demo_lib"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 dependencies = [
  "egui 0.37.0",
  "egui_extras",
@@ -1549,7 +1549,7 @@ dependencies = [
 [[package]]
 name = "egui_extras"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 dependencies = [
  "ahash",
  "egui 0.37.0",
@@ -1579,7 +1579,7 @@ dependencies = [
 [[package]]
 name = "egui_glow"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 dependencies = [
  "bytemuck",
  "egui 0.37.0",
@@ -1592,7 +1592,7 @@ dependencies = [
 [[package]]
 name = "egui_inspection"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 dependencies = [
  "egui 0.37.0",
  "rmp-serde",
@@ -1642,7 +1642,7 @@ dependencies = [
 [[package]]
 name = "egui_kittest"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 dependencies = [
  "dify",
  "eframe 0.37.0",
@@ -1680,7 +1680,7 @@ dependencies = [
 [[package]]
 name = "egui_system_font_provider"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 dependencies = [
  "epaint 0.37.0",
  "fontique",
@@ -1771,7 +1771,7 @@ dependencies = [
 [[package]]
 name = "emath"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 dependencies = [
  "bytemuck",
  "serde",
@@ -1892,7 +1892,7 @@ dependencies = [
 [[package]]
 name = "epaint"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1923,7 +1923,7 @@ source = "git+https://github.com/emilk/egui?branch=lucas%2Fkittest-inspect#0cefd
 [[package]]
 name = "epaint_default_fonts"
 version = "0.37.0"
-source = "git+https://github.com/emilk/egui.git?branch=main#d617d03e17911a5e54d48f0969ae40470bd10097"
+source = "git+https://github.com/emilk/egui.git?branch=main#41a2b3f6910861d61018ca7b57090827191f124a"
 
 [[package]]
 name = "equivalent"

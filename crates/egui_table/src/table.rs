@@ -110,6 +110,10 @@ impl HeaderRow {
 /// table row number or similar.
 /// A sticky column is sometimes called a "gutter".
 ///
+/// ## Style
+/// The table is painted with the fills of [`egui::style::TableStyle`] from [`egui::Visuals::table`].
+/// To style one table, change the style of its [`Ui`] before showing it.
+///
 /// ## Batteries not included
 /// * You need to specify the `Table` size beforehand
 /// * Does not add any margins to cells. Add it yourself with [`egui::Frame`].
@@ -144,6 +148,9 @@ pub struct Table {
     ///
     /// Useful for log views or terminal emulation.
     stick_to_bottom: bool,
+
+    /// Give the row under the mouse pointer [`egui::style::TableStyle::hovered_row_fill`]?
+    highlight_hovered_row: bool,
 }
 
 impl Default for Table {
@@ -158,6 +165,7 @@ impl Default for Table {
             scroll_to_columns: None,
             scroll_to_rows: None,
             stick_to_bottom: false,
+            highlight_hovered_row: false,
         }
     }
 }
@@ -248,6 +256,13 @@ pub trait TableDelegate {
     fn default_row_height(&self) -> f32 {
         20.0
     }
+
+    /// Is this row selected?
+    ///
+    /// Selected rows get [`egui::style::TableStyle::selected_row_fill`].
+    fn is_row_selected(&self, _row_nr: u64) -> bool {
+        false
+    }
 }
 
 impl Table {
@@ -313,6 +328,15 @@ impl Table {
     #[inline]
     pub fn stick_to_bottom(mut self, stick: bool) -> Self {
         self.stick_to_bottom = stick;
+        self
+    }
+
+    /// Give the row under the mouse pointer [`egui::style::TableStyle::hovered_row_fill`].
+    ///
+    /// Default is `false`.
+    #[inline]
+    pub fn highlight_hovered_row(mut self, highlight_hovered_row: bool) -> Self {
+        self.highlight_hovered_row = highlight_hovered_row;
         self
     }
 
@@ -463,6 +487,8 @@ impl Table {
             self.headers.iter().map(|h| h.height).sum(),
         );
 
+        let striped = ui.visuals().table_striped();
+
         let mut ui_builder = UiBuilder::new().layout(Layout::top_down(Align::Min));
         if do_full_sizing_pass {
             ui_builder = ui_builder.sizing_pass().invisible();
@@ -489,17 +515,26 @@ impl Table {
                     }
                 }
 
+                let scroll_content_size = Vec2::new(
+                    self.columns[self.num_sticky_cols..]
+                        .iter()
+                        .map(|c| c.current)
+                        .sum(),
+                    self.get_row_top_offset(ui, id, table_delegate, self.num_rows),
+                );
+
+                // The table is anchored at the top left of the space it is given,
+                // and is at most as large as that space:
+                let table_rect = Rect::from_min_size(
+                    ui.cursor().min,
+                    (sticky_size + scroll_content_size).min(ui.available_size()),
+                );
+
                 SplitScroll {
                     scroll_enabled: Vec2b::new(true, true),
                     fixed_size: sticky_size,
                     scroll_outer_size: (ui.available_size() - sticky_size).at_least(Vec2::ZERO),
-                    scroll_content_size: Vec2::new(
-                        self.columns[self.num_sticky_cols..]
-                            .iter()
-                            .map(|c| c.current)
-                            .sum(),
-                        self.get_row_top_offset(ui, id, table_delegate, self.num_rows),
-                    ),
+                    scroll_content_size,
                     stick_to_bottom: self.stick_to_bottom,
                 }
                 .show(
@@ -514,6 +549,10 @@ impl Table {
                         max_column_widths: vec![0.0; num_columns],
                         visible_column_lines: Default::default(),
                         do_full_sizing_pass,
+                        striped,
+                        viewport: Rect::from_min_size(ui.cursor().min, ui.available_size())
+                            .intersect(ui.clip_rect()),
+                        table_rect,
                         has_prefetched: false,
                         egui_ctx: ui.clone(),
                     },
@@ -587,6 +626,18 @@ struct TableSplitScrollDelegate<'a> {
 
     do_full_sizing_pass: bool,
 
+    /// Give odd rows [`egui::style::TableStyle::stripe_fill`]?
+    ///
+    /// The header counts as row 0, so with a header the first body row is striped.
+    striped: bool,
+
+    /// The visible part of the space given to the table, including the header.
+    viewport: Rect,
+
+    /// The visible part of the table.
+    /// Smaller than the space given to it, if the table is smaller.
+    table_rect: Rect,
+
     has_prefetched: bool,
 
     egui_ctx: Context,
@@ -640,6 +691,10 @@ impl TableSplitScrollDelegate<'_> {
             };
 
             let y_range = Rangef::new(self.header_row_y[row_nr], self.header_row_y[row_nr + 1]);
+
+            let row_rect = Rect::from_x_y_ranges(self.table_rect.x_range(), y_range);
+            ui.painter()
+                .rect_filled(row_rect, 0.0, ui.visuals().table.header_fill);
 
             for (group_index, col_range) in groups.into_iter().enumerate() {
                 let start = col_range.start;
@@ -736,6 +791,36 @@ impl TableSplitScrollDelegate<'_> {
         }
     }
 
+    /// Paint the fill of a body row.
+    fn paint_row_background(&self, row_ui: &Ui, row_nr: u64, row_rect: Rect) {
+        let visuals = row_ui.visuals();
+        let painter = row_ui.painter();
+        let has_header = !self.table.headers.is_empty();
+        if self.striped && (u64::from(has_header) + row_nr) % 2 == 1 {
+            painter.rect_filled(row_rect, 0.0, visuals.table_stripe_fill());
+        }
+
+        if self.table_delegate.is_row_selected(row_nr) {
+            painter.rect_filled(row_rect, 0.0, visuals.table_selected_row_fill());
+        } else if self.table.highlight_hovered_row && self.is_row_hovered(row_ui, row_rect) {
+            painter.rect_filled(row_rect, 0.0, visuals.table_hovered_row_fill());
+        }
+    }
+
+    /// Is the mouse pointer over the visible part of this row, in any of the regions?
+    ///
+    /// Not while something is dragged, e.g. a scroll bar or a resize line.
+    fn is_row_hovered(&self, row_ui: &Ui, row_rect: Rect) -> bool {
+        let ctx = row_ui.ctx();
+        if ctx.dragged_id().is_some() {
+            return false;
+        }
+        let mut body_rect = self.table_rect.intersect(self.viewport);
+        body_rect.min.y = body_rect.min.y.at_least(*self.header_row_y.last());
+        let hover_rect = Rect::from_x_y_ranges(body_rect.x_range(), row_rect.y_range());
+        ctx.rect_contains_pointer(row_ui.layer_id(), hover_rect.intersect(body_rect))
+    }
+
     /// Show the cells of the visible rows in `region_cols`.
     fn region_ui(
         &mut self,
@@ -815,6 +900,8 @@ impl TableSplitScrollDelegate<'_> {
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             row_ui.set_min_size(row_rect.size());
+
+            self.paint_row_background(&row_ui, row_nr, row_rect);
 
             self.table_delegate.row_ui(&mut row_ui, row_nr);
 
