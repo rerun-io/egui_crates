@@ -18,6 +18,19 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
+        /// Called when the browser starts or stops loading, and when it can go back or forward
+        /// in its history, which a page can change without a load.
+        fn on_loading_state_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            _is_loading: ::std::os::raw::c_int,
+            _can_go_back: ::std::os::raw::c_int,
+            _can_go_forward: ::std::os::raw::c_int,
+        ) {
+            // The app reads `can_go_back` and `can_go_forward` in its next pass.
+            self.context.request_repaint();
+        }
+
         fn on_load_start(
             &self,
             _browser: Option<&mut Browser>,

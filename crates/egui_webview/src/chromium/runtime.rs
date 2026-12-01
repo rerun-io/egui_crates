@@ -504,7 +504,11 @@ pub fn browser_opened() {
 
 /// Counts a browser that CEF closed. Call from `on_before_close`.
 pub fn browser_closed() {
-    OPEN_BROWSERS.fetch_sub(1, Ordering::Relaxed);
+    let was_last = OPEN_BROWSERS.fetch_sub(1, Ordering::Relaxed) == 1;
+    if was_last && SHUTDOWN_PENDING.load(Ordering::Relaxed) {
+        // The next pass finishes the shutdown. The closing page's context is still alive.
+        wake(Duration::ZERO);
+    }
 }
 
 /// Has [`wake`] repaint the egui context of `page` while the page lives.

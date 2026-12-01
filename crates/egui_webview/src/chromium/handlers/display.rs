@@ -48,6 +48,7 @@ wrap_display_handler! {
         ) -> ::std::os::raw::c_int {
             let text = text.map(|t| t.to_string()).filter(|t| !t.is_empty());
             self.context.lock_state().tooltip = text;
+            self.context.request_repaint();
             1
         }
     }

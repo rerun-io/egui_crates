@@ -67,6 +67,8 @@ wrap_render_handler! {
             let popup_size = egui::vec2(rect.width as f32, rect.height as f32);
             let requested = Rect::from_min_size(pos2(rect.x as f32, rect.y as f32), popup_size);
             state.popup_placement = Some(PopupPlacement::new(size, requested));
+            drop(state);
+            self.context.request_repaint();
         }
 
         fn on_paint(
@@ -138,6 +140,8 @@ wrap_render_handler! {
                     pos2((last.x + last.width) as f32, last.y as f32),
                     egui::vec2(1.0, last.height as f32),
                 ));
+                // egui places the IME's candidate window in its next pass.
+                self.context.request_repaint();
             }
         }
     }
