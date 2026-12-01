@@ -12,6 +12,7 @@
 mod clip_view;
 mod focus_edge;
 mod focus_observer;
+mod navigation;
 
 use std::cell::Cell;
 use std::ptr::NonNull;
@@ -35,6 +36,7 @@ use wry::WebViewExtMacOS as _;
 use self::clip_view::ClipView;
 use self::focus_edge::FocusEdge;
 use self::focus_observer::FocusObserver;
+use self::navigation::NavigationDelegate;
 use crate::wry_page::{WryError, WryPage};
 use crate::{
     Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
@@ -107,6 +109,9 @@ pub struct WryBackend {
     /// Keeps `AppKit` focus notifications active even while egui is idle.
     _focus_observer: Retained<FocusObserver>,
 
+    /// Reports failed loads and crashes. The `WKWebView` only holds a weak reference to it.
+    _navigation: Retained<NavigationDelegate>,
+
     /// The direction in which the keyboard focus left the page, set by a [`FocusEdge`].
     focus_left: Rc<Cell<Option<FocusDirection>>>,
 
@@ -166,12 +171,14 @@ impl WryBackend {
         }
 
         let focus_observer = FocusObserver::new(ctx, page.webview.ns_window(), &view);
+        let navigation = NavigationDelegate::install(mtm, &view, Rc::clone(&page.send_event));
         Ok(Self {
             page,
             clip,
             last: None,
             focus_edges,
             _focus_observer: focus_observer,
+            _navigation: navigation,
             focus_left,
             pending_focus: None,
             document_start_script: None,

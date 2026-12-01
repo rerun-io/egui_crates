@@ -13,6 +13,9 @@ use raw_window_handle::HasWindowHandle;
 
 use crate::{Error, WebViewEvent, WebViewSource, reported_url, warn};
 
+/// Reports a [`WebViewEvent`] of the page, and wakes egui to pick it up.
+pub type SendEvent = Rc<dyn Fn(WebViewEvent)>;
+
 /// A wry webview, together with the [`WebViewEvent`]s it reported since the last
 /// [`Self::take_events`].
 ///
@@ -21,6 +24,9 @@ pub struct WryPage {
     _ipc: ipc::Ipc,
     pub webview: wry::WebView,
     events: Rc<RefCell<Vec<WebViewEvent>>>,
+
+    /// Adds to [`Self::take_events`]. Give it to code that learns of events outside of wry.
+    pub send_event: SendEvent,
 
     /// The page zoom last set with [`Self::set_zoom`].
     zoom: Cell<f32>,
@@ -47,27 +53,30 @@ impl WryPage {
     ) -> Result<Self, Error> {
         profiling::function_scope!();
         let events = Rc::new(RefCell::new(Vec::new()));
-        let on_message: ipc::OnMessage = Rc::new({
+        let send_event: SendEvent = Rc::new({
             let (ctx, events) = (ctx.clone(), Rc::clone(&events));
-            move |text| {
-                events.borrow_mut().push(WebViewEvent::Message(text));
+            move |event| {
+                events.borrow_mut().push(event);
                 ctx.request_repaint();
             }
+        });
+        let on_message: ipc::OnMessage = Rc::new({
+            let send_event = Rc::clone(&send_event);
+            move |text| send_event(WebViewEvent::Message(text))
         });
         let builder = wry::WebViewBuilder::new()
             // Otherwise wry activates the app when it creates the webview.
             .with_focused(false)
             .with_on_page_load_handler({
-                let (ctx, events) = (ctx.clone(), Rc::clone(&events));
+                let send_event = Rc::clone(&send_event);
                 move |event, url| {
                     let Some(url) = reported_url(&url) else {
                         return;
                     };
-                    events.borrow_mut().push(match event {
+                    send_event(match event {
                         wry::PageLoadEvent::Started => WebViewEvent::Loading { url },
                         wry::PageLoadEvent::Finished => WebViewEvent::Loaded { url },
                     });
-                    ctx.request_repaint();
                 }
             });
         let webview = {
@@ -81,6 +90,7 @@ impl WryPage {
             _ipc: ipc,
             webview,
             events,
+            send_event,
             zoom: Cell::new(1.0),
         };
         page.load(source)?;

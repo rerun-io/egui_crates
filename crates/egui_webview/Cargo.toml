@@ -121,8 +121,9 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std",
-  "NSDictionary",
   "NSArray",
+  "NSDictionary",
+  "NSError",
   "NSKeyValueObserving",
   "NSString",
   "NSURL",
@@ -136,10 +137,13 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 objc2-web-kit = { version = "0.3.2", default-features = false, features = [
   "std",
   "WKFrameInfo",
+  "WKNavigation",
+  "WKNavigationDelegate",
   "WKScriptMessage",
   "WKScriptMessageHandler",
   "WKUserContentController",
   "WKUserScript",
+  "WKWebView",
 ] }
 raw-window-handle = "0.6.2"
 wry = { version = "0.57.1", default-features = false }
