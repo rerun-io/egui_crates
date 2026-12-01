@@ -57,11 +57,14 @@ pub use backend::{Backend, EmbeddedWidget, PageWidget};
 pub use chromium::install as cef_install;
 #[cfg(cef_backend)]
 pub use chromium::{
-    CefInitOptions, CefInstallStatus, CefOptions, CefProcess, run_subprocess as run_cef_subprocess,
-    status as cef_status,
+    CefError, CefInitOptions, CefInstallStatus, CefOptions, CefProcess,
+    run_subprocess as run_cef_subprocess, status as cef_status,
 };
+pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse, uses_cef};
 pub use runtime::Runtime;
+pub use style::PageStyle;
+pub use trust::PageTrust;
 #[cfg(cef_backend)]
 pub use webviews::cef_install_ui;
 pub use webviews::{WebView, WebViews};
@@ -216,9 +219,14 @@ pub enum Error {
     /// and `cef_status`.
     ///
     /// Only the CEF backend returns this.
+    #[error(
+        "CEF (Chromium) isn't installed. Install it with `egui_webview::cef_install`, or put \
+         it where `CefInitOptions::cef_dir` says"
+    )]
     CefNotInstalled,
 
-    /// The backend reported an error.
+    /// The backend reported an error. For the CEF backend, it is a [`CefError`].
+    #[error(transparent)]
     Backend(Box<dyn std::error::Error + Send + Sync>),
 
     /// On the web, only a page with [`PageTrust::Full`] can be loaded from a URL that is
@@ -234,29 +242,5 @@ impl Error {
     /// Wraps `err` in [`Self::Backend`].
     pub fn backend(err: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         Self::Backend(err.into())
-    }
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NoRuntime => write!(
-                f,
-                "No running egui_webview::Runtime. Create one with `egui_webview::Runtime::new()` \
-                 first in `main`, and keep it until `eframe::run_native` returns"
-            ),
-            Self::Unsupported => write!(f, "No webview backend is available on this platform"),
-            Self::CefNotInstalled => write!(f, "CEF (Chromium) isn't installed"),
-            Self::Backend(err) => write!(f, "Webview failed: {err}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::NoRuntime | Self::Unsupported | Self::CefNotInstalled => None,
-            Self::Backend(err) => Some(err.as_ref()),
-        }
     }
 }
