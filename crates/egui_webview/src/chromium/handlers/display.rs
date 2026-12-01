@@ -36,7 +36,7 @@ wrap_display_handler! {
             type_: cef::CursorType,
             _custom_cursor_info: Option<&cef::CursorInfo>,
         ) -> ::std::os::raw::c_int {
-            self.context.state.lock().cursor = cursor_icon(*type_.as_ref());
+            self.context.lock_state().cursor = cursor_icon(*type_.as_ref());
             self.context.request_repaint();
             1
         }
@@ -47,7 +47,7 @@ wrap_display_handler! {
             text: Option<&mut CefString>,
         ) -> ::std::os::raw::c_int {
             let text = text.map(|t| t.to_string()).filter(|t| !t.is_empty());
-            self.context.state.lock().tooltip = text;
+            self.context.lock_state().tooltip = text;
             1
         }
     }

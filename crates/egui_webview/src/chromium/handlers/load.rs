@@ -29,7 +29,7 @@ wrap_load_handler! {
             // the browser process hears of the document. The script runs after the scripts in
             // the document's `<head>`, and usually before the first paint.
             // The state must not stay locked across the call into CEF.
-            let script = self.context.state.lock().document_start_script.clone();
+            let script = self.context.lock_state().document_start_script.clone();
             if let Some(frame) = &frame
                 && let Some(JavaScript(script)) = script
             {
@@ -37,7 +37,7 @@ wrap_load_handler! {
             }
             if let Some(url) = main_frame_url(frame) {
                 {
-                    let mut state = self.context.state.lock();
+                    let mut state = self.context.lock_state();
                     // The render process may report no focus change when the focused page goes
                     // away.
                     state.focused_node_editable = false;
@@ -55,7 +55,7 @@ wrap_load_handler! {
         ) {
             // CEF also ends a load that failed, which `on_load_error` has reported.
             if let Some(url) = main_frame_url(frame)
-                && !self.context.state.lock().load_failed
+                && !self.context.lock_state().load_failed
             {
                 self.context.send(WebViewEvent::Loaded { url });
             }
@@ -84,7 +84,7 @@ wrap_load_handler! {
             } else {
                 format!("{text} ({code:?})")
             };
-            self.context.state.lock().load_failed = true;
+            self.context.lock_state().load_failed = true;
             self.context.send(WebViewEvent::LoadFailed { url, error });
         }
     }
