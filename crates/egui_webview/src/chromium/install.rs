@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::error::CefError;
+use super::error::{CefError, CefInstallError};
 use super::runtime::CefInitOptions;
 
 /// The archive with the CEF build that the `cef` crate's bindings were made for, such as
@@ -30,7 +30,7 @@ pub const LIBRARY: &str = cfg_select! {
 };
 
 /// Whether CEF is on this machine. See [`crate::cef_status`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum CefInstallStatus {
     /// CEF's files weren't found. A webview can't show a page until they are there.
@@ -50,8 +50,15 @@ pub enum CefInstallStatus {
     /// CEF's files are there.
     Installed,
 
-    /// `cef_install` failed, with this message. Calling it again starts over.
-    InstallFailed(String),
+    /// `cef_install` failed. Calling it again starts over.
+    InstallFailed(CefInstallError),
+}
+
+impl CefInstallStatus {
+    /// Whether CEF's files are there, so that a webview can show a page.
+    pub fn is_installed(&self) -> bool {
+        matches!(self, Self::Installed)
+    }
 }
 
 /// The CEF version in [`ARCHIVE`], such as `156.0.26`.

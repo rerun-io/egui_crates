@@ -312,7 +312,7 @@ fn is_cef_missing(err: &Error) -> bool {
 fn cef_is_installed() -> bool {
     cfg_select! {
         cef_backend => {
-            crate::cef_status() == crate::CefInstallStatus::Installed
+            crate::cef_status().is_installed()
         }
         _ => { false }
     }
@@ -658,7 +658,7 @@ fn missing_cef_ui(ui: &mut Ui, rect: egui::Rect) {
             .layout(layout),
     );
     ui.add_space((rect.height() * 0.4 - 24.0).max(0.0));
-    if cef_install_ui(&mut ui) == crate::CefInstallStatus::Installed {
+    if cef_install_ui(&mut ui).is_installed() {
         // The page is created after this pass.
         ui.spinner();
     }
@@ -689,7 +689,7 @@ fn missing_cef_ui(ui: &mut Ui, rect: egui::Rect) {
 ///
 /// // In `eframe::App::output_hook`. `WebViewInstance::new` fails with
 /// // `Error::CefNotInstalled` until CEF is there.
-/// if self.webview.is_none() && egui_webview::cef_status() == CefInstallStatus::Installed {
+/// if self.webview.is_none() && egui_webview::cef_status().is_installed() {
 ///     self.webview = WebViewInstance::new(ctx, id, &source, &embedded_views).ok();
 /// }
 /// ```

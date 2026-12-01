@@ -395,7 +395,7 @@ pub fn initialize(ctx: &egui::Context) -> Result<Engine, Error> {
 pub fn status() -> CefInstallStatus {
     // A running or failed install says more than whether the files are there.
     if let Some(status) = install::status()
-        && status != CefInstallStatus::Installed
+        && !status.is_installed()
     {
         return status;
     }
@@ -434,7 +434,7 @@ pub fn status() -> CefInstallStatus {
 /// Only call this after the user agreed to the download.
 #[cfg(feature = "cef-download")]
 pub fn install(ctx: &egui::Context) {
-    if status() == CefInstallStatus::Installed {
+    if status().is_installed() {
         return;
     }
     let (cef_dir, download_url) = match &*lock_state() {

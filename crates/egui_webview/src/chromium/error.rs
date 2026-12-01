@@ -153,6 +153,104 @@ pub enum CefError {
     NoMainFrame,
 }
 
+/// Why `cef_install` failed. [`crate::CefInstallStatus::InstallFailed`] has it.
+///
+/// It is `Clone` because the app reads the status in every frame.
+#[derive(Clone, Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum CefInstallError {
+    /// The app set no folder to install CEF in.
+    #[error("Set `CefInitOptions::cef_dir` to the folder that CEF should be installed in")]
+    NoCefDir,
+
+    /// The build script found no `archive.json` with the name and hash of the CEF archive.
+    #[error(
+        "This build doesn't know which CEF archive to download, because the `cef` crate left \
+         no `archive.json` at build time"
+    )]
+    UnknownArchive,
+
+    /// The thread that installs CEF couldn't be started.
+    #[error("Failed to start the thread that installs CEF: {0}")]
+    Spawn(Arc<std::io::Error>),
+
+    /// The thread that installs CEF ended without a result, so it panicked.
+    #[error("The CEF install stopped unexpectedly. Try again")]
+    Stopped,
+
+    /// A file or folder of the install couldn't be created, written, renamed or removed.
+    #[error("Failed to {action} `{}`: {err}", path.display())]
+    Io {
+        /// What was tried, as in "failed to {action}".
+        action: &'static str,
+
+        /// The file or folder.
+        path: PathBuf,
+
+        /// Why it failed.
+        err: Arc<std::io::Error>,
+    },
+
+    /// The server didn't answer, or the connection broke.
+    #[error("Failed to download CEF from {base}: {err}")]
+    Download {
+        /// The server, without the archive's name.
+        base: String,
+
+        /// Why it failed.
+        err: Arc<dyn std::error::Error + Send + Sync>,
+    },
+
+    /// The server closed the connection before the whole archive had arrived.
+    #[error(
+        "The CEF download from {base} stopped after {} of {} MB. Try again",
+        downloaded / 1_000_000,
+        total / 1_000_000
+    )]
+    CutOff {
+        /// The server, without the archive's name.
+        base: String,
+
+        /// How many bytes arrived.
+        downloaded: u64,
+
+        /// The size of the archive in bytes.
+        total: u64,
+    },
+
+    /// The archive isn't the one that this crate was built with.
+    #[error(
+        "The CEF download from {base} is corrupt, or another file: its SHA-1 is {sha1}, \
+         expected {expected}"
+    )]
+    WrongSha1 {
+        /// The server, without the archive's name.
+        base: String,
+
+        /// The SHA-1 of what was downloaded.
+        sha1: String,
+
+        /// The SHA-1 of the archive that this crate was built with.
+        expected: String,
+    },
+
+    /// The archive couldn't be read or unpacked.
+    #[error("Failed to unpack CEF: {}", chain(.0.as_ref()))]
+    Unpack(Arc<std::io::Error>),
+}
+
+/// `err` and what caused it. The `tar` crate keeps the cause, such as a full disk, out of
+/// its own message.
+fn chain(err: &dyn std::error::Error) -> String {
+    let mut text = err.to_string();
+    let mut source = err.source();
+    while let Some(err) = source {
+        text = format!("{text}: {err}");
+        source = err.source();
+    }
+    text
+}
+
 /// `paths`, separated by commas.
 fn display_paths(paths: &[PathBuf]) -> String {
     let paths: Vec<String> = paths
