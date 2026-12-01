@@ -17,6 +17,7 @@
 #![allow(clippy::transmute_ptr_to_ptr)] // Triggered by what the cef-rs `wrap_*` macros expand to.
 
 mod context;
+mod error;
 mod handlers;
 mod input;
 mod keys;
@@ -36,10 +37,11 @@ use egui::{
     Vec2, ViewportId, pos2,
 };
 
-use crate::{Backend, Error, JavaScript, PageWidget, WebViewEvent, WebViewSource};
+use crate::{Backend, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource};
 use context::Context;
 use handlers::MenuItem;
 
+pub use error::CefError;
 pub use runtime::{CefInitOptions, CefProcess, init, run_subprocess, shutdown};
 
 /// How CEF renders a page. Pass it to [`crate::WebViewInstance::new_cef_with_options`].
@@ -225,7 +227,7 @@ impl CefBackend {
             )
         })
         .flatten()
-        .ok_or_else(|| Error::backend("CEF failed to create a browser"))?;
+        .ok_or(CefError::CreateBrowser)?;
         // A windowless browser starts out focused. Blur it, so that it has the focus only while
         // egui's focus is on the webview.
         if let Some(host) = browser.host() {
@@ -252,7 +254,7 @@ impl CefBackend {
     fn main_frame(&self) -> Result<cef::Frame, Error> {
         self.browser
             .main_frame()
-            .ok_or_else(|| Error::backend("the CEF browser has no main frame"))
+            .ok_or_else(|| CefError::NoMainFrame.into())
     }
 }
 
@@ -508,6 +510,10 @@ impl Backend for CefBackend {
 
     fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
         self.context.state.lock().document_start_script = script.cloned();
+    }
+
+    fn set_trust(&mut self, _trust: PageTrust) {
+        // CEF keeps every page in a process apart from the app.
     }
 
     fn set_theme(&mut self, theme: Theme) {
