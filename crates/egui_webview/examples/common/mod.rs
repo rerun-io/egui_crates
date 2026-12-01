@@ -14,8 +14,9 @@ pub fn run(title: &str, create: eframe::AppCreator<'static>) -> eframe::Result {
     let _runtime = cfg_select! {
         feature = "cef" => {
             // CEF is loaded when the first page needs it. If it isn't on this machine, the
-            // webview offers to download it into `cef_dir`. CEF can be downloaded again, so it
-            // belongs in the cache folder, in a subfolder of the app's own.
+            // webview offers to download it into `cef_dir`. That needs the `cef-download`
+            // feature. CEF can be downloaded again, so it belongs in the cache folder, in a
+            // subfolder of the app's own.
             egui_webview::Runtime::with_cef_options(egui_webview::CefInitOptions {
                 cef_dir: dirs::cache_dir().map(|dir| dir.join("egui_webview_examples").join("cef")),
                 ..Default::default()

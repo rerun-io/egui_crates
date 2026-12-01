@@ -32,7 +32,9 @@ pub fn status() -> Option<CefInstallStatus> {
 
 /// Downloads CEF into `cef_dir` on a new thread, unless a download is already running.
 /// `ctx` is repainted while it runs, and when it is done.
-pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>) {
+///
+/// `download_url` is [`crate::CefInitOptions::download_url`].
+pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>, download_url: Option<String>) {
     {
         let mut install = lock_install();
         // An earlier install that finished doesn't stop a new one. The files may be gone
@@ -52,7 +54,7 @@ pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>) {
             let ctx = ctx.clone();
             move || {
                 let _finish = Finish(ctx.clone());
-                let result = run(cef_dir.as_deref(), &ctx);
+                let result = run(cef_dir.as_deref(), download_url.as_deref(), &ctx);
                 if let Err(err) = &result {
                     log::warn!("egui_webview: failed to install CEF: {err}");
                 }
@@ -88,7 +90,11 @@ impl Drop for Finish {
 }
 
 /// Installs CEF into its folder in `cef_dir`, unless it is already there.
-fn run(cef_dir: Option<&Path>, ctx: &egui::Context) -> Result<(), String> {
+fn run(
+    cef_dir: Option<&Path>,
+    download_url: Option<&str>,
+    ctx: &egui::Context,
+) -> Result<(), String> {
     let cef_dir = cef_dir
         .ok_or("set `CefInitOptions::cef_dir` to the folder that CEF should be installed in")?;
     if ARCHIVE.is_empty() || ARCHIVE_SHA1.is_empty() {
@@ -120,7 +126,7 @@ fn run(cef_dir: Option<&Path>, ctx: &egui::Context) -> Result<(), String> {
     let is_unpacked = std::fs::read_to_string(&archive_json_path).is_ok_and(|json| json == archive_json);
     if !is_unpacked {
         remove_dir(&partial)?;
-        if let Err(err) = download_and_unpack(&partial, ctx) {
+        if let Err(err) = download_and_unpack(&partial, download_url, ctx) {
             // Don't leave up to 1.5 GB of a failed download behind.
             _ = remove_dir(&partial);
             return Err(err);
@@ -150,11 +156,23 @@ fn io_error(action: &str, path: &Path, err: &std::io::Error) -> String {
 ///
 /// The archive is unpacked while it downloads. Its SHA-1 is checked at the end, before
 /// anything uses the files.
-fn download_and_unpack(dest: &Path, ctx: &egui::Context) -> Result<(), String> {
-    let base = std::env::var("CEF_DOWNLOAD_URL").unwrap_or_else(|_| DOWNLOAD_URL.to_owned());
+fn download_and_unpack(
+    dest: &Path,
+    download_url: Option<&str>,
+    ctx: &egui::Context,
+) -> Result<(), String> {
+    // The environment variable is from whoever runs the app, so it wins over the app's own
+    // choice.
+    let base = std::env::var("CEF_DOWNLOAD_URL")
+        .ok()
+        .or_else(|| download_url.map(str::to_owned))
+        .unwrap_or_else(|| DOWNLOAD_URL.to_owned());
+    let base = base.trim_end_matches('/');
     // A `+` in a URL path is read as a space by some servers.
     let url = format!("{base}/{}", ARCHIVE.replace('+', "%2B"));
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        // So that whoever runs the server can tell these downloads apart in their logs.
+        .user_agent(concat!("egui_webview/", env!("CARGO_PKG_VERSION")))
         .timeout_connect(Some(TIMEOUT))
         .timeout_recv_response(Some(TIMEOUT))
         // This starts again with every read, so it doesn't limit the whole download.
@@ -326,7 +344,7 @@ mod tests {
     #[ignore = "downloads CEF"]
     fn install_puts_cef_where_find_looks() {
         let dir = tempfile::tempdir().expect("no temporary folder");
-        run(Some(dir.path()), &egui::Context::default()).expect("the install failed");
+        run(Some(dir.path()), None, &egui::Context::default()).expect("the install failed");
 
         let options = crate::CefInitOptions {
             cef_dir: Some(dir.path().to_owned()),
