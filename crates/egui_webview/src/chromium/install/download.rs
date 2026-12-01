@@ -3,11 +3,17 @@
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use super::{ARCHIVE, ARCHIVE_SHA1, CefInstallStatus, LIBRARY, versioned_dir};
 
 /// CEF's build server, which the `cef` crate also downloads from at build time.
 const DOWNLOAD_URL: &str = "https://cef-builds.spotifycdn.com";
+
+/// How long the server may take to connect, to answer, and to send the next piece of the
+/// download. Without a limit, a connection that dies silently would leave the install waiting
+/// forever.
+const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// What [`install`] is doing. `None` until it is called.
 #[expect(clippy::disallowed_types)] // egui's `Mutex` has no `const` constructor.
@@ -29,10 +35,9 @@ pub fn status() -> Option<CefInstallStatus> {
 pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>) {
     {
         let mut install = lock_install();
-        if matches!(
-            *install,
-            Some(CefInstallStatus::Installing { .. } | CefInstallStatus::Installed)
-        ) {
+        // An earlier install that finished doesn't stop a new one. The files may be gone
+        // again, and if they are still there, `run` returns right away.
+        if matches!(*install, Some(CefInstallStatus::Installing { .. })) {
             return;
         }
         *install = Some(CefInstallStatus::Installing {
@@ -46,6 +51,7 @@ pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>) {
         .spawn({
             let ctx = ctx.clone();
             move || {
+                let _finish = Finish(ctx.clone());
                 let result = run(cef_dir.as_deref(), &ctx);
                 if let Err(err) = &result {
                     log::warn!("egui_webview: failed to install CEF: {err}");
@@ -54,12 +60,30 @@ pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>) {
                     Ok(()) => CefInstallStatus::Installed,
                     Err(err) => CefInstallStatus::InstallFailed(err),
                 });
-                ctx.request_repaint();
             }
         });
     if let Err(err) = spawned {
         *lock_install() = Some(CefInstallStatus::InstallFailed(err.to_string()));
         ctx.request_repaint();
+    }
+}
+
+/// Runs when the install thread ends. It repaints, so that the app shows the result.
+///
+/// If the thread panicked, the status would stay `Installing` forever, and nothing could start
+/// a new install. So that counts as a failed install.
+struct Finish(egui::Context);
+
+impl Drop for Finish {
+    fn drop(&mut self) {
+        let mut install = lock_install();
+        if matches!(*install, Some(CefInstallStatus::Installing { .. })) {
+            *install = Some(CefInstallStatus::InstallFailed(
+                "the install stopped unexpectedly".to_owned(),
+            ));
+        }
+        drop(install);
+        self.0.request_repaint();
     }
 }
 
@@ -87,18 +111,23 @@ fn run(cef_dir: Option<&Path>, ctx: &egui::Context) -> Result<(), String> {
     // Unpack next to the final folder and rename at the end. So a folder with CEF's
     // library in it is always a complete install.
     let partial = dest.with_extension("partial");
-    remove_dir(&partial)?;
-    if let Err(err) = download_and_unpack(&partial, ctx) {
-        // Don't leave up to 1.5 GB of a failed download behind.
-        _ = remove_dir(&partial);
-        return Err(err);
-    }
     let archive_json = format!(
         "{{\n  \"type\": \"minimal\",\n  \"name\": \"{ARCHIVE}\",\n  \"sha1\": \"{ARCHIVE_SHA1}\"\n}}"
     );
     let archive_json_path = partial.join("archive.json");
-    std::fs::write(&archive_json_path, archive_json)
-        .map_err(|err| io_error("write", &archive_json_path, &err))?;
+    // `archive.json` is written last. If it is there, an earlier install got as far as the
+    // rename and failed there. The files are complete and checked, so don't download again.
+    let is_unpacked = std::fs::read_to_string(&archive_json_path).is_ok_and(|json| json == archive_json);
+    if !is_unpacked {
+        remove_dir(&partial)?;
+        if let Err(err) = download_and_unpack(&partial, ctx) {
+            // Don't leave up to 1.5 GB of a failed download behind.
+            _ = remove_dir(&partial);
+            return Err(err);
+        }
+        std::fs::write(&archive_json_path, &archive_json)
+            .map_err(|err| io_error("write", &archive_json_path, &err))?;
+    }
     remove_dir(&dest)?;
     std::fs::rename(&partial, &dest).map_err(|err| io_error("rename", &partial, &err))
 }
@@ -125,7 +154,15 @@ fn download_and_unpack(dest: &Path, ctx: &egui::Context) -> Result<(), String> {
     let base = std::env::var("CEF_DOWNLOAD_URL").unwrap_or_else(|_| DOWNLOAD_URL.to_owned());
     // A `+` in a URL path is read as a space by some servers.
     let url = format!("{base}/{}", ARCHIVE.replace('+', "%2B"));
-    let response = ureq::get(&url)
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(TIMEOUT))
+        .timeout_recv_response(Some(TIMEOUT))
+        // This starts again with every read, so it doesn't limit the whole download.
+        .timeout_per_read(Some(TIMEOUT))
+        .build()
+        .into();
+    let response = agent
+        .get(&url)
         .call()
         .map_err(|err| format!("failed to download CEF from {base}: {err}"))?;
     let total = response.body().content_length();

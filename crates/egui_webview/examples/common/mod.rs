@@ -29,35 +29,7 @@ pub fn run(title: &str, create: eframe::AppCreator<'static>) -> eframe::Result {
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
-    eframe::run_native(
-        title,
-        options,
-        Box::new(|cc| {
-            install_cef_if_asked(&cc.egui_ctx);
-            create(cc)
-        }),
-    )
-}
-
-cfg_select! {
-    // On the web, nothing calls this.
-    target_arch = "wasm32" => {}
-    feature = "cef-download" => {
-        /// Downloads CEF without asking, if `EGUI_WEBVIEW_CEF_INSTALL` is set and CEF is
-        /// missing. This is for tests that can't click the webview's download button. A real
-        /// app asks the user first.
-        fn install_cef_if_asked(ctx: &egui::Context) {
-            if std::env::var_os("EGUI_WEBVIEW_CEF_INSTALL").is_some()
-                && egui_webview::cef_status() == egui_webview::CefInstallStatus::NotInstalled
-            {
-                egui_webview::cef_install(ctx);
-            }
-        }
-    }
-    _ => {
-        /// Without the `cef-download` feature, there is nothing to install.
-        fn install_cef_if_asked(_ctx: &egui::Context) {}
-    }
+    eframe::run_native(title, options, create)
 }
 
 /// Runs the app that `create` makes, in the canvas of `index.html`.

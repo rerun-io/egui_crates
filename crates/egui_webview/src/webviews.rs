@@ -250,6 +250,19 @@ impl WebViews {
             events = instance.take_events();
 
             instance.place(ctx, views);
+        } else if let Err(err) = &page.instance {
+            // There is no page to run the commands. Say so, because the app's developer
+            // otherwise only sees that nothing happened. Focus changes come from the widget,
+            // not from the app, so they don't count.
+            let dropped = commands
+                .iter()
+                .filter(|command| !matches!(command, Command::ChangeFocus(_)))
+                .count();
+            if 0 < dropped {
+                log::warn!(
+                    "egui_webview: dropped {dropped} command(s) for {id:?}, which failed: {err}"
+                );
+            }
         }
 
         mailbox.with_view_state(id, |state| {
@@ -317,6 +330,9 @@ fn cef_is_installed() -> bool {
 ///
 /// Everything here takes effect after the pass, when the app calls [`WebViews::update`]. So
 /// what the page does in return, such as its events, arrives in the next pass.
+///
+/// A command such as [`Self::load`] does nothing if the page doesn't exist. A page that waits
+/// for CEF to be installed doesn't exist yet, so check `cef_status` before you send one.
 #[must_use = "Call `show` to add the page to the ui"]
 #[derive(Clone, Copy, Debug)]
 pub struct WebView<'a> {
@@ -641,7 +657,7 @@ fn missing_cef_ui(ui: &mut Ui, rect: egui::Rect) {
 /// Tells the user that CEF is missing, and lets them install it. Returns the status it showed.
 ///
 /// - Not installed: a text, and a button that calls `cef_install`. The button needs the
-///   `cef-download` feature.
+///   `cef-download` feature, and a `CefInitOptions::cef_dir` to install into.
 /// - Installing: the progress of the download.
 /// - Failed: the error, and a button to try again.
 /// - Installed: nothing.
@@ -714,7 +730,11 @@ pub fn cef_install_ui(ui: &mut Ui) -> crate::CefInstallStatus {
 fn install_button(ui: &mut Ui, text: &str) {
     cfg_select! {
         feature = "cef-download" => {
-            if ui.button(text).clicked() {
+            if !crate::chromium::can_install() {
+                // The download has nowhere to go, so a button could only fail. Only the
+                // app's developer can change that, so the text is for them.
+                ui.weak("Set CefInitOptions::cef_dir to offer the download here.");
+            } else if ui.button(text).clicked() {
                 crate::cef_install(ui.ctx());
             }
         }
