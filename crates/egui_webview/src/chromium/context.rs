@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::sync::mpsc;
 
-use egui::mutex::Mutex;
+use egui::mutex::{Mutex, MutexGuard};
 use egui::{CursorIcon, FocusDirection, Pos2, Rect, Vec2, ViewportId};
 
 use super::handlers::ContextMenu;
@@ -19,9 +19,12 @@ pub struct Context {
     /// Carries what happened in the page to [`crate::Backend::take_events`].
     events: mpsc::Sender<WebViewEvent>,
 
+    /// Lock it with [`Self::lock_state`].
+    ///
     /// Never keep this locked across a call into CEF. CEF can run a handler before it returns,
-    /// and the handler locks the state too.
-    pub state: Mutex<State>,
+    /// and the handler locks the state too. Where CEF has its own thread, the handlers also
+    /// lock it there, at any time.
+    state: Mutex<State>,
 }
 
 impl std::fmt::Debug for Context {
@@ -182,6 +185,12 @@ impl Context {
         (context, receiver)
     }
 
+    /// Locks the state. This can wait for the other thread, where CEF has its own.
+    pub fn lock_state(&self) -> MutexGuard<'_, State> {
+        profiling::function_scope!();
+        self.state.lock()
+    }
+
     /// Queues `event` for [`crate::Backend::take_events`], and requests a repaint so that the
     /// widget picks it up.
     pub fn send(&self, event: WebViewEvent) {
@@ -193,9 +202,11 @@ impl Context {
 
     /// Requests a repaint of the root viewport, which is the one that shows the page.
     ///
-    /// CEF calls the handlers during a pass of whichever viewport runs the message loop work,
-    /// which isn't necessarily the root.
+    /// CEF calls the handlers on its own thread, or during a pass of whichever viewport runs
+    /// the message loop work. Neither is necessarily a pass of the root.
     pub fn request_repaint(&self) {
+        // This can wait for egui's context, which egui's thread may have locked.
+        profiling::function_scope!();
         self.egui_ctx.request_repaint_of(ViewportId::ROOT);
     }
 }
