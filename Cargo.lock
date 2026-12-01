@@ -1732,6 +1732,7 @@ dependencies = [
  "log",
  "profiling",
  "tempfile",
+ "thiserror 2.0.21",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
