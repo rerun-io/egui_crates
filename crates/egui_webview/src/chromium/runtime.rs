@@ -610,27 +610,45 @@ wrap_task! {
 /// Use it for the few CEF calls that only work on that thread. Most calls work on any thread.
 /// Where egui's passes pump CEF, egui's thread is the UI thread, and `job` runs right away.
 ///
-/// If CEF isn't running, `job` is dropped.
-pub fn on_ui_thread(job: impl FnOnce() + Send + 'static) {
+/// # Errors
+/// [`CefError::PostTask`] if CEF doesn't take the task, such as once it shuts down. `job` is
+/// dropped then.
+pub fn on_ui_thread(job: impl FnOnce() + Send + 'static) -> Result<(), CefError> {
     let ui_thread = sys::cef_thread_id_t::TID_UI.into();
     if cef::currently_on(ui_thread) == 1 {
         job();
+        return Ok(());
+    }
+    let job: Job = Box::new(job);
+    let mut task = JobTask::new(Arc::new(egui::mutex::Mutex::new(Some(job))));
+    if cef::post_task(ui_thread, Some(&mut task)) == 1 {
+        Ok(())
     } else {
-        let job: Job = Box::new(job);
-        let mut task = JobTask::new(Arc::new(egui::mutex::Mutex::new(Some(job))));
-        cef::post_task(ui_thread, Some(&mut task));
+        Err(CefError::PostTask)
     }
 }
 
-/// Runs `job` on CEF's UI thread, and waits for what it returns. `None` if CEF didn't run it.
+/// Runs `job` on CEF's UI thread, and waits for what it returns.
 ///
 /// Don't hold a lock that a CEF handler takes while you call this. The handlers run on the
 /// thread this waits for.
-pub fn wait_on_ui_thread<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+///
+/// # Errors
+/// [`CefError::PostTask`] if CEF doesn't take the task, and [`CefError::TaskDropped`] if it
+/// drops the task without running it.
+pub fn wait_on_ui_thread<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, CefError> {
+    profiling::function_scope!();
     let (sender, receiver) = mpsc::channel();
-    on_ui_thread(move || _ = sender.send(job()));
+    // `receiver` lives until `job` has run or is dropped, so the send can't fail.
+    on_ui_thread(move || {
+        sender.send(job()).ok();
+    })?;
     // If CEF drops the job, it drops the sender with it, and this returns.
-    receiver.recv().ok()
+    receiver
+        .recv()
+        .map_err(|mpsc::RecvError| CefError::TaskDropped)
 }
 
 /// Requests a repaint of the egui context of every page in [`PAGES`] after `delay`, so that its

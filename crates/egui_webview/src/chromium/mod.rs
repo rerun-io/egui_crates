@@ -225,8 +225,7 @@ impl CefBackend {
                 None,
                 None,
             )
-        })
-        .flatten()
+        })?
         .ok_or(CefError::CreateBrowser)?;
         // A windowless browser starts out focused. Blur it, so that it has the focus only while
         // egui's focus is on the webview.
@@ -528,11 +527,14 @@ impl Backend for CefBackend {
         );
         if let Some(host) = self.browser.host() {
             // CEF only takes DevTools messages on its UI thread.
-            runtime::on_ui_thread(move || {
+            let posted = runtime::on_ui_thread(move || {
                 if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
                     log::warn!("egui_webview: CEF didn't take the color scheme");
                 }
             });
+            if let Err(err) = posted {
+                log::warn!("egui_webview: failed to set the color scheme: {err}");
+            }
         }
     }
 

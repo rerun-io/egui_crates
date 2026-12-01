@@ -103,6 +103,14 @@ pub enum CefError {
         cache_dir: Option<PathBuf>,
     },
 
+    /// CEF didn't take a task for its UI thread, which is the case once it shuts down.
+    #[error("CEF didn't take a task for its UI thread")]
+    PostTask,
+
+    /// CEF took a task for its UI thread, but dropped it without running it.
+    #[error("CEF dropped a task for its UI thread without running it")]
+    TaskDropped,
+
     /// CEF created no browser for a new page.
     #[error("CEF failed to create a browser")]
     CreateBrowser,
