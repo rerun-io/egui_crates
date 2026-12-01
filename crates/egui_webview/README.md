@@ -22,6 +22,10 @@ impl eframe::App for MyApp {
 Tab and Shift-Tab move the keyboard focus between egui widgets and the page's elements.
 `examples/minimal_instance.rs` is a complete app of this shape.
 
+
+https://github.com/user-attachments/assets/bf9e9307-91f8-43db-b15c-b9085bbc52e9
+
+
 ## Initialization
 
 Create an `egui_webview::Runtime` at the start of `main`, right after initializing logging, and keep it until `eframe::run_native` has returned:
