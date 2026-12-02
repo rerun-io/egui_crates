@@ -166,10 +166,6 @@ pub struct Table {
 
     /// Give the row under the mouse pointer [`egui::style::TableStyle::hovered_row_fill`]?
     highlight_hovered_row: bool,
-
-    /// [`egui::Visuals::table`], read once when the table is shown,
-    /// so the layout and the painting agree even if a [`TableDelegate`] changes the style.
-    style: egui::style::TableStyle,
 }
 
 impl Default for Table {
@@ -185,7 +181,6 @@ impl Default for Table {
             scroll_to_rows: None,
             stick_to_bottom: false,
             highlight_hovered_row: false,
-            style: Default::default(),
         }
     }
 }
@@ -426,19 +421,17 @@ impl Table {
     /// The offset of the outer top of a row, from the top of the body.
     ///
     /// Always 0.0 for `row_nr = 0`.
-    fn row_outer_top(
-        &self,
+    fn row_outer_top_offset(
         ui: &Ui,
         table_id: Id,
         table_delegate: &dyn TableDelegate,
         row_nr: u64,
     ) -> f32 {
         table_delegate.row_top_offset(ui, table_id, row_nr)
-            + row_nr as f32 * self.style.cell_margin.sum().y
+            + row_nr as f32 * ui.visuals().table.cell_margin.sum().y
     }
 
     pub fn show(mut self, ui: &mut Ui, table_delegate: &mut dyn TableDelegate) -> Response {
-        self.style = ui.visuals().table;
         self.num_sticky_cols = self.num_sticky_cols.at_most(self.columns.len());
 
         let id = TableState::id(ui, self.id_salt);
@@ -465,6 +458,8 @@ impl Table {
             }
         }
 
+        let cell_margin = ui.visuals().table.cell_margin.sum();
+
         let parent_width = ui.available_width();
         let auto_size = match self.auto_size_mode {
             AutoSizeMode::Never => false,
@@ -472,13 +467,12 @@ impl Table {
             AutoSizeMode::OnParentResize => state.parent_width != Some(parent_width),
         };
         if auto_size {
-            let margins = self.columns.len() as f32 * self.style.cell_margin.sum().x;
+            let margins = self.columns.len() as f32 * cell_margin.x;
             Column::auto_size(&mut self.columns, parent_width - margins);
         }
         state.parent_width = Some(parent_width);
 
         let cursor = ui.cursor().min;
-        let cell_margin = self.style.cell_margin.sum();
 
         let col_outer_x: Vec<Rangef> = {
             let mut x = cursor.x;
@@ -500,7 +494,7 @@ impl Table {
             })
             .collect();
         let body_top = y.round_ui();
-        let body_height = self.row_outer_top(ui, id, table_delegate, self.num_rows);
+        let body_height = Self::row_outer_top_offset(ui, id, table_delegate, self.num_rows);
 
         let table_min = cursor.round_ui();
         let table_right = col_outer_x
@@ -665,19 +659,17 @@ struct TableSplitScrollDelegate<'a> {
 }
 
 impl TableSplitScrollDelegate<'_> {
+    /// The y coordinate of the outer top of a body row, when not scrolled.
+    fn row_outer_top(&self, ui: &Ui, row_nr: u64) -> f32 {
+        self.scroll_content_rect.top()
+            + Table::row_outer_top_offset(ui, self.id, self.table_delegate, row_nr)
+    }
+
     /// The y range of the outer rects of a body row, when not scrolled.
     fn row_outer_y(&self, ui: &Ui, row_nr: u64) -> Rangef {
-        let Self {
-            id,
-            table,
-            table_delegate,
-            ..
-        } = self;
-        let body_top = self.scroll_content_rect.top();
-        let outer_top = |row_nr| table.row_outer_top(ui, *id, *table_delegate, row_nr);
         Rangef::new(
-            body_top + outer_top(row_nr),
-            body_top + outer_top(row_nr + 1),
+            self.row_outer_top(ui, row_nr),
+            self.row_outer_top(ui, row_nr + 1),
         )
     }
 
@@ -715,6 +707,7 @@ impl TableSplitScrollDelegate<'_> {
     /// Other groups are clipped at the sticky columns, so they slide under them.
     fn header_ui(&mut self, ui: &mut Ui, scroll_offset: Vec2) {
         let num_sticky_cols = self.table.num_sticky_cols;
+        let table_style = ui.visuals().table;
 
         for (row_nr, header_row) in self.table.headers.iter().enumerate() {
             let groups = if header_row.groups.is_empty() {
@@ -724,7 +717,6 @@ impl TableSplitScrollDelegate<'_> {
             };
 
             let y_range = self.header_outer_y[row_nr];
-            let table_style = self.table.style;
 
             let row_rect = Rect::from_x_y_ranges(self.table_rect.x_range(), y_range);
             ui.painter()
@@ -865,6 +857,8 @@ impl TableSplitScrollDelegate<'_> {
         region_cols: Range<usize>,
         do_prefetch: bool,
     ) {
+        let cell_margin = ui.visuals().table.cell_margin;
+
         // Used to find the visible range of columns and rows:
         let viewport = ui.clip_rect().translate(scroll_offset);
 
@@ -941,7 +935,7 @@ impl TableSplitScrollDelegate<'_> {
                 let outer_rect = Rect::from_x_y_ranges(self.col_outer_x[col_nr], y_range)
                     .translate(-scroll_offset);
 
-                let mut inner_rect = outer_rect - self.table.style.cell_margin;
+                let mut inner_rect = outer_rect - cell_margin;
                 if column.auto_size_this_frame {
                     // Note: we shrink the contents when auto-sizing, but not the clip rect! This is to avoid flicker.
                     inner_rect.max.x = inner_rect.min.x + column.range.min;
