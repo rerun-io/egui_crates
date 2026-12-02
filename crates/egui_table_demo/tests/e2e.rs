@@ -244,3 +244,72 @@ pub fn sizes_are_inner_sizes() {
         assert_eq!(rect.size(), size);
     }
 }
+
+/// Scrolling to a cell puts it next to the header and the sticky column, and not behind them.
+///
+/// [`egui::ScrollArea`] keeps `item_spacing` between the edge and an aligned target.
+#[test]
+pub fn scroll_to_stops_at_sticky_parts() {
+    use std::{cell::Cell, rc::Rc};
+
+    const TARGET_ROW: u64 = 50;
+    const TARGET_COL: usize = 10;
+
+    /// Records the inner rect of the target cell.
+    struct Delegate {
+        target_rect: Rc<Cell<egui::Rect>>,
+    }
+
+    impl egui_table::TableDelegate for Delegate {
+        fn header_cell_ui(&mut self, _ui: &mut egui::Ui, _cell: &egui_table::HeaderCellInfo) {}
+
+        fn cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::CellInfo) {
+            if cell.row_nr == TARGET_ROW && cell.col_nr == TARGET_COL {
+                self.target_rect.set(ui.max_rect());
+            }
+        }
+    }
+
+    let do_scroll = Rc::new(Cell::new(false));
+    let target_rect = Rc::new(Cell::new(egui::Rect::NOTHING));
+    let expected_min = Rc::new(Cell::new(egui::Pos2::ZERO));
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(400.0, 300.0))
+        .build_ui({
+            let do_scroll = Rc::clone(&do_scroll);
+            let target_rect = Rc::clone(&target_rect);
+            let expected_min = Rc::clone(&expected_min);
+            move |ui| {
+                let margin = ui.visuals().table.cell_margin;
+                // One sticky column and one header row, plus their margins:
+                let sticky_max = ui.cursor().min + egui::vec2(60.0, 20.0) + margin.sum();
+                expected_min.set(sticky_max + ui.spacing().item_spacing);
+
+                let mut table = egui_table::Table::new()
+                    .num_rows(100)
+                    .columns(vec![egui_table::Column::new(60.0).resizable(false); 20])
+                    .num_sticky_cols(1)
+                    .headers([egui_table::HeaderRow::new(20.0)]);
+                if do_scroll.get() {
+                    table = table
+                        .scroll_to_row(TARGET_ROW, Some(egui::Align::TOP))
+                        .scroll_to_column(TARGET_COL, Some(egui::Align::LEFT));
+                }
+                table.show(
+                    ui,
+                    &mut Delegate {
+                        target_rect: Rc::clone(&target_rect),
+                    },
+                );
+
+                // The outer rect of the target cell:
+                target_rect.set(target_rect.get() + margin);
+            }
+        });
+    do_scroll.set(true);
+    harness.step();
+    do_scroll.set(false);
+    harness.run();
+
+    assert_eq!(target_rect.get().min, expected_min.get());
+}
