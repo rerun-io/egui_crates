@@ -225,9 +225,11 @@ pub fn sizes_are_inner_sizes() {
     let mut delegate = Delegate {
         last_row: [egui::Rect::NOTHING; 2],
     };
+    let mut row_height = 0.0;
     // The first frame is a sizing pass:
     for _ in 0..2 {
         let output = ctx.run_ui(Default::default(), |ui| {
+            row_height = ui.text_style_height(&egui::TextStyle::Body);
             egui_table::Table::new()
                 .num_rows(3)
                 .columns(vec![egui_table::Column::new(100.0).resizable(false); 2])
@@ -237,7 +239,7 @@ pub fn sizes_are_inner_sizes() {
         output.drop_without_applying_deltas();
     }
 
-    let size = egui::vec2(100.0, 17.0); // The column width and the default row height
+    let size = egui::vec2(100.0, row_height); // The column width and the default row height
     for rect in delegate.last_row {
         assert_eq!(rect.size(), size);
     }

@@ -4,8 +4,8 @@ use std::{
 };
 
 use egui::{
-    Align, Context, Id, IdMap, IdSalt, Layout, NumExt as _, Rangef, Rect, Response, Ui, UiBuilder,
-    Vec2, Vec2b,
+    Align, Id, IdMap, IdSalt, Layout, NumExt as _, Rangef, Rect, Response, Ui, UiBuilder, Vec2,
+    Vec2b,
 };
 
 use crate::{SplitScroll, SplitScrollDelegate, columns::Column};
@@ -271,16 +271,20 @@ pub trait TableDelegate {
     /// Implement this for arbitrary row heights. The default implementation uses
     /// [`Self::default_row_height`].
     ///
+    /// The `ui` is the one the table is shown in.
+    ///
     /// Note: must always return 0.0 for `row_nr = 0`.
-    fn row_top_offset(&self, _ctx: &Context, _table_id: Id, row_nr: u64) -> f32 {
-        row_nr as f32 * self.default_row_height()
+    fn row_top_offset(&self, ui: &Ui, _table_id: Id, row_nr: u64) -> f32 {
+        row_nr as f32 * self.default_row_height(ui)
     }
 
     /// Default inner height of a row (see [`Table`]).
     ///
+    /// The default is the height of a line of [`egui::TextStyle::Body`] text in the given `ui`.
+    ///
     /// This is used by the default implementation of [`Self::row_top_offset`].
-    fn default_row_height(&self) -> f32 {
-        17.0
+    fn default_row_height(&self, ui: &Ui) -> f32 {
+        ui.text_style_height(&egui::TextStyle::Body)
     }
 
     /// Is this row selected?
@@ -424,12 +428,12 @@ impl Table {
     /// Always 0.0 for `row_nr = 0`.
     fn row_outer_top(
         &self,
-        ctx: &Context,
+        ui: &Ui,
         table_id: Id,
         table_delegate: &dyn TableDelegate,
         row_nr: u64,
     ) -> f32 {
-        table_delegate.row_top_offset(ctx, table_id, row_nr)
+        table_delegate.row_top_offset(ui, table_id, row_nr)
             + row_nr as f32 * self.style.cell_margin.sum().y
     }
 
@@ -567,7 +571,6 @@ impl Table {
                         .intersect(ui.clip_rect()),
                     table_rect,
                     has_prefetched: false,
-                    egui_ctx: ui.clone(),
                 };
                 split_scroll.show(ui, &mut delegate);
             });
@@ -659,22 +662,19 @@ struct TableSplitScrollDelegate<'a> {
     table_rect: Rect,
 
     has_prefetched: bool,
-
-    egui_ctx: Context,
 }
 
 impl TableSplitScrollDelegate<'_> {
     /// The y range of the outer rects of a body row, when not scrolled.
-    fn row_outer_y(&self, row_nr: u64) -> Rangef {
+    fn row_outer_y(&self, ui: &Ui, row_nr: u64) -> Rangef {
         let Self {
-            egui_ctx,
             id,
             table,
             table_delegate,
             ..
         } = self;
         let body_top = self.scroll_content_rect.top();
-        let outer_top = |row_nr| table.row_outer_top(egui_ctx, *id, *table_delegate, row_nr);
+        let outer_top = |row_nr| table.row_outer_top(ui, *id, *table_delegate, row_nr);
         Rangef::new(
             body_top + outer_top(row_nr),
             body_top + outer_top(row_nr + 1),
@@ -682,9 +682,9 @@ impl TableSplitScrollDelegate<'_> {
     }
 
     /// Which row is at the given y coordinate, when not scrolled?
-    fn row_nr_at(&self, y: f32) -> u64 {
+    fn row_nr_at(&self, ui: &Ui, y: f32) -> u64 {
         partition_point(0..=self.table.num_rows, |row_nr| {
-            y <= self.row_outer_y(row_nr).min
+            y <= self.row_outer_y(ui, row_nr).min
         })
         .saturating_sub(1)
     }
@@ -891,7 +891,7 @@ impl TableSplitScrollDelegate<'_> {
         } else {
             // Only paint the visible rows:
             let row_idx_at = |y: f32| -> u64 {
-                self.row_nr_at(y)
+                self.row_nr_at(ui, y)
                     .at_most(self.table.num_rows.saturating_sub(1))
             };
 
@@ -920,7 +920,7 @@ impl TableSplitScrollDelegate<'_> {
         }
 
         for row_nr in row_range {
-            let y_range = self.row_outer_y(row_nr);
+            let y_range = self.row_outer_y(ui, row_nr);
             let row_rect =
                 Rect::from_x_y_ranges(self.full_rect.x_range(), y_range).translate(-scroll_offset);
 
@@ -1011,8 +1011,8 @@ impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
             }
 
             if let Some((row_range, align)) = &self.table.scroll_to_rows {
-                let first = self.row_outer_y(*row_range.start());
-                let last = self.row_outer_y(*row_range.end());
+                let first = self.row_outer_y(ui, *row_range.start());
+                let last = self.row_outer_y(ui, *row_range.end());
                 target_rect.min.y = first.min + to_ui.y - sticky_size.y;
                 target_rect.max.y = last.max + to_ui.y;
                 target_align = target_align.or(*align);

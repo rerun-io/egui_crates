@@ -183,13 +183,13 @@ impl egui_table::TableDelegate for TableDemo {
         self.cell_content_ui(row_nr, col_nr, ui);
     }
 
-    fn row_top_offset(&self, ctx: &Context, _table_id: Id, row_nr: u64) -> f32 {
+    fn row_top_offset(&self, ui: &Ui, _table_id: Id, row_nr: u64) -> f32 {
         let fully_expanded_row_height = 48.0;
 
         self.is_row_expanded
             .range(0..row_nr)
             .map(|(expanded_row_nr, expanded)| {
-                let how_expanded = ctx.animate_bool(Id::unique(expanded_row_nr), *expanded);
+                let how_expanded = ui.animate_bool(Id::unique(expanded_row_nr), *expanded);
                 how_expanded * fully_expanded_row_height
             })
             .sum::<f32>()
