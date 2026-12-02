@@ -427,8 +427,9 @@ impl Table {
         table_delegate: &dyn TableDelegate,
         row_nr: u64,
     ) -> f32 {
-        table_delegate.row_top_offset(ui, table_id, row_nr)
-            + row_nr as f32 * ui.visuals().table.cell_margin.sum().y
+        let offset = table_delegate.row_top_offset(ui, table_id, row_nr)
+            + row_nr as f32 * ui.visuals().table.cell_margin.sum().y;
+        offset.round_ui()
     }
 
     pub fn show(mut self, ui: &mut Ui, table_delegate: &mut dyn TableDelegate) -> Response {
