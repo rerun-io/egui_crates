@@ -473,34 +473,24 @@ impl Table {
         }
         state.parent_width = Some(parent_width);
 
-        let cursor = ui.cursor().min;
+        let table_min = ui.cursor().min.round_ui();
 
-        let col_outer_x: Vec<Rangef> = {
-            let mut x = cursor.x;
-            (self.columns.iter())
-                .map(|column| {
-                    let left = x;
-                    x += cell_margin.x + column.current;
-                    Rangef::new(left.round_ui(), x.round_ui())
-                })
-                .collect()
-        };
-
-        let mut y = cursor.y;
-        let header_outer_y: Vec<Rangef> = (self.headers.iter())
-            .map(|header| {
-                let top = y;
-                y += cell_margin.y + header.height;
-                Rangef::new(top.round_ui(), y.round_ui())
-            })
-            .collect();
-        let body_top = y.round_ui();
-        let body_height = Self::row_outer_top_offset(ui, id, table_delegate, self.num_rows);
-
-        let table_min = cursor.round_ui();
+        let col_outer_x = stack_ranges(
+            table_min.x,
+            (self.columns.iter()).map(|column| cell_margin.x + column.current),
+        );
+        let header_outer_y = stack_ranges(
+            table_min.y,
+            (self.headers.iter()).map(|header| cell_margin.y + header.height),
+        );
         let table_right = col_outer_x
             .last()
             .map_or(table_min.x, |outer_x| outer_x.max);
+        let body_top = header_outer_y
+            .last()
+            .map_or(table_min.y, |outer_y| outer_y.max);
+        let body_height = Self::row_outer_top_offset(ui, id, table_delegate, self.num_rows);
+
         let full_rect =
             Rect::from_min_max(table_min, egui::pos2(table_right, body_top + body_height));
         let scroll_left =
@@ -1108,6 +1098,20 @@ impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
             ui.painter().vline(x, yrange, stroke);
         }
     }
+}
+
+/// Put ranges of the given sizes after each other, starting at `start`.
+///
+/// The ends of the ranges are rounded to the ui grid.
+fn stack_ranges(start: f32, sizes: impl Iterator<Item = f32>) -> Vec<Rangef> {
+    let mut max = start;
+    sizes
+        .map(|size| {
+            let min = max;
+            max += size;
+            Rangef::new(min.round_ui(), max.round_ui())
+        })
+        .collect()
 }
 
 /// Returns the index of the first element that returns `true` using binary search.
