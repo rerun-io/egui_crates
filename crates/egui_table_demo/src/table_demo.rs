@@ -44,58 +44,6 @@ impl TableDemo {
             .iter()
             .any(|info| info.visible_rows.contains(&row_nr))
     }
-
-    fn cell_content_ui(&mut self, row_nr: u64, col_nr: usize, ui: &mut egui::Ui) {
-        assert!(
-            self.was_row_prefetched(row_nr),
-            "Was asked to show row {row_nr} which was not prefetched! This is a bug in egui_table."
-        );
-
-        let is_expanded = self
-            .is_row_expanded
-            .get(&row_nr)
-            .copied()
-            .unwrap_or_default();
-        let expandedness = ui.animate_bool(Id::unique(row_nr), is_expanded);
-
-        // Center the first line vertically in the unexpanded row height:
-        let first_line_size = Vec2::new(ui.available_width(), self.row_height);
-        let first_line_layout = egui::Layout::left_to_right(egui::Align::Center);
-
-        ui.vertical(|ui| {
-            if col_nr == 0 {
-                ui.allocate_ui_with_layout(first_line_size, first_line_layout, |ui| {
-                    // Button to expand/collapse row:
-                    let (_, response) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::click());
-                    egui::collapsing_header::paint_default_icon(ui, expandedness, &response);
-                    if response.clicked() {
-                        // Toggle.
-                        // Note: we use a map instead of a set so that we can animate opening and closing of each column.
-                        self.is_row_expanded.insert(row_nr, !is_expanded);
-                    }
-
-                    ui.label(row_nr.to_string());
-                });
-            } else {
-                ui.allocate_ui_with_layout(first_line_size, first_line_layout, |ui| {
-                    ui.label(format!("({row_nr}, {col_nr})"));
-
-                    if (row_nr + col_nr as u64).is_multiple_of(27) {
-                        if !ui.is_sizing_pass() {
-                            // During a sizing pass we don't truncate!
-                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                        }
-                        ui.label("Extra long cell that will be truncated with an ellipsis character because it is so long");
-                    }
-                });
-
-                if 0.0 < expandedness {
-                    ui.label("Expanded content");
-                    ui.label("Blah blah blah…");
-                }
-            }
-        });
-    }
 }
 
 impl egui_table::TableDelegate for TableDemo {
@@ -180,7 +128,53 @@ impl egui_table::TableDelegate for TableDemo {
     fn cell_ui(&mut self, ui: &mut egui::Ui, cell_info: &egui_table::CellInfo) {
         let egui_table::CellInfo { row_nr, col_nr, .. } = *cell_info;
 
-        self.cell_content_ui(row_nr, col_nr, ui);
+        assert!(
+            self.was_row_prefetched(row_nr),
+            "Was asked to show row {row_nr} which was not prefetched! This is a bug in egui_table."
+        );
+
+        let is_expanded = self
+            .is_row_expanded
+            .get(&row_nr)
+            .copied()
+            .unwrap_or_default();
+        let expandedness = ui.animate_bool(Id::unique(row_nr), is_expanded);
+
+        // Center the first line vertically in the unexpanded row height:
+        let first_line_size = Vec2::new(ui.available_width(), self.row_height);
+        let first_line_layout = egui::Layout::left_to_right(egui::Align::Center);
+
+        ui.vertical(|ui| {
+            ui.allocate_ui_with_layout(first_line_size, first_line_layout, |ui| {
+                if col_nr == 0 {
+                    // Button to expand/collapse row:
+                    let (_, response) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::click());
+                    egui::collapsing_header::paint_default_icon(ui, expandedness, &response);
+                    if response.clicked() {
+                        // Toggle.
+                        // Note: we use a map instead of a set so that we can animate opening and closing of each column.
+                        self.is_row_expanded.insert(row_nr, !is_expanded);
+                    }
+
+                    ui.label(row_nr.to_string());
+                } else {
+                    ui.label(format!("({row_nr}, {col_nr})"));
+
+                    if (row_nr + col_nr as u64).is_multiple_of(27) {
+                        if !ui.is_sizing_pass() {
+                            // During a sizing pass we don't truncate!
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        }
+                        ui.label("Extra long cell that will be truncated with an ellipsis character because it is so long");
+                    }
+                }
+            });
+
+            if 0 < col_nr && 0.0 < expandedness {
+                ui.label("Expanded content");
+                ui.label("Blah blah blah…");
+            }
+        });
     }
 
     fn row_top_offset(&self, ui: &Ui, _table_id: Id, row_nr: u64) -> f32 {
