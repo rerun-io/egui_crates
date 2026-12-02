@@ -29,7 +29,7 @@ impl Default for TableDemo {
                 .resizable(true),
             auto_size_mode: egui_table::AutoSizeMode::default(),
             top_row_height: 24.0,
-            row_height: 18.0,
+            row_height: 20.0,
             highlight_hovered_row: true,
             is_row_expanded: Default::default(),
             selected_rows: Default::default(),
