@@ -58,9 +58,13 @@ impl TableDemo {
             .unwrap_or_default();
         let expandedness = ui.animate_bool(Id::unique(row_nr), is_expanded);
 
+        // Center the first line vertically in the unexpanded row height:
+        let first_line_size = Vec2::new(ui.available_width(), self.row_height);
+        let first_line_layout = egui::Layout::left_to_right(egui::Align::Center);
+
         ui.vertical(|ui| {
             if col_nr == 0 {
-                ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(first_line_size, first_line_layout, |ui| {
                     // Button to expand/collapse row:
                     let (_, response) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::click());
                     egui::collapsing_header::paint_default_icon(ui, expandedness, &response);
@@ -73,7 +77,7 @@ impl TableDemo {
                     ui.label(row_nr.to_string());
                 });
             } else {
-                ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(first_line_size, first_line_layout, |ui| {
                     ui.label(format!("({row_nr}, {col_nr})"));
 
                     if (row_nr + col_nr as u64).is_multiple_of(27) {
