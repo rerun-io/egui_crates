@@ -978,28 +978,24 @@ impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
             let mut target_rect = ui.clip_rect(); // no scrolling
             let mut target_align = None;
 
-            // The scrolling columns and rows start at `ui.min_rect().min`:
-            let scroll_content_min = self.scroll_content_rect.min;
-            let to_ui = ui.min_rect().min - scroll_content_min;
-
             // We subtract the sticky size from the min of the target rect, so that when
             // `scroll_to_rect` aligns the target to the left or top of the view, it ends up
             // next to the sticky columns or the header, and not behind them.
-            let sticky_size = scroll_content_min - self.full_rect.min;
+            let sticky_size = self.scroll_content_rect.min - self.full_rect.min;
 
             if let Some((column_range, align)) = &self.table.scroll_to_columns {
                 let first = self.col_outer_x[*column_range.start()];
                 let last = self.col_outer_x[*column_range.end()];
-                target_rect.min.x = first.min + to_ui.x - sticky_size.x;
-                target_rect.max.x = last.max + to_ui.x;
+                target_rect.min.x = first.min - scroll_offset.x - sticky_size.x;
+                target_rect.max.x = last.max - scroll_offset.x;
                 target_align = target_align.or(*align);
             }
 
             if let Some((row_range, align)) = &self.table.scroll_to_rows {
-                let first = self.row_outer_y(ui, *row_range.start());
-                let last = self.row_outer_y(ui, *row_range.end());
-                target_rect.min.y = first.min + to_ui.y - sticky_size.y;
-                target_rect.max.y = last.max + to_ui.y;
+                let top = self.row_outer_top(ui, *row_range.start());
+                let bottom = self.row_outer_top(ui, *row_range.end() + 1);
+                target_rect.min.y = top - scroll_offset.y - sticky_size.y;
+                target_rect.max.y = bottom - scroll_offset.y;
                 target_align = target_align.or(*align);
             }
 
