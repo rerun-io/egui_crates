@@ -677,7 +677,7 @@ impl TableSplitScrollDelegate<'_> {
     /// Which row is at the given y coordinate, when not scrolled?
     fn row_nr_at(&self, ui: &Ui, y: f32) -> u64 {
         partition_point(0..=self.table.num_rows, |row_nr| {
-            y <= self.row_outer_y(ui, row_nr).min
+            y <= self.row_outer_top(ui, row_nr)
         })
         .saturating_sub(1)
     }
