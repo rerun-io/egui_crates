@@ -291,7 +291,7 @@ pub trait TableDelegate {
 }
 
 impl Table {
-    /// Create a new table, with no columns and no headers, and zero rows.
+    /// Create a new table, with no columns, one header row, and zero rows.
     #[inline]
     pub fn new() -> Self {
         Self::default()
