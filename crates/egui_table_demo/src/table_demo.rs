@@ -270,8 +270,12 @@ impl TableDemo {
                 ui.weak("Click a row to select it, and Cmd/Ctrl-click to select several.");
             });
 
-        egui::CollapsingHeader::new("Style")
+        egui::CollapsingHeader::new("Scroll to")
             .default_open(true)
+            .show(ui, |ui| self.scroll_to_ui(ui, scroll_to));
+
+        egui::CollapsingHeader::new("Style")
+            .default_open(false) // Most settings are ignored for now
             .show(ui, |ui| {
                 let mut table_style = ui.visuals().table;
                 table_style.ui(ui);
@@ -279,10 +283,6 @@ impl TableDemo {
                     set_table_style(ui.ctx(), table_style);
                 }
             });
-
-        egui::CollapsingHeader::new("Scroll to")
-            .default_open(true)
-            .show(ui, |ui| self.scroll_to_ui(ui, scroll_to));
 
         ui.separator();
 
