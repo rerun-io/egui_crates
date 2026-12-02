@@ -5,7 +5,7 @@ use std::{
 
 use egui::{
     Align, Id, IdMap, IdSalt, Layout, NumExt as _, Rangef, Rect, Response, Ui, UiBuilder, Vec2,
-    Vec2b,
+    Vec2b, emath::GuiRounding as _,
 };
 
 use crate::{SplitScroll, SplitScrollDelegate, columns::Column};
@@ -486,7 +486,7 @@ impl Table {
                 .map(|column| {
                     let left = x;
                     x += cell_margin.x + column.current;
-                    Rangef::new(left, x)
+                    Rangef::new(left.round_ui(), x.round_ui())
                 })
                 .collect()
         };
@@ -496,13 +496,13 @@ impl Table {
             .map(|header| {
                 let top = y;
                 y += cell_margin.y + header.height;
-                Rangef::new(top, y)
+                Rangef::new(top.round_ui(), y.round_ui())
             })
             .collect();
-        let body_top = y;
+        let body_top = y.round_ui();
         let body_height = self.row_outer_top(ui, id, table_delegate, self.num_rows);
 
-        let table_min = cursor;
+        let table_min = cursor.round_ui();
         let table_right = col_outer_x
             .last()
             .map_or(table_min.x, |outer_x| outer_x.max);
