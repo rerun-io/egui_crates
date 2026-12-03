@@ -125,6 +125,16 @@ pub const fn is_supported() -> bool {
     cfg!(any(cef_backend, platform_backend))
 }
 
+/// Whether CEF supports this platform, but this build lacks the `cef` feature.
+const CAN_ENABLE_CEF: bool = cfg!(all(
+    not(feature = "cef"),
+    any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows"
+    )
+));
+
 /// What should the webview load?
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WebViewSource {
@@ -250,13 +260,14 @@ pub enum Error {
     )]
     NoRuntime,
 
-    /// This build has no backend for this platform.
+    /// This build lacks the backend that the page needs.
     ///
     /// On Linux and Windows, the backend is CEF, which needs the `cef` feature. See
-    /// [`is_supported`].
+    /// [`is_supported`]. On macOS, this only happens when the `EGUI_WEBVIEW_BACKEND` environment
+    /// variable asks for CEF in a build without the `cef` feature.
     #[error(
-        "This build of `egui_webview` has no backend that can show a page here{}",
-        if is_supported() { "" } else { ". Enable its `cef` feature" }
+        "This build of `egui_webview` lacks the backend that the page needs{}",
+        if CAN_ENABLE_CEF { ". Enable its `cef` feature" } else { "" }
     )]
     Unsupported,
 
