@@ -194,9 +194,9 @@ pub enum WebViewEvent {
     /// No [`Self::Loaded`] follows. A page that the server answers with an HTTP error status,
     /// such as 404, still counts as loaded.
     ///
-    /// Only the CEF and macOS backends send this. On the web, the browser doesn't tell the app
-    /// whether an `<iframe>` loaded its page, so a failed load is reported as [`Self::Loaded`]. That includes
-    /// a page that refuses to be shown in an `<iframe>`.
+    /// The web backend doesn't send this. There, the browser doesn't tell the app whether an
+    /// `<iframe>` loaded its page, so a failed load is reported as [`Self::Loaded`]. That
+    /// includes a page that refuses to be shown in an `<iframe>`.
     LoadFailed {
         /// The URL that failed to load.
         url: Url,
@@ -211,7 +211,7 @@ pub enum WebViewEvent {
     /// The page is gone, and its rect stays blank until the app loads a page again, such as
     /// with [`WebViewInstance::reload`].
     ///
-    /// Only the CEF and macOS backends send this.
+    /// The web backend doesn't send this.
     Crashed {
         /// The engine's description of why the process ended.
         reason: String,

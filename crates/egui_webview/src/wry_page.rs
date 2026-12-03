@@ -78,10 +78,13 @@ impl WryPage {
                     let Some(url) = reported_url(&url) else {
                         return;
                     };
-                    send_event(match event {
-                        wry::PageLoadEvent::Started => WebViewEvent::Loading { url },
-                        wry::PageLoadEvent::Finished => WebViewEvent::Loaded { url },
-                    });
+                    match event {
+                        wry::PageLoadEvent::Started => send_event(WebViewEvent::Loading { url }),
+                        // On Windows, wry also reports a failed load as finished. The backend
+                        // tells them apart, and sends the event.
+                        wry::PageLoadEvent::Finished if cfg!(target_os = "windows") => {}
+                        wry::PageLoadEvent::Finished => send_event(WebViewEvent::Loaded { url }),
+                    }
                 }
             });
         let webview = {

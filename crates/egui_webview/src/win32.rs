@@ -19,6 +19,8 @@
 
 #![expect(unsafe_code)] // Win32
 
+mod page_events;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -129,6 +131,8 @@ impl WryBackend {
         }
 
         let page = WryPage::new(ctx, source, &handle)?;
+
+        page_events::install(&page.webview.webview(), &page.send_event).map_err(WryError::from)?;
 
         let focused = Rc::new(Cell::new(false));
         let focus_left = Rc::new(Cell::new(None));
