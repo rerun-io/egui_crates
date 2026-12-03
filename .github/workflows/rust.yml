@@ -90,6 +90,13 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --all-features
 
+      # On macOS, `system-webview` and `cef` pick the backends.
+      - name: check egui_webview without backends
+        run: cargo check -p egui_webview --no-default-features --all-targets
+
+      - name: check egui_webview with only CEF
+        run: cargo check -p egui_webview --no-default-features --features cef --all-targets
+
       - name: Upload test snapshots
         uses: actions/upload-artifact@v4
         if: always()
