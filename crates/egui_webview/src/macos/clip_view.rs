@@ -5,15 +5,17 @@ use std::time::{Duration, Instant};
 
 use egui::{Pos2, Rect};
 use objc2::rc::Retained;
-use objc2::runtime::Sel;
+use objc2::runtime::{AnyObject, Sel};
 use objc2::{
     AnyThread as _, DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     sel,
 };
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventModifierFlags, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSResponder, NSTrackingArea,
+    NSTrackingAreaOptions, NSView,
 };
 use objc2_core_foundation::{CGPoint, CGRect};
+use objc2_web_kit::WKWebView;
 
 /// How long the page has to answer a key before [`ClipIvars::pending_edit`] expires.
 const PENDING_EDIT_TIMEOUT: Duration = Duration::from_secs(1);
@@ -28,6 +30,11 @@ pub(super) struct ClipIvars {
 
     /// Whether the page sets the cursor, because the window's cursor rects are disabled.
     page_sets_cursor: Cell<bool>,
+
+    /// Where the pointer last was over the page, in window coordinates.
+    ///
+    /// `None` if the pointer has left the page since.
+    last_over_page: Cell<Option<CGPoint>>,
 
     /// The edit action of the shortcut that last went to the focused page, such as `copy:` for
     /// Cmd-C, and when it went.
@@ -77,16 +84,18 @@ define_class!(
 
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, event: &NSEvent) {
-            self.update_cursor_owner(event);
+            self.pointer_moved(event);
         }
 
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, event: &NSEvent) {
-            self.update_cursor_owner(event);
+            self.pointer_moved(event);
         }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &NSEvent) {
+            // `AppKit` tells the page too.
+            self.ivars().last_over_page.set(None);
             self.set_page_sets_cursor(false);
         }
 
@@ -185,10 +194,105 @@ impl ClipView {
             .any(|area| area.contains(local))
     }
 
-    /// Lets the page set the cursor while the pointer is outside egui's input areas.
-    fn update_cursor_owner(&self, event: &NSEvent) {
-        let local = self.convertPoint_fromView(event.locationInWindow(), None);
-        self.set_page_sets_cursor(!self.in_egui_input_area(local));
+    /// Follows the pointer, which `event` reports inside the clip view.
+    ///
+    /// The page has the pointer, and sets the cursor, outside egui's input areas.
+    fn pointer_moved(&self, event: &NSEvent) {
+        let in_window = event.locationInWindow();
+        let local = self.convertPoint_fromView(in_window, None);
+        let over_page = !self.in_egui_input_area(local);
+        let ClipIvars { last_over_page, .. } = self.ivars();
+        if over_page {
+            last_over_page.set(Some(in_window));
+        } else if let Some(last_over_page) = last_over_page.take() {
+            self.send_pointer_left(event, last_over_page);
+        }
+        self.set_page_sets_cursor(over_page);
+    }
+
+    /// Tells the page that the pointer left it, at the time of `event`.
+    ///
+    /// `WebKit` ignores the pointer where another view is on top of the page, as winit's view
+    /// is in egui's input areas. But it doesn't tell the page when the pointer moves into such
+    /// an area, so the element that the pointer was over would keep its hover style. See
+    /// `WKMouseTrackingObserver` in `WebKit`'s `WebViewImpl.mm`.
+    ///
+    /// `last_over_page` is where the pointer last was over the page, in window coordinates.
+    fn send_pointer_left(&self, event: &NSEvent, last_over_page: CGPoint) {
+        let (modifiers, timestamp, window) = (
+            event.modifierFlags(),
+            event.timestamp(),
+            event.windowNumber(),
+        );
+        let moved = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            NSEventType::MouseMoved,
+            last_over_page,
+            modifiers,
+            timestamp,
+            window,
+            None,
+            0,
+            0,
+            0.0,
+        );
+        // `WebKit` takes the location of an exit as the new place of the pointer. A point
+        // outside the window is outside the page.
+        let outside = CGPoint::new(-1.0, -1.0);
+        // SAFETY: The event needs no user data.
+        let exited = unsafe {
+            NSEvent::enterExitEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_trackingNumber_userData(
+                NSEventType::MouseExited,
+                outside,
+                modifiers,
+                timestamp,
+                window,
+                None,
+                0,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        let (Some(moved), Some(exited)) = (moved, exited) else {
+            return;
+        };
+        for owner in self.page_pointer_trackers() {
+            // `WebKit` only passes an exit on if the page was on top at the last place of the
+            // pointer that it saw. It may have seen `event` already, so first show it the
+            // last place over the page again.
+            // SAFETY: `page_pointer_trackers` checked that the owner has these methods, which
+            // take an event as their only argument.
+            unsafe {
+                let _: () = msg_send![&*owner, mouseMoved: &*moved];
+                let _: () = msg_send![&*owner, mouseExited: &*exited];
+            }
+        }
+    }
+
+    /// The objects that `AppKit` tells of the pointer's moves over the page, for `WebKit`.
+    fn page_pointer_trackers(&self) -> Vec<Retained<AnyObject>> {
+        let options =
+            NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::MouseMoved;
+        let mut owners = Vec::new();
+        for view in self.subviews() {
+            let Ok(page) = view.downcast::<WKWebView>() else {
+                continue;
+            };
+            for area in page.trackingAreas() {
+                let Some(owner) = area.owner().filter(|_| area.options().contains(options)) else {
+                    continue;
+                };
+                // A responder would pass the events on, up to this view.
+                let is_responder = owner.downcast_ref::<NSResponder>().is_some();
+                let class = owner.class();
+                if !is_responder
+                    && class.responds_to(sel!(mouseMoved:))
+                    && class.responds_to(sel!(mouseExited:))
+                {
+                    owners.push(owner);
+                }
+            }
+        }
+        owners
     }
 
     fn set_page_sets_cursor(&self, page_sets_cursor: bool) {
