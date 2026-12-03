@@ -238,82 +238,86 @@ cfg_select! {
     }
 }
 
-/// Key presses and clicks sent through `AppKit`, for a page in an embedded view.
-#[cfg(wry_backend)]
-mod native {
-    #![expect(unsafe_code, clippy::unwrap_used)]
+cfg_select! {
+    wry_backend => {
+        /// Key presses and clicks sent through `AppKit`, for a page in an embedded view.
+        mod native {
+            #![expect(unsafe_code, clippy::unwrap_used)]
 
-    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView};
-    use objc2_foundation::{NSPoint, NSString};
-    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+            use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView};
+            use objc2_foundation::{NSPoint, NSString};
+            use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
 
-    fn window(frame: &eframe::Frame) -> objc2::rc::Retained<objc2_app_kit::NSWindow> {
-        let RawWindowHandle::AppKit(handle) = frame.window_handle().unwrap().as_raw() else {
-            panic!("Not an AppKit window");
-        };
-        // SAFETY: the handle points to winit's `NSView`, which lives as long as the window.
-        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
-        let window = view.window().unwrap();
-        window.makeKeyAndOrderFront(None);
-        window
-    }
+            fn window(frame: &eframe::Frame) -> objc2::rc::Retained<objc2_app_kit::NSWindow> {
+                let RawWindowHandle::AppKit(handle) = frame.window_handle().unwrap().as_raw() else {
+                    panic!("Not an AppKit window");
+                };
+                // SAFETY: the handle points to winit's `NSView`, which lives as long as the window.
+                let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+                let window = view.window().unwrap();
+                window.makeKeyAndOrderFront(None);
+                window
+            }
 
-    pub fn press_tab(frame: &eframe::Frame, shift: bool) {
-        let window = window(frame);
-        let (flags, characters) = if shift {
-            (NSEventModifierFlags::Shift, "\u{19}")
-        } else {
-            (NSEventModifierFlags::empty(), "\t")
-        };
-        let characters = NSString::from_str(characters);
-        for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
-            let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-                kind,
-                NSPoint::ZERO,
-                flags,
-                0.0,
-                window.windowNumber(),
-                None,
-                &characters,
-                &characters,
-                false,
-                48, // `kVK_Tab`
-            )
-            .unwrap();
-            window.sendEvent(&event);
+            pub fn press_tab(frame: &eframe::Frame, shift: bool) {
+                let window = window(frame);
+                let (flags, characters) = if shift {
+                    (NSEventModifierFlags::Shift, "\u{19}")
+                } else {
+                    (NSEventModifierFlags::empty(), "\t")
+                };
+                let characters = NSString::from_str(characters);
+                for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+                    let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                        kind,
+                        NSPoint::ZERO,
+                        flags,
+                        0.0,
+                        window.windowNumber(),
+                        None,
+                        &characters,
+                        &characters,
+                        false,
+                        48, // `kVK_Tab`
+                    )
+                    .unwrap();
+                    window.sendEvent(&event);
+                }
+            }
+
+            pub fn click(frame: &eframe::Frame, pos: egui::Pos2) {
+                let window = window(frame);
+                // `AppKit` window coordinates have their origin at the bottom left, egui's at the top left.
+                let height = window.contentLayoutRect().size.height;
+                let location = NSPoint::new(f64::from(pos.x), height - f64::from(pos.y));
+                for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+                    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                        kind,
+                        location,
+                        NSEventModifierFlags::empty(),
+                        0.0,
+                        window.windowNumber(),
+                        None,
+                        0,
+                        1,
+                        1.0,
+                    )
+                    .unwrap();
+                    window.sendEvent(&event);
+                }
+            }
         }
     }
+    _ => {
+        /// With CEF, every event goes through egui's input.
+        mod native {
+            pub fn press_tab(_frame: &eframe::Frame, _shift: bool) {
+                unreachable!("Only CEF here");
+            }
 
-    pub fn click(frame: &eframe::Frame, pos: egui::Pos2) {
-        let window = window(frame);
-        // `AppKit` window coordinates have their origin at the bottom left, egui's at the top left.
-        let height = window.contentLayoutRect().size.height;
-        let location = NSPoint::new(f64::from(pos.x), height - f64::from(pos.y));
-        for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
-            let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-                kind,
-                location,
-                NSEventModifierFlags::empty(),
-                0.0,
-                window.windowNumber(),
-                None,
-                0,
-                1,
-                1.0,
-            )
-            .unwrap();
-            window.sendEvent(&event);
+            pub fn click(_frame: &eframe::Frame, _pos: egui::Pos2) {
+                unreachable!("Only CEF here");
+            }
         }
-    }
-}
-
-#[cfg(not(wry_backend))]
-mod native {
-    pub fn press_tab(_frame: &eframe::Frame, _shift: bool) {
-        unreachable!("Only CEF here");
-    }
-
-    pub fn click(_frame: &eframe::Frame, _pos: egui::Pos2) {
-        unreachable!("Only CEF here");
     }
 }
