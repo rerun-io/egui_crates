@@ -18,6 +18,7 @@ use objc2_core_foundation::{CGPoint, CGRect};
 /// How long the page has to answer a key before [`ClipIvars::pending_edit`] expires.
 const PENDING_EDIT_TIMEOUT: Duration = Duration::from_secs(1);
 
+/// The state of a [`ClipView`].
 #[derive(Debug, Default)]
 pub(super) struct ClipIvars {
     /// The areas where egui takes the pointer, in the clip view's own (flipped) coordinates.
@@ -132,6 +133,7 @@ define_class!(
 );
 
 impl ClipView {
+    /// Creates a clip view with an empty frame, where egui takes no pointer input.
     pub(super) fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(ClipIvars::default());
         // SAFETY: `NSView` supports `init`, which calls `initWithFrame:` with a zero rect.

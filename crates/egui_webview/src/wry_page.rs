@@ -22,7 +22,11 @@ pub type SendEvent = Rc<dyn Fn(WebViewEvent)>;
 /// The backend that owns it adds the placement and focus handling around it.
 pub struct WryPage {
     _ipc: ipc::Ipc,
+
+    /// The wry webview that shows the page.
     pub webview: wry::WebView,
+
+    /// The events reported since the last [`Self::take_events`].
     events: Rc<RefCell<Vec<WebViewEvent>>>,
 
     /// Adds to [`Self::take_events`]. Give it to code that learns of events outside of wry.
@@ -113,6 +117,10 @@ impl WryPage {
         Ok(page)
     }
 
+    /// Loads `source` in place of the current page.
+    ///
+    /// # Errors
+    /// If `source` is a URL that the platform's webview can't parse, or if wry fails to load it.
     pub fn load(&self, source: &WebViewSource) -> Result<(), Error> {
         profiling::function_scope!();
         check_url(source)?;
@@ -126,6 +134,10 @@ impl WryPage {
         .map_err(|err| WryError::from(err).into())
     }
 
+    /// Runs `script` in the page, without waiting for its result.
+    ///
+    /// # Errors
+    /// If wry fails to give the script to the page.
     pub fn evaluate_script(&self, script: &str) -> Result<(), Error> {
         profiling::function_scope!();
         self.webview
@@ -142,26 +154,32 @@ impl WryPage {
         }
     }
 
+    /// Reloads the current page.
     pub fn reload(&self) {
         warn("reload the page", self.webview.reload());
     }
 
+    /// Goes back one entry in the page's history.
     pub fn back(&self) {
         warn("go back", self.webview.go_back());
     }
 
+    /// Goes forward one entry in the page's history.
     pub fn forward(&self) {
         warn("go forward", self.webview.go_forward());
     }
 
+    /// Whether the page's history has an entry to go back to. `true` if wry can't tell.
     pub fn can_go_back(&self) -> bool {
         self.webview.can_go_back().unwrap_or(true)
     }
 
+    /// Whether the page's history has an entry to go forward to. `true` if wry can't tell.
     pub fn can_go_forward(&self) -> bool {
         self.webview.can_go_forward().unwrap_or(true)
     }
 
+    /// Returns the events that the page reported since the last call.
     pub fn take_events(&self) -> Vec<WebViewEvent> {
         self.events.take()
     }

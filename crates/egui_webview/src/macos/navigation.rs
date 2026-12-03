@@ -19,10 +19,12 @@ const NS_URL_ERROR_CANCELLED: NSInteger = -999;
 /// download, or because a delegate decided not to load it.
 const WEB_KIT_ERROR_FRAME_LOAD_INTERRUPTED: NSInteger = 102;
 
+/// The state of a [`NavigationDelegate`].
 pub struct Ivars {
     /// wry's delegate, which also gets every message.
     wry: Option<Retained<ProtocolObject<dyn WKNavigationDelegate>>>,
 
+    /// Reports the failed loads and crashes as [`WebViewEvent`]s.
     send_event: SendEvent,
 }
 

@@ -128,6 +128,11 @@ pub struct WryBackend {
 }
 
 impl WryBackend {
+    /// Creates a hidden page that loads `source`, in the view of `window`.
+    ///
+    /// # Errors
+    /// If called on another thread than the main thread, if `window` can't show the page below
+    /// egui, or if the webview can't be created.
     pub fn new(
         ctx: &Context,
         source: &WebViewSource,
@@ -428,6 +433,7 @@ impl Drop for WryBackend {
     }
 }
 
+/// Converts an egui rect to a Core Graphics rect with the same origin and size.
 fn cg_rect(rect: Rect) -> CGRect {
     CGRect::new(
         CGPoint::new(f64::from(rect.min.x), f64::from(rect.min.y)),

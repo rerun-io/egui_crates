@@ -8,6 +8,7 @@ use objc2::rc::Retained;
 use objc2::{DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::NSView;
 
+/// The state of a [`FocusEdge`].
 #[derive(Debug)]
 pub(super) struct FocusEdgeIvars {
     /// The direction in which the focus left the page when this view becomes first responder.
@@ -62,6 +63,7 @@ define_class!(
 );
 
 impl FocusEdge {
+    /// Creates a focus edge that sets `focus_left` to `direction` when it gets the focus.
     pub(super) fn new(
         mtm: MainThreadMarker,
         ctx: &Context,
