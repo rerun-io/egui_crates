@@ -12,8 +12,8 @@ version = "0.1.0"
 workspace = true
 
 [features]
-## Also build the CEF (Chromium) backend on macOS, which the demo then uses when
-## `EGUI_WEBVIEW_BACKEND=cef` is set. Other native platforms always use CEF.
+## Build the CEF (Chromium) backend. The demo needs it to show pages on Linux and Windows. On
+## macOS, the demo only uses it when `EGUI_WEBVIEW_BACKEND=cef` is set.
 cef = ["egui_webview/cef"]
 
 [dependencies]

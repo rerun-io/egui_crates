@@ -93,7 +93,8 @@ trunk serve --example minimal_instance
 * macOS: a `WKWebView`, created through [wry](https://github.com/tauri-apps/wry), below egui's surface.
   It needs eframe's wgpu renderer, and the `system-webview` feature, which is on by default.
 * Other native platforms, such as Linux and Windows, and macOS without `system-webview`: Chromium, through [CEF](https://github.com/chromiumembedded/cef), renders the page off screen into an egui texture, so it works with every egui renderer.
-  On macOS, the `cef` feature builds it too, and `WebViewInstance::new` uses it when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`.
+  It needs the `cef` feature.
+  On macOS with `system-webview`, the `cef` feature builds it too, and `WebViewInstance::new` uses it when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`.
   For a CEF-only build on macOS, turn off the default features and enable `cef`.
   `WebViewInstance::new_cef` uses it on any platform, for example to render with Vulkan on Windows.
   `WebViewInstance::new_cef_with_options` also takes `CefOptions`: the page's frame rate, and the background color of pages that set none, which is white by default.

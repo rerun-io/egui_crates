@@ -2,7 +2,8 @@
 //! windows above it, each with a browser bar.
 //!
 //! The menu bar names the backend that shows the pages. The target platform picks it: the
-//! system webview on macOS, an `<iframe>` on the web, and CEF elsewhere. To use CEF on macOS:
+//! system webview on macOS, an `<iframe>` on the web, and CEF elsewhere. CEF needs the `cef`
+//! feature. To use CEF on macOS:
 //!
 //! ```sh
 //! EGUI_WEBVIEW_BACKEND=cef cargo run -p egui_webview_demo --features cef
