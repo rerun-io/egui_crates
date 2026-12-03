@@ -201,24 +201,31 @@ impl CefBackend {
         let engine = runtime::initialize(ctx)?;
 
         let (context, events) = Context::new(ctx);
-        let window_info = WindowInfo {
-            windowless_rendering_enabled: 1,
-            ..Default::default()
-        };
         let frame_rate = page_frame_rate(ctx, options.frame_rate);
-        let settings = BrowserSettings {
-            windowless_frame_rate: frame_rate,
-            background_color: cef_color(options.background_color),
-            ..Default::default()
-        };
-        let browser = cef::browser_host_create_browser_sync(
-            Some(&window_info),
-            Some(&mut handlers::client(&context)),
-            Some(&source_url(source).as_str().into()),
-            Some(&settings),
-            None,
-            None,
-        )
+        let background_color = cef_color(options.background_color);
+        let url = source_url(source);
+        let for_client = Arc::clone(&context);
+        // CEF creates a browser on its UI thread. That can be another thread than this one, so
+        // only plain values go over, and CEF's structs are made there.
+        let browser = runtime::wait_on_ui_thread(move || {
+            let window_info = WindowInfo {
+                windowless_rendering_enabled: 1,
+                ..Default::default()
+            };
+            let settings = BrowserSettings {
+                windowless_frame_rate: frame_rate,
+                background_color,
+                ..Default::default()
+            };
+            cef::browser_host_create_browser_sync(
+                Some(&window_info),
+                Some(&mut handlers::client(&for_client)),
+                Some(&url.as_str().into()),
+                Some(&settings),
+                None,
+                None,
+            )
+        })?
         .ok_or(CefError::CreateBrowser)?;
         // A windowless browser starts out focused. Blur it, so that it has the focus only while
         // egui's focus is on the webview.
@@ -267,7 +274,7 @@ impl PageWidget for Context {
         let visible = ui.is_rect_visible(rect);
         let pass = ctx.cumulative_pass_nr_for(ViewportId::ROOT);
         let (menu_open, popup) = {
-            let mut state = self.state.lock();
+            let mut state = self.lock_state();
             if visible {
                 state.shown_pass = Some(pass);
             }
@@ -282,7 +289,7 @@ impl PageWidget for Context {
         }
         if !response.enabled() {
             response.surrender_focus();
-            let mut state = self.state.lock();
+            let mut state = self.lock_state();
             state.inbox.batches.clear();
             state.inbox.release_pointer = true;
             if let Some(menu) = state.context_menu.take() {
@@ -328,7 +335,7 @@ impl PageWidget for Context {
         // is closed.
         let batch = input::Batch::record(ui, response, popup, !menu_open);
         if !batch.is_empty() {
-            let mut state = self.state.lock();
+            let mut state = self.lock_state();
             let batches = &mut state.inbox.batches;
             batches.push(batch);
             let waiting = batches.len();
@@ -339,7 +346,7 @@ impl PageWidget for Context {
 
         self.show_context_menu(ui, response);
 
-        let state = self.state.lock();
+        let state = self.lock_state();
         if response.contains_pointer() {
             ctx.set_cursor_icon(state.cursor);
             if let Some(tooltip) = &state.tooltip {
@@ -371,7 +378,7 @@ impl Context {
     /// Picking an item, pressing Escape or pressing outside the menu closes it. The backend
     /// completes its CEF callback after the pass.
     fn show_context_menu(&self, ui: &Ui, page: &egui::Response) {
-        let mut state = self.state.lock();
+        let mut state = self.lock_state();
         let Some(open) = state.context_menu.as_mut() else {
             return;
         };
@@ -430,7 +437,7 @@ impl Context {
         let painter = ui.painter_at(rect);
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
 
-        let mut state = self.state.lock();
+        let mut state = self.lock_state();
         if let Some(texture) = state.view.upload(ctx, "egui_webview") {
             // Paint at the texture's own size, so that a frame rendered before a resize isn't
             // stretched to the new rect. While the view grows, what is behind the widget shows
@@ -505,7 +512,7 @@ impl Backend for CefBackend {
     }
 
     fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
-        self.context.state.lock().document_start_script = script.cloned();
+        self.context.lock_state().document_start_script = script.cloned();
     }
 
     fn set_trust(&mut self, _trust: PageTrust) {
@@ -522,26 +529,33 @@ impl Backend for CefBackend {
         let message = format!(
             r#"{{"id":1,"method":"Emulation.setEmulatedMedia","params":{{"features":[{{"name":"prefers-color-scheme","value":"{scheme}"}}]}}}}"#
         );
-        if let Some(host) = self.browser.host()
-            && host.send_dev_tools_message(Some(message.as_bytes())) == 0
-        {
-            log::warn!("egui_webview: CEF didn't take the color scheme");
+        if let Some(host) = self.browser.host() {
+            // CEF only takes DevTools messages on its UI thread.
+            let posted = runtime::on_ui_thread(move || {
+                if host.send_dev_tools_message(Some(message.as_bytes())) == 0 {
+                    log::warn!("egui_webview: CEF didn't take the color scheme");
+                }
+            });
+            if let Err(err) = posted {
+                log::warn!("egui_webview: failed to set the color scheme: {err}");
+            }
         }
     }
 
     /// Tells the browser what its widget saw in the pass that just ended.
     fn place(&mut self, ctx: &egui::Context, _output: Option<&EmbeddedViewOutput>) {
         profiling::function_scope!();
-        // Shown or not, the browser needs CEF's message loop work, so egui must keep running
-        // passes.
-        ctx.request_repaint_after(runtime::MAX_PUMP_DELAY);
+        // Where egui pumps CEF, the browser needs passes to make progress, shown or not.
+        if !runtime::THREADED {
+            ctx.request_repaint_after(runtime::MAX_PUMP_DELAY);
+        }
 
         let Some(host) = self.browser.host() else {
             return;
         };
-        // CEF runs the handlers from the calls below, so the state can't stay locked.
+        // CEF can run the handlers from inside the calls below, so the state can't stay locked.
         let (inbox, shown_pass, size) = {
-            let mut state = self.context.state.lock();
+            let mut state = self.context.lock_state();
             (
                 std::mem::take(&mut state.inbox),
                 state.shown_pass,
@@ -619,7 +633,7 @@ impl Backend for CefBackend {
     }
 
     fn poll_focus_left(&mut self) -> Option<FocusDirection> {
-        self.context.state.lock().took_focus_away.take()
+        self.context.lock_state().took_focus_away.take()
     }
 
     fn take_events(&mut self) -> Vec<WebViewEvent> {
@@ -631,7 +645,7 @@ impl Drop for CefBackend {
     fn drop(&mut self) {
         // The widget can outlive the browser. Release its CEF callbacks before shutdown.
         let (open, done) = {
-            let mut state = self.context.state.lock();
+            let mut state = self.context.lock_state();
             (state.context_menu.take(), state.inbox.menu_done.take())
         };
         for menu in open.into_iter().chain(done.map(|(menu, _)| menu)) {
@@ -693,7 +707,7 @@ mod tests {
         });
         output.textures_delta.clear();
 
-        let state = page.state.lock();
+        let state = page.lock_state();
         assert!(state.inbox.batches.is_empty());
         assert!(state.inbox.release_pointer);
         assert!(state.shown_pass.is_some());

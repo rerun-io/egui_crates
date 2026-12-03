@@ -22,6 +22,10 @@ impl eframe::App for MyApp {
 Tab and Shift-Tab move the keyboard focus between egui widgets and the page's elements.
 `examples/minimal_instance.rs` is a complete app of this shape.
 
+
+https://github.com/user-attachments/assets/bf9e9307-91f8-43db-b15c-b9085bbc52e9
+
+
 ## Initialization
 
 Create an `egui_webview::Runtime` at the start of `main`, right after initializing logging, and keep it until `eframe::run_native` has returned:
@@ -190,4 +194,5 @@ By default, CEF's helper processes run without Chromium's sandbox. A page that e
 
 * Pages are rendered on the CPU and uploaded as textures.
 * JavaScript dialogs, file pickers and drag and drop aren't supported yet.
-* While a CEF webview exists, egui repaints at least every 100 ms, because CEF's message loop runs in egui's passes.
+* On Linux and Windows, CEF runs its message loop on a thread of its own. On macOS it runs in egui's passes, so egui repaints at least every 100 ms there while a CEF webview exists.
+* Keep eframe's `clipboard` feature on. It is a default feature, so this only matters if you turn the defaults off. Without it, egui sends no paste events, and pasting into a page does nothing.

@@ -96,7 +96,7 @@ wrap_client! {
                     let editable = message
                         .argument_list()
                         .is_some_and(|arguments| arguments.bool(0) != 0);
-                    self.context.state.lock().focused_node_editable = editable;
+                    self.context.lock_state().focused_node_editable = editable;
                     self.context.request_repaint();
                     1
                 }
