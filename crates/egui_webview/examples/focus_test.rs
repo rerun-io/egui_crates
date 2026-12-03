@@ -145,14 +145,29 @@ impl eframe::App for Test {
         let (action, expected_page, expected_egui) = STEPS[*step];
         match *step_started {
             None => {
-                match action {
-                    Action::FocusBefore => before.request_focus(),
-                    Action::EguiTab { shift } => queue.lock().extend(tab(shift)),
-                    Action::PageTab { shift } if cef => queue.lock().extend(tab(shift)),
-                    Action::PageTab { shift } => native::press_tab(frame, shift),
-                    Action::ClickPage if cef => queue.lock().extend(click(page.rect.min + FIELD_B)),
-                    Action::ClickPage => native::click(frame, page.rect.min + FIELD_B),
-                    Action::ClickAfter => queue.lock().extend(click(after.rect.center())),
+                let sent = match action {
+                    Action::PageTab { shift } if !cef => native::press_tab(frame, shift),
+                    Action::ClickPage if !cef => native::click(frame, page.rect.min + FIELD_B),
+                    Action::FocusBefore => {
+                        before.request_focus();
+                        Ok(())
+                    }
+                    Action::EguiTab { shift } | Action::PageTab { shift } => {
+                        queue.lock().extend(tab(shift));
+                        Ok(())
+                    }
+                    Action::ClickPage => {
+                        queue.lock().extend(click(page.rect.min + FIELD_B));
+                        Ok(())
+                    }
+                    Action::ClickAfter => {
+                        queue.lock().extend(click(after.rect.center()));
+                        Ok(())
+                    }
+                };
+                if let Err(err) = sent {
+                    println!("FAIL: step {step} {action:?}: {err}");
+                    std::process::exit(1);
                 }
                 *step_started = Some(now);
             }
@@ -242,25 +257,43 @@ cfg_select! {
     wry_backend => {
         /// Key presses and clicks sent through `AppKit`, for a page in an embedded view.
         mod native {
-            #![expect(unsafe_code, clippy::unwrap_used)]
+            #![expect(unsafe_code)]
 
-            use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView};
+            use objc2::rc::Retained;
+            use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
             use objc2_foundation::{NSPoint, NSString};
-            use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+            use raw_window_handle::{HandleError, HasWindowHandle as _, RawWindowHandle};
 
-            fn window(frame: &eframe::Frame) -> objc2::rc::Retained<objc2_app_kit::NSWindow> {
-                let RawWindowHandle::AppKit(handle) = frame.window_handle().unwrap().as_raw() else {
-                    panic!("Not an AppKit window");
+            /// Why an event couldn't be sent.
+            #[derive(Debug, thiserror::Error)]
+            pub enum Error {
+                #[error("The window has no handle: {0}")]
+                NoHandle(#[from] HandleError),
+
+                #[error("Not an AppKit window")]
+                NotAppKit,
+
+                #[error("winit's view has no window")]
+                NoWindow,
+
+                #[error("AppKit made no event")]
+                NoEvent,
+            }
+
+            /// The window of `frame`, brought to the front so that it gets the events.
+            fn window(frame: &eframe::Frame) -> Result<Retained<NSWindow>, Error> {
+                let RawWindowHandle::AppKit(handle) = frame.window_handle()?.as_raw() else {
+                    return Err(Error::NotAppKit);
                 };
                 // SAFETY: the handle points to winit's `NSView`, which lives as long as the window.
                 let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
-                let window = view.window().unwrap();
+                let window = view.window().ok_or(Error::NoWindow)?;
                 window.makeKeyAndOrderFront(None);
-                window
+                Ok(window)
             }
 
-            pub fn press_tab(frame: &eframe::Frame, shift: bool) {
-                let window = window(frame);
+            pub fn press_tab(frame: &eframe::Frame, shift: bool) -> Result<(), Error> {
+                let window = window(frame)?;
                 let (flags, characters) = if shift {
                     (NSEventModifierFlags::Shift, "\u{19}")
                 } else {
@@ -280,13 +313,14 @@ cfg_select! {
                         false,
                         48, // `kVK_Tab`
                     )
-                    .unwrap();
+                    .ok_or(Error::NoEvent)?;
                     window.sendEvent(&event);
                 }
+                Ok(())
             }
 
-            pub fn click(frame: &eframe::Frame, pos: egui::Pos2) {
-                let window = window(frame);
+            pub fn click(frame: &eframe::Frame, pos: egui::Pos2) -> Result<(), Error> {
+                let window = window(frame)?;
                 // `AppKit` window coordinates have their origin at the bottom left, egui's at the top left.
                 let height = window.contentLayoutRect().size.height;
                 let location = NSPoint::new(f64::from(pos.x), height - f64::from(pos.y));
@@ -302,20 +336,24 @@ cfg_select! {
                         1,
                         1.0,
                     )
-                    .unwrap();
+                    .ok_or(Error::NoEvent)?;
                     window.sendEvent(&event);
                 }
+                Ok(())
             }
         }
     }
     _ => {
         /// With CEF, every event goes through egui's input.
         mod native {
-            pub fn press_tab(_frame: &eframe::Frame, _shift: bool) {
+            /// No event is sent here, so none can fail.
+            pub type Error = std::convert::Infallible;
+
+            pub fn press_tab(_frame: &eframe::Frame, _shift: bool) -> Result<(), Error> {
                 unreachable!("Only CEF here");
             }
 
-            pub fn click(_frame: &eframe::Frame, _pos: egui::Pos2) {
+            pub fn click(_frame: &eframe::Frame, _pos: egui::Pos2) -> Result<(), Error> {
                 unreachable!("Only CEF here");
             }
         }
