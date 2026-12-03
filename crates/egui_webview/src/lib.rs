@@ -52,7 +52,8 @@
 //!
 //! - Off-screen rendering (CEF, with the `cef` feature): the page renders into a texture that
 //!   egui paints like any other image, and the widget forwards egui's input to the page.
-//! - An embedded view (`WKWebView` on macOS, an `<iframe>` on the web): the page lies below egui's
+//! - An embedded view (`WKWebView` on macOS with the `system-webview` feature, an `<iframe>` on
+//!   the web): the page lies below egui's
 //!   surface. Its rect is an [`egui::EmbeddedView`], which clears the rect to
 //!   transparent so the page shows through. After every pass of the root viewport,
 //!   [`WebViewInstance::place`] moves the page to where egui put that rect, which egui reports
@@ -118,22 +119,24 @@ pub use url::{self, Url};
 
 /// Whether this build has a backend that can show pages.
 ///
-/// That is the `<iframe>` backend on the web, the `WKWebView` backend on macOS, and CEF on
-/// Linux, macOS, and Windows with the `cef` feature.
+/// That is the `<iframe>` backend on the web, the `WKWebView` backend on macOS with the
+/// `system-webview` feature, and CEF on Linux, macOS, and Windows with the `cef` feature.
 /// Without a backend, [`WebViewInstance::new`] returns an error.
 pub const fn is_supported() -> bool {
     cfg!(any(cef_backend, platform_backend))
 }
 
-/// Whether CEF supports this platform, but this build lacks the `cef` feature.
-const CAN_ENABLE_CEF: bool = cfg!(all(
-    not(feature = "cef"),
-    any(
-        target_os = "linux",
-        target_os = "macos",
-        target_os = "windows"
-    )
-));
+/// How to add the backend that [`Error::Unsupported`] lacks, if a feature of this crate can.
+const MISSING_BACKEND_HINT: &str = cfg_select! {
+    feature = "cef" => { "" }
+    all(target_os = "macos", not(feature = "system-webview")) => {
+        ". Enable its `system-webview` or `cef` feature"
+    }
+    any(target_os = "linux", target_os = "macos", target_os = "windows") => {
+        ". Enable its `cef` feature"
+    }
+    _ => { "" }
+};
 
 /// What should the webview load?
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -263,11 +266,11 @@ pub enum Error {
     /// This build lacks the backend that the page needs.
     ///
     /// On Linux and Windows, the backend is CEF, which needs the `cef` feature. See
-    /// [`is_supported`]. On macOS, this only happens when the `EGUI_WEBVIEW_BACKEND` environment
-    /// variable asks for CEF in a build without the `cef` feature.
+    /// [`is_supported`]. On macOS, this happens when the build has neither the `system-webview`
+    /// nor the `cef` feature, or when the `EGUI_WEBVIEW_BACKEND` environment variable asks for
+    /// CEF in a build without the `cef` feature.
     #[error(
-        "This build of `egui_webview` lacks the backend that the page needs{}",
-        if CAN_ENABLE_CEF { ". Enable its `cef` feature" } else { "" }
+        "This build of `egui_webview` lacks the backend that the page needs{MISSING_BACKEND_HINT}"
     )]
     Unsupported,
 

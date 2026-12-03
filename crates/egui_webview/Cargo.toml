@@ -25,15 +25,18 @@ features = ["cef", "cef/dox"]
 
 
 [features]
-default = []
+default = ["system-webview"]
 
-#! The web and macOS always have a backend: an `<iframe>` on the web, and a `WKWebView` through
-#! [wry](https://github.com/tauri-apps/wry) on macOS. `WebViewInstance::new` uses it.
+#! The web always has a backend: an `<iframe>`. On macOS, the default `system-webview` feature
+#! adds a `WKWebView` through [wry](https://github.com/tauri-apps/wry).
+#! `WebViewInstance::new` uses them.
 #!
 #! The `cef` feature adds CEF on the native platforms. `WebViewInstance::new` uses it where there
-#! is no other backend, such as on Linux and Windows. On macOS, it uses CEF when the
-#! `EGUI_WEBVIEW_BACKEND` environment variable is `cef` at run time. `WebViewInstance::new_cef`
-#! always uses CEF.
+#! is no other backend: on Linux and Windows, and on macOS without `system-webview`. With both
+#! features on macOS, it uses CEF when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`
+#! at run time. `WebViewInstance::new_cef` always uses CEF.
+#!
+#! For a CEF-only build, turn off the default features and enable `cef`.
 #!
 #! The `WKWebView` backend needs eframe's wgpu renderer. CEF downloads about 1 GB at build time,
 #! and on Windows and macOS requires CMake and Ninja.
@@ -44,6 +47,20 @@ cef = ["dep:base64", "dep:cef", "dep:tempfile", "dep:winit"]
 ## Make Chromium's sandbox available to CEF's helper processes. On its own, it changes nothing:
 ## the app turns the sandbox on with `CefInitOptions::sandbox`.
 cef-sandbox = ["cef", "cef/sandbox"]
+
+## Build the system webview backend on macOS: a `WKWebView` below egui's surface. It does
+## nothing on other platforms.
+system-webview = [
+  "dep:base64",
+  "dep:objc2",
+  "dep:objc2-app-kit",
+  "dep:objc2-core-foundation",
+  "dep:objc2-foundation",
+  "dep:objc2-quartz-core",
+  "dep:objc2-web-kit",
+  "dep:raw-window-handle",
+  "dep:wry",
+]
 
 
 [build-dependencies]
@@ -102,11 +119,11 @@ winit = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The wry backend loads HTML as a `data:` URL.
-base64.workspace = true
+base64 = { workspace = true, optional = true }
 # The objc2 crates must be the versions wry uses, so that the `WKWebView` wry returns has the
 # same Rust type as ours.
-objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+objc2 = { version = "0.6.5", optional = true }
+objc2-app-kit = { version = "0.3.2", optional = true, default-features = false, features = [
   "std",
   "objc2-quartz-core",
   "NSAppearance",
@@ -114,11 +131,11 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "NSView",
   "NSWindow",
 ] }
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+objc2-core-foundation = { version = "0.3.2", optional = true, default-features = false, features = [
   "std",
   "CFCGTypes",
 ] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = [
+objc2-foundation = { version = "0.3.2", optional = true, default-features = false, features = [
   "std",
   "NSArray",
   "NSDictionary",
@@ -127,13 +144,13 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSString",
   "NSURL",
 ] }
-objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+objc2-quartz-core = { version = "0.3.2", optional = true, default-features = false, features = [
   "std",
   "objc2-core-foundation",
   "CALayer",
   "CAMetalLayer",
 ] }
-objc2-web-kit = { version = "0.3.2", default-features = false, features = [
+objc2-web-kit = { version = "0.3.2", optional = true, default-features = false, features = [
   "std",
   "WKFrameInfo",
   "WKNavigation",
@@ -144,8 +161,8 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = [
   "WKUserScript",
   "WKWebView",
 ] }
-raw-window-handle = "0.6.2"
-wry = { version = "0.57.1", default-features = false }
+raw-window-handle = { version = "0.6.2", optional = true }
+wry = { version = "0.57.1", optional = true, default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # On Linux, winit's scancode conversion (`PhysicalKeyExtScancode`) needs a windowing backend

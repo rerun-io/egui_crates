@@ -135,8 +135,8 @@ impl DefaultBackend {
     /// The environment variable that overrides [`Self::FOR_TARGET`] at run time.
     const ENV_VAR: &str = "EGUI_WEBVIEW_BACKEND";
 
-    /// The backend of the target platform, chosen at compile time: CEF where there is no system
-    /// webview.
+    /// The backend of the target platform and features, chosen at compile time: CEF where the
+    /// build has no system webview.
     const FOR_TARGET: Self = if cfg!(platform_backend) {
         Self::Platform
     } else {
@@ -169,9 +169,11 @@ impl WebViewInstance {
     ///
     /// The target platform decides the backend at compile time:
     /// - On the web: an `<iframe>` below egui's canvas.
-    /// - On macOS: a `WKWebView` below egui's surface. It needs eframe's wgpu renderer.
-    /// - On other native platforms, or on macOS with the `cef` feature when the
-    ///   `EGUI_WEBVIEW_BACKEND` environment variable is `cef`: CEF, as with `Self::new_cef`.
+    /// - On macOS with the `system-webview` feature: a `WKWebView` below egui's surface. It
+    ///   needs eframe's wgpu renderer.
+    /// - Elsewhere: CEF, as with `Self::new_cef`. That is on Linux and Windows, on macOS without
+    ///   the `system-webview` feature, and on macOS with the `cef` feature when the
+    ///   `EGUI_WEBVIEW_BACKEND` environment variable is `cef`.
     ///
     /// The page lives in the root window. Only call [`Self::ui`] in the root viewport, and call
     /// [`Self::place`] from [`eframe::App::output_hook`].
@@ -235,7 +237,7 @@ impl WebViewInstance {
     /// Creates a webview that CEF (Chromium) renders off screen into an egui texture.
     ///
     /// This works with every egui renderer (wgpu on Vulkan, Metal or DX12, or glow) on every
-    /// native platform. [`Self::new`] uses it on platforms without a system webview, such as
+    /// native platform. [`Self::new`] uses it in builds without a system webview, such as on
     /// Linux, and on macOS when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`. It
     /// requires the `cef` feature, and a running [`crate::Runtime`].
     ///
