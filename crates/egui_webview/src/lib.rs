@@ -67,6 +67,9 @@
 //! [`WebView`]. It shows a page with one call, and the pages live in a [`WebViews`] that the app
 //! owns.
 //!
+//! With the CEF and macOS backends, a page that asks for a new window opens nothing, and the
+//! app gets a [`WebViewEvent::NewWindowRequested`] instead.
+//!
 //! Create a [`Runtime`] first in `main`, and keep it until `eframe::run_native` has returned.
 //!
 //! ## CEF
@@ -76,8 +79,6 @@
 //! - CEF's helper processes run without Chromium's sandbox, unless `CefInitOptions::sandbox` is
 //!   `true`, which needs the `cef-sandbox` feature. Without the sandbox, only show pages you
 //!   trust.
-//! - A page that asks for a new window sends [`WebViewEvent::NewWindowRequested`] and opens
-//!   nothing.
 //! - On Linux and Windows, CEF runs its message loop on a thread of its own. On macOS it runs in
 //!   egui's passes, so egui repaints at least every 100 ms there while a CEF webview exists.
 //!
@@ -214,13 +215,16 @@ pub enum WebViewEvent {
     /// The webview opens no window and doesn't navigate. The app decides what to do, for example
     /// load the URL with [`WebViewInstance::load_url`] or open it in the system browser.
     ///
-    /// Only the CEF backend sends this. On the web, the browser handles new windows itself.
+    /// Only the CEF and macOS backends send this. On the web, the browser handles new windows
+    /// itself.
     NewWindowRequested {
         /// The URL that the page wants to open.
         url: Url,
 
         /// Whether the page asked in response to a user action, such as a click. A page that
         /// asks without one is often showing an unwanted popup.
+        ///
+        /// Always `true` on macOS, where `WebKit` blocks the requests without a user action.
         user_gesture: bool,
     },
 

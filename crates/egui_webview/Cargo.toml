@@ -157,11 +157,13 @@ objc2-web-kit = { version = "0.3.2", optional = true, default-features = false, 
   "WKFrameInfo",
   "WKNavigation",
   "WKNavigationDelegate",
+  "WKPreferences",
   "WKScriptMessage",
   "WKScriptMessageHandler",
   "WKUserContentController",
   "WKUserScript",
   "WKWebView",
+  "WKWebViewConfiguration",
 ] }
 raw-window-handle = { version = "0.6.2", optional = true }
 wry = { version = "0.57.1", optional = true, default-features = false }

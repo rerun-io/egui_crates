@@ -78,6 +78,22 @@ impl WryPage {
                         wry::PageLoadEvent::Finished => WebViewEvent::Loaded { url },
                     });
                 }
+            })
+            .with_new_window_req_handler({
+                let send_event = Rc::clone(&send_event);
+                move |url, _features| {
+                    // `window.open()` without a URL asks for an empty page.
+                    let url = if url.is_empty() { "about:blank" } else { &url };
+                    if let Some(url) = reported_url(url) {
+                        // The backend makes the engine block the requests that no user
+                        // action asked for.
+                        send_event(WebViewEvent::NewWindowRequested {
+                            url,
+                            user_gesture: true,
+                        });
+                    }
+                    wry::NewWindowResponse::Deny
+                }
             });
         let webview = {
             profiling::scope!("build_as_child");

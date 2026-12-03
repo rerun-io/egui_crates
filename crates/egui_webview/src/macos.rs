@@ -157,6 +157,15 @@ impl WryBackend {
         // wry sets an autoresizing mask that pins a child webview to the top of its parent.
         // Clear it, because `place` sets the frame.
         view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewNotSizable);
+        // `WebKit` then blocks the new windows that no user action asked for, so every
+        // `WebViewEvent::NewWindowRequested` has a user gesture.
+        // SAFETY: The preferences are private to this webview, and we are on the main thread,
+        // as `mtm` proves.
+        unsafe {
+            view.configuration()
+                .preferences()
+                .setJavaScriptCanOpenWindowsAutomatically(false);
+        }
 
         let focus_left = Rc::new(Cell::new(None));
         let focus_edges = [FocusDirection::Previous, FocusDirection::Next]
