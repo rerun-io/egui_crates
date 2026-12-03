@@ -24,6 +24,7 @@ mod page_events;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{Context, EmbeddedViewOutput, FocusDirection, Rect, Theme};
 use raw_window_handle::RawWindowHandle;
@@ -48,22 +49,57 @@ use crate::{
     warn,
 };
 
+/// Whether the app called [`apply_wgpu_configuration`].
+static WGPU_CONFIGURATION_APPLIED: AtomicBool = AtomicBool::new(false);
+
 /// Configures wgpu so that egui draws over the pages. Apply it to eframe's
 /// `NativeOptions::wgpu_options` before [`crate::WebViewInstance::new`] creates a page.
 ///
 /// Selects wgpu's DX12 backend and makes it present into a `DirectComposition` visual above the
-/// window's child windows ([`wgpu::Dx12SwapchainKind::DxgiFromTopmostVisual`]). Does nothing
-/// unless `config.wgpu_setup` is [`egui_wgpu::WgpuSetup::CreateNew`].
+/// window's child windows ([`wgpu::Dx12SwapchainKind::DxgiFromTopmostVisual`]).
+///
+/// It can only configure a wgpu instance that eframe creates
+/// ([`egui_wgpu::WgpuSetup::CreateNew`]). For any other `config.wgpu_setup` it logs a warning,
+/// and the app must create its instance with these two settings.
 ///
 /// The window must also be transparent (`ViewportBuilder::with_transparent(true)`), so that the
 /// pages show where egui clears its surface.
 pub fn apply_wgpu_configuration(config: &mut egui_wgpu::WgpuConfiguration) {
+    WGPU_CONFIGURATION_APPLIED.store(true, Ordering::Relaxed);
     if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
         let descriptor = &mut setup.instance_descriptor;
         descriptor.backends = wgpu::Backends::DX12;
         descriptor.backend_options.dx12.presentation_system =
             wgpu::Dx12SwapchainKind::DxgiFromTopmostVisual;
+    } else {
+        log::warn!(
+            "egui_webview: can't configure a wgpu instance that the app created. egui only \
+             draws over the pages if the app created the instance with `wgpu::Backends::DX12` \
+             and `wgpu::Dx12SwapchainKind::DxgiFromTopmostVisual`"
+        );
     }
+}
+
+/// Logs an error, once, if the app didn't call [`apply_wgpu_configuration`].
+///
+/// The backend can't see how egui renders, so it can't tell whether the page will cover egui.
+/// An app that configures wgpu itself still calls [`apply_wgpu_configuration`], so the missing
+/// call is the best sign of a wrong setup.
+fn check_wgpu_configuration() {
+    static CHECK: std::sync::Once = std::sync::Once::new();
+
+    CHECK.call_once(|| {
+        if !WGPU_CONFIGURATION_APPLIED.load(Ordering::Relaxed) {
+            log::error!(
+                "egui_webview: wgpu isn't configured for web pages, so the pages will cover \
+                 egui's windows and popups. Before `eframe::run_native`: call \
+                 `egui_webview::platform::win32::apply_wgpu_configuration` on \
+                 `NativeOptions::wgpu_options`, set `NativeOptions::renderer` to \
+                 `eframe::Renderer::Wgpu`, and make the window transparent with \
+                 `ViewportBuilder::with_transparent(true)`"
+            );
+        }
+    });
 }
 
 /// The parts of an [`EmbeddedViewOutput`] that this backend uses.
@@ -129,6 +165,7 @@ impl WryBackend {
         if !matches!(handle.as_raw(), RawWindowHandle::Win32(_)) {
             return Err(Error::UnsupportedWindow("it has no Win32 window handle"));
         }
+        check_wgpu_configuration();
 
         let page = WryPage::new(ctx, source, &handle)?;
 
