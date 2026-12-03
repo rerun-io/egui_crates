@@ -18,46 +18,39 @@ version = "0.1.0"
 workspace = true
 
 [package.metadata.docs.rs]
-all-features = true
+# `cef/dox` skips the CEF download, which docs.rs can't do without network access.
+features = ["cef", "cef/dox"]
 
 [lib]
 
 
 [features]
-default = ["wry"]
+default = []
 
-#! `WebViewInstance::new` picks the backend. On the web it is always an `<iframe>`, and neither
-#! feature has an effect there. With both `cef` and `wry` enabled, `wry` wins on macOS:
-#! `WebViewInstance::new` uses the system webview, unless the `EGUI_WEBVIEW_BACKEND` environment
-#! variable is `cef` at run time. `WebViewInstance::new_cef` always uses CEF.
-#! The same goes for Windows, where the system webview is `WebView2`.
-#! On other native platforms `wry` has no effect, so CEF is used.
-#! Without a backend for the platform, `WebViewInstance::new` returns `Error::Unsupported`.
+#! The web, macOS, and Windows always have a backend: an `<iframe>` on the web, and through
+#! [wry](https://github.com/tauri-apps/wry) a `WKWebView` on macOS and a `WebView2` on Windows.
+#! `WebViewInstance::new` uses it.
+#!
+#! The `cef` feature adds CEF on the native platforms. `WebViewInstance::new` uses it where there
+#! is no other backend, such as on Linux. On macOS and Windows, it uses CEF when the
+#! `EGUI_WEBVIEW_BACKEND` environment variable is `cef` at run time. `WebViewInstance::new_cef`
+#! always uses CEF.
+#!
+#! The `WKWebView` and `WebView2` backends need eframe's wgpu renderer. On Windows, the window
+#! must also be transparent, and eframe's wgpu options must be set up with
+#! `egui_webview::platform::win32::apply_wgpu_configuration`. CEF downloads about 1 GB at build
+#! time, and on Windows and macOS requires CMake and Ninja.
 
-## Render pages off screen with CEF (Chromium) into egui textures, on any native platform.
-## The build downloads CEF (about 1 GB) and requires CMake and Ninja.
-cef = ["dep:cef", "dep:winit"]
+## Build the CEF (Chromium) backend, which renders pages off screen into egui textures.
+cef = ["dep:base64", "dep:cef", "dep:tempfile", "dep:winit"]
 
-## Show pages in the system webview, through [wry](https://github.com/tauri-apps/wry).
-## There are backends for macOS (`WKWebView`) and Windows (`WebView2`): the feature has no effect
-## on other platforms. It needs eframe's wgpu renderer. On Windows, the window must also be
-## transparent, and eframe's wgpu options must be set up with
-## `egui_webview::platform::win32::apply_wgpu_configuration`.
-wry = [
-  "dep:egui-wgpu",
-  "dep:objc2",
-  "dep:objc2-app-kit",
-  "dep:objc2-core-foundation",
-  "dep:objc2-foundation",
-  "dep:objc2-quartz-core",
-  "dep:objc2-web-kit",
-  "dep:raw-window-handle",
-  "dep:webview2-com",
-  "dep:wgpu",
-  "dep:windows",
-  "dep:wry",
-]
+## Make Chromium's sandbox available to CEF's helper processes. On its own, it changes nothing:
+## the app turns the sandbox on with `CefInitOptions::sandbox`.
+cef-sandbox = ["cef", "cef/sandbox"]
 
+
+[build-dependencies]
+cfg_aliases.workspace = true
 
 [dependencies]
 document-features = { workspace = true, optional = true }
@@ -65,15 +58,18 @@ eframe = { workspace = true, default-features = false }
 egui = { workspace = true, default-features = false }
 log.workspace = true
 profiling.workspace = true
+thiserror.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-eframe = { workspace = true, default-features = false, features = [
-  "default_fonts", # Embed the default egui fonts.
-  "glow",          # The default renderer on the web.
-  "wgpu",          # The renderer natively.
-  "wayland",       # Required for Linux and CI.
+# The workspace turns eframe's default features off, so turn them back on here.
+# wgpu is a default feature. It renders natively.
+eframe = { workspace = true, default-features = true, features = [
+  "glow", # The default renderer on the web.
 ] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+env_logger.workspace = true
 
 # The examples start eframe on the web with these.
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
@@ -100,16 +96,24 @@ web-sys = { workspace = true, features = [
 ] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-cef = { version = "156.3.0", default-features = false, optional = true }
+base64 = { workspace = true, optional = true }
+cef = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
 # Converts egui keys to the platform scancodes that CEF expects, which egui's key events don't
-# carry. Keep it at egui-winit's version, so the dependency tree has a single winit.
-winit = { version = "0.30.13", default-features = false, optional = true }
+# carry.
+winit = { workspace = true, optional = true }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+# The wry backends load HTML as a `data:` URL.
+base64.workspace = true
+raw-window-handle = "0.6.2"
+wry = { version = "0.57.1", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The objc2 crates must be the versions wry uses, so that the `WKWebView` wry returns has the
 # same Rust type as ours.
-objc2 = { version = "0.6.5", optional = true }
-objc2-app-kit = { version = "0.3.2", optional = true, default-features = false, features = [
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "std",
   "objc2-quartz-core",
   "NSAppearance",
@@ -117,42 +121,44 @@ objc2-app-kit = { version = "0.3.2", optional = true, default-features = false, 
   "NSView",
   "NSWindow",
 ] }
-objc2-core-foundation = { version = "0.3.2", optional = true, default-features = false, features = [
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
   "std",
   "CFCGTypes",
 ] }
-objc2-foundation = { version = "0.3.2", optional = true, default-features = false, features = [
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std",
+  "NSArray",
   "NSDictionary",
+  "NSError",
   "NSKeyValueObserving",
   "NSString",
   "NSURL",
 ] }
-objc2-quartz-core = { version = "0.3.2", optional = true, default-features = false, features = [
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
   "std",
   "objc2-core-foundation",
   "CALayer",
   "CAMetalLayer",
 ] }
-objc2-web-kit = { version = "0.3.2", optional = true, default-features = false, features = [
+objc2-web-kit = { version = "0.3.2", default-features = false, features = [
   "std",
   "WKFrameInfo",
+  "WKNavigation",
+  "WKNavigationDelegate",
   "WKScriptMessage",
   "WKScriptMessageHandler",
   "WKUserContentController",
+  "WKUserScript",
+  "WKWebView",
 ] }
 
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-raw-window-handle = { version = "0.6.2", optional = true }
-wry = { version = "0.57.1", optional = true, default-features = false }
-
 [target.'cfg(target_os = "windows")'.dependencies]
-egui-wgpu = { version = "0.37.0", optional = true, default-features = false }
+egui-wgpu = { version = "0.38.0", default-features = false }
 # Must be the version wry uses, so that the `WebView2` controller wry returns has the same Rust
 # type as ours.
-webview2-com = { version = "0.39.1", optional = true }
-wgpu = { version = "30.0.0", optional = true, default-features = false, features = ["dx12"] }
-windows = { version = "0.62.2", optional = true, features = [
+webview2-com = "0.39.1"
+wgpu = { version = "30.0.0", default-features = false, features = ["dx12"] }
+windows = { version = "0.62.2", features = [
   "Win32_Graphics_Gdi",
   "Win32_UI_Input_KeyboardAndMouse",
 ] }
@@ -160,7 +166,7 @@ windows = { version = "0.62.2", optional = true, features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 # On Linux, winit's scancode conversion (`PhysicalKeyExtScancode`) needs a windowing backend
 # feature such as `x11`.
-winit = { version = "0.30.13", default-features = false, features = ["x11"], optional = true }
+winit = { workspace = true, features = ["x11"], optional = true }
 
 # `focus_test` sends real OS key and mouse events to pages in embedded views.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
@@ -181,4 +187,8 @@ windows = { version = "0.62.2", features = [
 
 [[example]]
 name = "cef_input_test"
+required-features = ["cef"]
+
+[[example]]
+name = "resize_bench"
 required-features = ["cef"]

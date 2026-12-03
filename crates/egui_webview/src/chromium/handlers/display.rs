@@ -12,11 +12,16 @@ use egui::CursorIcon;
 
 use crate::chromium::context::Context;
 
-/// The native cursor handle CEF passes to `on_cursor_change`, whose type differs per platform.
-#[cfg(not(target_os = "macos"))]
-use cef::CursorHandle;
-#[cfg(target_os = "macos")]
-type CursorHandle = *mut u8;
+cfg_select! {
+    target_os = "macos" => {
+        /// The native cursor handle CEF passes to `on_cursor_change`, whose type differs per
+        /// platform.
+        type CursorHandle = *mut u8;
+    }
+    _ => {
+        use cef::CursorHandle;
+    }
+}
 
 wrap_display_handler! {
     pub struct EguiDisplayHandler {
@@ -31,7 +36,7 @@ wrap_display_handler! {
             type_: cef::CursorType,
             _custom_cursor_info: Option<&cef::CursorInfo>,
         ) -> ::std::os::raw::c_int {
-            self.context.state.lock().cursor = cursor_icon(*type_.as_ref());
+            self.context.lock_state().cursor = cursor_icon(*type_.as_ref());
             self.context.request_repaint();
             1
         }
@@ -42,7 +47,8 @@ wrap_display_handler! {
             text: Option<&mut CefString>,
         ) -> ::std::os::raw::c_int {
             let text = text.map(|t| t.to_string()).filter(|t| !t.is_empty());
-            self.context.state.lock().tooltip = text;
+            self.context.lock_state().tooltip = text;
+            self.context.request_repaint();
             1
         }
     }

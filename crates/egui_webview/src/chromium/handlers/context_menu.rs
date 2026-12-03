@@ -72,7 +72,7 @@ wrap_context_menu_handler! {
         }
 
         /// Hands the menu to egui, because a windowless browser can't show CEF's native context
-        /// menu. A menu that is still open is cancelled.
+        /// menu. A menu that is still open is canceled.
         fn run_context_menu(
             &self,
             _browser: Option<&mut Browser>,
@@ -93,7 +93,7 @@ wrap_context_menu_handler! {
                 shown: false,
             };
             // Unlock the state before the call into CEF.
-            let old = self.context.state.lock().context_menu.replace(menu);
+            let old = self.context.lock_state().context_menu.replace(menu);
             if let Some(old) = old {
                 old.callback.cancel();
             }
@@ -146,4 +146,19 @@ fn menu_label(label: &str) -> String {
         }
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_labels() {
+        assert_eq!(menu_label("&Copy"), "Copy");
+        assert_eq!(menu_label("Save &As"), "Save As");
+        assert_eq!(menu_label("Fish && Chips"), "Fish & Chips");
+        assert_eq!(menu_label("&&&x"), "&x");
+        assert_eq!(menu_label("Trailing&"), "Trailing");
+        assert_eq!(menu_label(""), "");
+    }
 }

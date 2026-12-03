@@ -13,6 +13,7 @@ use egui::{
     Event, ImeEvent, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, Response, Ui, Vec2,
 };
 
+use super::context::PopupPlacement;
 use super::keys::KeyExt as _;
 
 /// What the page's widget saw in one pass.
@@ -25,6 +26,7 @@ pub struct Batch {
 
     /// The page's rect.
     rect: Rect,
+    popup: Option<PopupPlacement>,
 
     /// False while a layer above the page, such as a window or a popup, covers the pointer.
     hovered: bool,
@@ -48,7 +50,12 @@ impl Batch {
     ///
     /// It also does the two things that the input means for egui itself. A press on the page
     /// gives the widget egui's focus, and a wheel event over the page isn't egui's to scroll.
-    pub fn record(ui: &Ui, response: &Response, forward_keys: bool) -> Self {
+    pub fn record(
+        ui: &Ui,
+        response: &Response,
+        popup: Option<PopupPlacement>,
+        forward_keys: bool,
+    ) -> Self {
         let hovered = response.contains_pointer();
         let focused = response.has_focus();
         let points_per_line = ui
@@ -63,6 +70,7 @@ impl Batch {
         let batch = ui.input(|i| Self {
             events: i.events.clone(),
             rect: response.rect,
+            popup,
             hovered,
             focused,
             forward_keys,
@@ -97,7 +105,11 @@ impl Batch {
     /// `modifiers` and the event flags of the mouse buttons that are held down.
     fn mouse_event(&self, pos: Pos2, modifiers: Modifiers, buttons_down: u32) -> MouseEvent {
         // CEF takes whole points, relative to the page's corner.
-        let pos = (pos - self.rect.min).round();
+        let pos = (pos - self.rect.min).to_pos2();
+        let pos = self
+            .popup
+            .map_or(pos, |popup| popup.cef_position(pos))
+            .round();
         #[expect(clippy::cast_possible_truncation)]
         let (x, y) = (pos.x as i32, pos.y as i32);
         MouseEvent {
@@ -181,6 +193,29 @@ impl Input {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Lets go of a page that wasn't shown in the last pass. It gets the release of the buttons
+    /// held on it, and the pointer leaves it.
+    ///
+    /// Its widget records no input while it isn't shown, so the page would otherwise keep the
+    /// pointer captured, or stay hovered.
+    pub fn release(&mut self, host: &BrowserHost) {
+        let buttons = [
+            PointerButton::Primary,
+            PointerButton::Secondary,
+            PointerButton::Middle,
+        ];
+        let click_count = self.last_click.map_or(1, |click| click.count);
+        for button in buttons.into_iter().filter_map(MouseButton::from_egui) {
+            if self.buttons_down & button.flag != 0 {
+                self.buttons_down &= !button.flag;
+                host.mouse_up(&outside_page(self.buttons_down), button, click_count);
+            }
+        }
+        if std::mem::take(&mut self.pointer_inside) {
+            host.mouse_leave(&outside_page(NO_BUTTONS));
         }
     }
 
@@ -283,6 +318,15 @@ impl Input {
             count,
         });
         count
+    }
+}
+
+/// A mouse event just outside the page's top-left corner, with the event flags `buttons_down`.
+fn outside_page(buttons_down: u32) -> MouseEvent {
+    MouseEvent {
+        x: -1,
+        y: -1,
+        modifiers: buttons_down,
     }
 }
 
@@ -571,4 +615,50 @@ fn event_flags(modifiers: Modifiers) -> u32 {
 /// for the flags wraps an `i32` on Windows and a `u32` elsewhere.
 fn bits(flag: sys::cef_event_flags_t) -> u32 {
     u32::from_ne_bytes(flag.0.to_ne_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn left() -> MouseButton {
+        MouseButton {
+            type_: sys::cef_mouse_button_type_t::MBT_LEFT.into(),
+            flag: 1,
+        }
+    }
+
+    fn right() -> MouseButton {
+        MouseButton {
+            type_: sys::cef_mouse_button_type_t::MBT_RIGHT.into(),
+            flag: 2,
+        }
+    }
+
+    #[test]
+    fn click_counting() {
+        let mut input = Input::default();
+        let pos = Pos2::ZERO;
+        assert_eq!(input.count_click(0.0, pos, left()), 1);
+        assert_eq!(input.count_click(0.4, pos + Vec2::splat(2.0), left()), 2);
+        assert_eq!(input.count_click(0.8, pos, left()), 3);
+    }
+
+    #[test]
+    fn click_count_restarts() {
+        let mut input = Input::default();
+        let pos = Pos2::ZERO;
+        input.count_click(0.0, pos, left());
+        assert_eq!(input.count_click(0.5, pos, left()), 1, "too late");
+        assert_eq!(
+            input.count_click(0.6, pos + Vec2::X * 4.0, left()),
+            1,
+            "too far"
+        );
+        assert_eq!(
+            input.count_click(0.7, pos + Vec2::X * 4.0, right()),
+            1,
+            "other button"
+        );
+    }
 }

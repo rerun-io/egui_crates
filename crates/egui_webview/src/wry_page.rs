@@ -1,7 +1,9 @@
-//! A wry webview and the events it reports, shared by the macOS and Windows backends.
+//! A wry webview and the events it reports, shared by the backends built on wry.
 
-#[cfg(target_os = "macos")]
+mod error;
 mod ipc;
+
+pub use error::WryError;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -11,15 +13,20 @@ use raw_window_handle::HasWindowHandle;
 
 use crate::{Error, WebViewEvent, WebViewSource, reported_url, warn};
 
+/// Reports a [`WebViewEvent`] of the page, and wakes egui to pick it up.
+pub type SendEvent = Rc<dyn Fn(WebViewEvent)>;
+
 /// A wry webview, together with the [`WebViewEvent`]s it reported since the last
 /// [`Self::take_events`].
 ///
 /// The backend that owns it adds the placement and focus handling around it.
 pub struct WryPage {
-    #[cfg(target_os = "macos")]
     _ipc: ipc::Ipc,
     pub webview: wry::WebView,
     events: Rc<RefCell<Vec<WebViewEvent>>>,
+
+    /// Adds to [`Self::take_events`]. Give it to code that learns of events outside of wry.
+    pub send_event: SendEvent,
 
     /// The page zoom last set with [`Self::set_zoom`].
     zoom: Cell<f32>,
@@ -41,65 +48,54 @@ impl WryPage {
     /// show at its default bounds until the first placement.
     ///
     /// # Errors
-    /// If `source` is a URL that `NSURL` can't parse (macOS), or if wry fails to create the
-    /// webview.
+    /// If `source` is a URL that the platform's webview can't parse, or if wry fails to create the webview.
     pub fn new(
         ctx: &Context,
         source: &WebViewSource,
         parent: &impl HasWindowHandle,
     ) -> Result<Self, Error> {
+        profiling::function_scope!();
         let events = Rc::new(RefCell::new(Vec::new()));
+        let send_event: SendEvent = Rc::new({
+            let (ctx, events) = (ctx.clone(), Rc::clone(&events));
+            move |event| {
+                events.borrow_mut().push(event);
+                ctx.request_repaint();
+            }
+        });
+        let on_message: ipc::OnMessage = Rc::new({
+            let send_event = Rc::clone(&send_event);
+            move |text| send_event(WebViewEvent::Message(text))
+        });
         let builder = wry::WebViewBuilder::new()
             // Otherwise wry activates the app (macOS) or focuses the page (Windows) when it
             // creates the webview.
             .with_focused(false)
+            .with_visible(cfg!(not(target_os = "windows")))
             .with_on_page_load_handler({
-                let (ctx, events) = (ctx.clone(), Rc::clone(&events));
+                let send_event = Rc::clone(&send_event);
                 move |event, url| {
                     let Some(url) = reported_url(&url) else {
                         return;
                     };
-                    events.borrow_mut().push(match event {
+                    send_event(match event {
                         wry::PageLoadEvent::Started => WebViewEvent::Loading { url },
                         wry::PageLoadEvent::Finished => WebViewEvent::Loaded { url },
                     });
-                    ctx.request_repaint();
                 }
             });
-
-        let builder = cfg_select! {
-            target_os = "macos" => {
-                builder.with_initialization_script(ipc::SCRIPT)
-            }
-            _ => {
-                // `WebView2` only raises `WebMessageReceived` for messages from the top-level
-                // document, so wry's handler already accepts IPC only from the main frame.
-                builder.with_visible(false).with_ipc_handler({
-                    let (ctx, events) = (ctx.clone(), Rc::clone(&events));
-                    move |request| {
-                        events
-                            .borrow_mut()
-                            .push(WebViewEvent::Message(request.into_body()));
-                        ctx.request_repaint();
-                    }
-                })
-            }
+        let webview = {
+            profiling::scope!("build_as_child");
+            ipc::prepare(builder, &on_message)
+                .build_as_child(parent)
+                .map_err(WryError::from)?
         };
-
-        let webview = builder.build_as_child(parent).map_err(Error::backend)?;
-
-        // Register the native handler before the first document can run its scripts.
-        #[cfg(target_os = "macos")]
-        let ipc = {
-            use wry::WebViewExtMacOS as _;
-            ipc::Ipc::new(ctx, webview.manager(), Rc::clone(&events))
-        };
-
+        let ipc = ipc::Ipc::new(&webview, on_message);
         let page = Self {
-            #[cfg(target_os = "macos")]
             _ipc: ipc,
             webview,
             events,
+            send_event,
             zoom: Cell::new(1.0),
         };
         page.load(source)?;
@@ -107,16 +103,23 @@ impl WryPage {
     }
 
     pub fn load(&self, source: &WebViewSource) -> Result<(), Error> {
+        profiling::function_scope!();
         check_url(source)?;
         match source {
-            WebViewSource::Html(html) => self.webview.load_html(html),
+            // `load_html` makes a history entry that `WebKit` can't go back to.
+            WebViewSource::Html(html) => {
+                self.webview.load_url(&crate::backend::html_data_url(html))
+            }
             WebViewSource::Url(url) => self.webview.load_url(url.as_str()),
         }
-        .map_err(Error::backend)
+        .map_err(|err| WryError::from(err).into())
     }
 
     pub fn evaluate_script(&self, script: &str) -> Result<(), Error> {
-        self.webview.evaluate_script(script).map_err(Error::backend)
+        profiling::function_scope!();
+        self.webview
+            .evaluate_script(script)
+            .map_err(|err| WryError::from(err).into())
     }
 
     /// Zooms the page by `zoom`, so that it scales together with egui's
@@ -124,20 +127,28 @@ impl WryPage {
     pub fn set_zoom(&self, zoom: f32) {
         if self.zoom.get() != zoom {
             self.zoom.set(zoom);
-            warn(self.webview.zoom(zoom.into()));
+            warn("zoom the page", self.webview.zoom(zoom.into()));
         }
     }
 
     pub fn reload(&self) {
-        warn(self.webview.reload());
+        warn("reload the page", self.webview.reload());
     }
 
     pub fn back(&self) {
-        warn(self.webview.go_back());
+        warn("go back", self.webview.go_back());
     }
 
     pub fn forward(&self) {
-        warn(self.webview.go_forward());
+        warn("go forward", self.webview.go_forward());
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.webview.can_go_back().unwrap_or(true)
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.webview.can_go_forward().unwrap_or(true)
     }
 
     pub fn take_events(&self) -> Vec<WebViewEvent> {
@@ -145,10 +156,10 @@ impl WryPage {
     }
 }
 
-/// Returns an error for a URL that `NSURL` can't parse, on which wry panics.
+/// Returns an error for a URL that the platform's webview can't parse.
 ///
-/// `NSURL` and the `url` crate follow different standards, so a parsed [`crate::Url`] isn't enough.
-/// `WebView2` takes any URL that the `url` crate parses, so elsewhere this always succeeds.
+/// On macOS, wry panics on a URL that `NSURL` can't parse. `NSURL` and the `url` crate follow
+/// different standards, so a parsed [`crate::Url`] isn't enough. Elsewhere this always succeeds.
 #[cfg_attr(not(target_os = "macos"), expect(clippy::unnecessary_wraps))]
 fn check_url(source: &WebViewSource) -> Result<(), Error> {
     cfg_select! {
@@ -158,7 +169,7 @@ fn check_url(source: &WebViewSource) -> Result<(), Error> {
             if let WebViewSource::Url(url) = source
                 && NSURL::URLWithString(&NSString::from_str(url.as_str())).is_none()
             {
-                return Err(Error::backend(format!("NSURL can't parse {url}")));
+                return Err(WryError::InvalidUrl { url: url.clone() }.into());
             }
             Ok(())
         }

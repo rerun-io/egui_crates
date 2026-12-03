@@ -8,7 +8,8 @@ use egui::{Context, EmbeddedViewOutput, Id, Sense, Ui, Vec2, ViewportId};
 use crate::instance::show_widget;
 use crate::mailbox::{Command, Mailbox};
 use crate::{
-    Error, PageWidget, Url, WebViewEvent, WebViewInstance, WebViewResponse, WebViewSource, warn,
+    Error, PageStyle, PageTrust, PageWidget, Url, WebViewEvent, WebViewInstance, WebViewResponse,
+    WebViewSource, warn,
 };
 
 type Create = Box<dyn FnMut(&Context, Id, &WebViewSource) -> Result<WebViewInstance, Error>>;
@@ -20,12 +21,14 @@ type Create = Box<dyn FnMut(&Context, Id, &WebViewSource) -> Result<WebViewInsta
 /// ```ignore
 /// struct MyApp {
 ///     webviews: egui_webview::WebViews,
+///     docs_url: egui_webview::Url,
 /// }
 ///
 /// impl MyApp {
-///     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+///     fn new(cc: &eframe::CreationContext<'_>, docs_url: egui_webview::Url) -> Self {
 ///         Self {
 ///             webviews: egui_webview::WebViews::new(&cc.egui_ctx, cc.embedded_views()),
+///             docs_url,
 ///         }
 ///     }
 /// }
@@ -33,7 +36,7 @@ type Create = Box<dyn FnMut(&Context, Id, &WebViewSource) -> Result<WebViewInsta
 /// impl eframe::App for MyApp {
 ///     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
 ///         egui_webview::WebView::new(egui::Id::unique("docs"))
-///             .url("https://docs.rs/egui")
+///             .url(&self.docs_url)
 ///             .show(ui);
 ///     }
 ///
@@ -101,7 +104,7 @@ impl WebViews {
     }
 
     fn from_parts(ctx: &Context, fallback: Option<Arc<dyn PageWidget>>, create: Create) -> Self {
-        let mailbox = Mailbox::new(fallback);
+        let mailbox = Mailbox::new(ctx, fallback);
         mailbox.install(ctx);
         Self {
             mailbox,
@@ -117,6 +120,7 @@ impl WebViews {
     /// puts every page where egui put its rect, and closes the pages that were neither shown
     /// nor kept alive.
     pub fn update(&mut self, ctx: &Context, output: &egui::FullOutput) {
+        profiling::function_scope!();
         let views = &output.platform_output.embedded_views;
 
         // Put the mailbox back in every frame. If something reset egui's memory, the mailbox
@@ -126,6 +130,7 @@ impl WebViews {
 
         let pass = ctx.cumulative_pass_nr_for(ViewportId::ROOT);
         let alive = self.mailbox.with(|mail| {
+            mail.updated_pass = pass;
             // Close the webviews that were neither shown nor kept alive in the latest pass.
             mail.webviews
                 .retain(|_, state| state.was_alive(pass) || state.was_shown(pass));
@@ -148,25 +153,39 @@ impl WebViews {
             pages,
         } = self;
 
-        let Some((source, was_shown, commands)) = mailbox.with_view_state(id, |state| {
-            let commands = std::mem::take(&mut state.page_command_queue);
-            (state.source.clone(), state.was_shown(pass), commands)
-        }) else {
+        let Some((source, style, trust, was_shown, commands)) =
+            mailbox.with_view_state(id, |state| {
+                let commands = std::mem::take(&mut state.page_command_queue);
+                (
+                    state.source.clone(),
+                    Arc::clone(&state.style),
+                    state.trust,
+                    state.was_shown(pass),
+                    commands,
+                )
+            })
+        else {
             return;
         };
 
         let mut is_new_page = false;
 
         let page = if let Some(page) = pages.iter_mut().find(|page| page.id == id) {
+            if let Ok(instance) = &mut page.instance {
+                instance.set_trust(trust);
+            }
             if let Some(new) = &source
                 && page.source.as_ref() != Some(new)
             {
                 // The builder was told to show something else.
                 if let Ok(instance) = &mut page.instance {
-                    warn(instance.load(new));
+                    warn(
+                        format_args!("load the new source of {id:?}"),
+                        instance.load(new),
+                    );
                 } else {
                     is_new_page = true;
-                    page.instance = create_page(create, ctx, id, source.as_deref());
+                    page.instance = create_page(create, ctx, id, source.as_deref(), trust);
                 }
                 page.source = source;
             }
@@ -175,7 +194,7 @@ impl WebViews {
             is_new_page = true;
             pages.push_mut(Page {
                 id,
-                instance: create_page(create, ctx, id, source.as_deref()),
+                instance: create_page(create, ctx, id, source.as_deref(), trust),
                 source,
             })
         };
@@ -188,11 +207,24 @@ impl WebViews {
         let mut pending_focus_change = None;
         let mut events = Vec::new();
         if let Ok(instance) = &mut page.instance {
+            // A new page gets its style here, before it paints its first document.
+            if *instance.page_style() != *style {
+                instance.set_page_style(ctx, PageStyle::clone(&style));
+            }
+
             let mut focus_change = None;
             for command in commands {
                 match command {
-                    Command::Load(source) => warn(instance.load(&source)),
-                    Command::EvaluateScript(script) => warn(instance.evaluate_script(&script)),
+                    Command::Load(source) => {
+                        warn(
+                            format_args!("load a page in {id:?}"),
+                            instance.load(&source),
+                        );
+                    }
+                    Command::EvaluateScript(script) => warn(
+                        format_args!("run a script in {id:?}"),
+                        instance.evaluate_script(&script),
+                    ),
                     Command::Reload => instance.reload(),
                     Command::Back => instance.back(),
                     Command::Forward => instance.forward(),
@@ -227,29 +259,37 @@ impl WebViews {
     }
 }
 
-/// Creates a page. A [`WebView`] without a source gets an empty page.
+/// Creates a page with `trust`. A [`WebView`] without a source gets an empty page.
 fn create_page(
     create: &mut Create,
     ctx: &Context,
     id: Id,
     source: Option<&WebViewSource>,
+    trust: PageTrust,
 ) -> Result<WebViewInstance, String> {
-    create(
-        ctx,
-        id,
-        source.unwrap_or(&WebViewSource::Html(String::new())),
-    )
-    .map_err(|err| {
+    let failed = |err: Error| {
         log::warn!("egui_webview: failed to create the page of {id:?}: {err}");
         err.to_string()
-    })
+    };
+    let empty = WebViewSource::Html(String::new());
+    if trust == PageTrust::default() {
+        return create(ctx, id, source.unwrap_or(&empty)).map_err(failed);
+    }
+    // Load the source only once the page has its trust.
+    let mut instance = create(ctx, id, &empty).map_err(failed)?;
+    instance.set_trust(trust);
+    if let Some(source) = source {
+        instance.load(source).map_err(failed)?;
+    }
+    Ok(instance)
 }
 
 /// A web page, shown with one call:
 ///
 /// ```ignore
+/// let url = egui_webview::Url::parse("https://docs.rs/egui")?;
 /// let response = egui_webview::WebView::new(egui::Id::unique("docs"))
-///     .url("https://docs.rs/egui")
+///     .url(&url)
 ///     .show(ui);
 /// ```
 ///
@@ -271,14 +311,14 @@ fn create_page(
 pub struct WebView<'a> {
     id: Id,
     source: Option<SourceRef<'a>>,
+    style: &'a PageStyle,
+    trust: PageTrust,
     size: Option<Vec2>,
 }
 
-/// A [`WebViewSource`] that borrows its text.
+/// A [`WebViewSource`] that borrows its content.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SourceRef<'a> {
-    /// A URL that isn't parsed yet.
-    UrlText(&'a str),
     Url(&'a Url),
     Html(&'a str),
 }
@@ -286,10 +326,6 @@ enum SourceRef<'a> {
 impl<S: AsRef<WebViewSource>> PartialEq<S> for SourceRef<'_> {
     fn eq(&self, other: &S) -> bool {
         match (self, other.as_ref()) {
-            // Most URLs are already in their parsed form, so try to skip parsing.
-            (Self::UrlText(a), WebViewSource::Url(b)) => {
-                *a == b.as_str() || Url::parse(a).is_ok_and(|a| a == *b)
-            }
             (Self::Url(a), WebViewSource::Url(b)) => *a == b,
             (Self::Html(a), WebViewSource::Html(b)) => a == b,
             _ => false,
@@ -297,17 +333,12 @@ impl<S: AsRef<WebViewSource>> PartialEq<S> for SourceRef<'_> {
     }
 }
 
-impl TryFrom<SourceRef<'_>> for WebViewSource {
-    type Error = String;
-
-    fn try_from(val: SourceRef<'_>) -> Result<Self, Self::Error> {
-        Ok(match val {
-            SourceRef::UrlText(url) => {
-                Self::Url(Url::parse(url).map_err(|err| format!("Invalid URL {url:?}: {err}"))?)
-            }
+impl From<SourceRef<'_>> for WebViewSource {
+    fn from(val: SourceRef<'_>) -> Self {
+        match val {
             SourceRef::Url(url) => Self::Url(url.clone()),
             SourceRef::Html(html) => Self::Html(html.to_owned()),
-        })
+        }
     }
 }
 
@@ -318,6 +349,8 @@ impl<'a> WebView<'a> {
         Self {
             id: id.into(),
             source: None,
+            style: &PageStyle::EngineDefault,
+            trust: PageTrust::Isolated,
             size: None,
         }
     }
@@ -326,11 +359,9 @@ impl<'a> WebView<'a> {
     ///
     /// The page is loaded when the value you pass changes. It isn't loaded again when the user
     /// navigates somewhere else in the page. Use [`Self::load_url`] for that.
-    ///
-    /// If `url` doesn't parse, [`Self::show`] shows the error instead of a page.
     #[inline]
-    pub fn url(mut self, url: &'a str) -> Self {
-        self.source = Some(SourceRef::UrlText(url));
+    pub fn url(mut self, url: &'a Url) -> Self {
+        self.source = Some(SourceRef::Url(url));
         self
     }
 
@@ -347,12 +378,25 @@ impl<'a> WebView<'a> {
     #[inline]
     pub fn source(self, source: &'a WebViewSource) -> Self {
         match source {
-            WebViewSource::Url(url) => Self {
-                source: Some(SourceRef::Url(url)),
-                ..self
-            },
+            WebViewSource::Url(url) => self.url(url),
             WebViewSource::Html(html) => self.html(html),
         }
+    }
+
+    /// How the page looks where it sets no style of its own. Default: [`PageStyle::EngineDefault`].
+    #[inline]
+    pub fn style(mut self, style: &'a PageStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    /// How much the app trusts the page. Default: [`PageTrust::Isolated`].
+    ///
+    /// On the web, the page loads its current source again when the trust changes.
+    #[inline]
+    pub fn trust(mut self, trust: PageTrust) -> Self {
+        self.trust = trust;
+        self
     }
 
     /// The size of the page's rect. Default: all of the available space.
@@ -371,43 +415,47 @@ impl<'a> WebView<'a> {
         let Self {
             id,
             source: new_source,
+            style,
+            trust,
             size,
         } = self;
         let size = size.unwrap_or_else(|| ui.available_size());
 
         let Some(mailbox) = Mailbox::of(ui.ctx()) else {
-            let text = "This app has no `egui_webview::WebViews`";
+            let text = "This app has no `egui_webview::WebViews`. Create one when the app \
+                        starts, and call its `update` from `eframe::App::output_hook`";
             return placeholder(ui, id, size, Some(text), Vec::new());
         };
         let pass = ui.ctx().cumulative_pass_nr_for(ViewportId::ROOT);
+        if mailbox.with(|inner| inner.is_update_overdue(pass)) {
+            // Without `update`, no page is created, placed, or closed.
+            let text = "`egui_webview::WebViews::update` doesn't run. Call it from \
+                        `eframe::App::output_hook` in every frame";
+            return placeholder(ui, id, size, Some(text), Vec::new());
+        }
 
-        let (page, events, pending_focus_change, invalid_source) = mailbox.with(|inner| {
+        let (page, events, pending_focus_change) = mailbox.with(|inner| {
             let fallback = inner.fallback.clone();
             let state = inner.webviews.entry(id).or_default();
 
             state.mark_shown(pass);
-            // Only copy the text when it changed.
+            // Only copy the source when it changed.
             let unchanged =
                 new_source.is_some_and(|new| state.source.as_ref().is_some_and(|cur| new == cur));
-            let mut invalid_source = None;
+            if *state.style != *style {
+                state.style = Arc::new(style.clone());
+            }
+            state.trust = trust;
             if !unchanged {
-                match new_source.map(WebViewSource::try_from).transpose() {
-                    Ok(source) => state.source = source.map(Arc::new),
-                    Err(err) => invalid_source = Some(err),
-                }
+                state.source = new_source.map(|source| Arc::new(source.into()));
             }
 
             (
                 state.ui.widget.clone().or_else(|| fallback.map(Ok)),
                 std::mem::take(&mut state.events),
                 state.ui.pending_focus_change.take(),
-                invalid_source,
             )
         });
-
-        if let Some(err) = invalid_source {
-            return placeholder(ui, id, size, Some(&err), events);
-        }
 
         let widget = match page {
             Some(Ok(widget)) => widget,
@@ -459,12 +507,8 @@ impl WebView<'_> {
     }
 
     /// Loads the page at `url` in the page of `id`.
-    ///
-    /// # Errors
-    /// If `url` doesn't parse.
-    pub fn load_url(ctx: &Context, id: impl Into<Id>, url: &str) -> Result<(), url::ParseError> {
-        Self::load(ctx, id, WebViewSource::Url(url.parse()?));
-        Ok(())
+    pub fn load_url(ctx: &Context, id: impl Into<Id>, url: Url) {
+        Self::load(ctx, id, WebViewSource::Url(url));
     }
 
     /// Runs `script` in the page of `id`. See [`WebViewInstance::evaluate_script`].
@@ -526,7 +570,7 @@ mod tests {
     use egui::{FocusDirection, vec2};
 
     use super::*;
-    use crate::{Backend, EmbeddedWidget};
+    use crate::{Backend, EmbeddedWidget, JavaScript};
 
     type Log = Rc<RefCell<Vec<String>>>;
 
@@ -541,6 +585,10 @@ mod tests {
     }
 
     impl Backend for FakeBackend {
+        fn name(&self) -> &'static str {
+            "fake"
+        }
+
         fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
             self.log
                 .borrow_mut()
@@ -565,6 +613,18 @@ mod tests {
             self.log.borrow_mut().push("forward".to_owned());
         }
 
+        fn can_go_back(&self) -> bool {
+            true
+        }
+
+        fn can_go_forward(&self) -> bool {
+            true
+        }
+
+        fn widget(&self) -> Arc<dyn PageWidget> {
+            Arc::new(EmbeddedWidget)
+        }
+
         fn place(&mut self, _ctx: &Context, output: Option<&EmbeddedViewOutput>) {
             let what = if output.is_some() { "place" } else { "hide" };
             self.log.borrow_mut().push(what.to_owned());
@@ -580,8 +640,20 @@ mod tests {
             self.focused.set(false);
         }
 
+        fn set_theme(&mut self, _theme: egui::Theme) {}
+
+        fn set_document_start_script(&mut self, _script: Option<&JavaScript>) {}
+
+        fn set_trust(&mut self, trust: PageTrust) {
+            self.log.borrow_mut().push(format!("trust {trust:?}"));
+        }
+
         fn has_focus(&self) -> bool {
             self.focused.get()
+        }
+
+        fn poll_focus_left(&mut self) -> Option<FocusDirection> {
+            None
         }
 
         fn take_events(&mut self) -> Vec<WebViewEvent> {
@@ -676,8 +748,16 @@ mod tests {
 
     /// Shows the page at `https://{name}.example/`.
     fn show(ui: &mut Ui, name: &str) -> WebViewResponse {
+        show_with_trust(ui, name, PageTrust::default())
+    }
+
+    /// Shows the page at `https://{name}.example/`, with `trust`.
+    fn show_with_trust(ui: &mut Ui, name: &str, trust: PageTrust) -> WebViewResponse {
+        let url = format!("https://{name}.example/");
+        let url = Url::parse(&url).unwrap_or_else(|err| panic!("Invalid URL {url:?}: {err}"));
         WebView::new(id())
-            .url(&format!("https://{name}.example/"))
+            .url(&url)
+            .trust(trust)
             .size(vec2(100.0, 100.0))
             .show(ui)
     }
@@ -699,6 +779,37 @@ mod tests {
             show(ui, "a");
         });
         assert_eq!(harness.log(), ["create https://a.example/", "place"]);
+    }
+
+    #[test]
+    fn a_trusted_page_loads_its_source_only_once_it_has_its_trust() {
+        let mut harness = Harness::new(false);
+        harness.frame(vec![], |ui| {
+            show_with_trust(ui, "a", PageTrust::Full);
+        });
+        assert_eq!(
+            harness.log(),
+            ["create ", "trust Full", "load https://a.example/", "place"]
+        );
+    }
+
+    #[test]
+    fn a_page_gets_a_new_trust_without_being_created_again() {
+        let mut harness = Harness::new(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+        harness.log();
+
+        harness.frame(vec![], |ui| {
+            show_with_trust(ui, "a", PageTrust::OwnOrigin);
+        });
+        assert_eq!(harness.log(), ["trust OwnOrigin", "place"]);
+
+        harness.frame(vec![], |ui| {
+            show_with_trust(ui, "a", PageTrust::OwnOrigin);
+        });
+        assert_eq!(harness.log(), ["place"]);
     }
 
     #[test]
@@ -859,38 +970,6 @@ mod tests {
     }
 
     #[test]
-    fn a_url_that_parses_to_other_text_does_not_load_again() {
-        let mut harness = Harness::new(false);
-        let show_unnormalized = |ui: &mut Ui| {
-            WebView::new(id()).url("HTTPS://a.example").show(ui);
-        };
-        harness.frame(vec![], show_unnormalized);
-        assert_eq!(harness.log(), ["create https://a.example/", "place"]);
-
-        harness.frame(vec![], show_unnormalized);
-        assert_eq!(harness.log(), ["place"]);
-    }
-
-    #[test]
-    fn an_invalid_url_keeps_the_current_page() {
-        let mut harness = Harness::new(false);
-        harness.frame(vec![], |ui| {
-            show(ui, "a");
-        });
-        harness.log();
-
-        harness.frame(vec![], |ui| {
-            WebView::new(id()).url("not a url").show(ui);
-        });
-        assert_eq!(harness.log(), ["hide"]);
-
-        harness.frame(vec![], |ui| {
-            show(ui, "a");
-        });
-        assert_eq!(harness.log(), ["place"]);
-    }
-
-    #[test]
     fn events_arrive_in_the_next_pass() {
         let mut harness = Harness::new(false);
         harness.frame(vec![], |ui| {
@@ -930,6 +1009,24 @@ mod tests {
         harness.frame(vec![tab()], &mut ui);
         harness.frame(vec![], &mut ui);
         assert!(harness.log().contains(&"blur".to_owned()));
+    }
+
+    #[test]
+    fn a_missing_update_is_noticed() {
+        let harness = Harness::new(false);
+        let mailbox = Mailbox::of(&harness.ctx).expect("the registry installs the mailbox");
+        let is_overdue = || {
+            let pass = harness.ctx.cumulative_pass_nr_for(ViewportId::ROOT);
+            mailbox.with(|inner| inner.is_update_overdue(pass))
+        };
+        for _ in 0..10 {
+            let mut output = harness.ctx.run_ui(egui::RawInput::default(), |_| {});
+            output.textures_delta.clear();
+        }
+        assert!(!is_overdue());
+        let mut output = harness.ctx.run_ui(egui::RawInput::default(), |_| {});
+        output.textures_delta.clear();
+        assert!(is_overdue());
     }
 
     #[test]

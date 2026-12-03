@@ -6,15 +6,19 @@
 /// Runs the app that `create` makes.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run(title: &str, create: eframe::AppCreator<'static>) -> eframe::Result {
-    // With CEF, its helper processes run from this executable. A helper process ends here.
-    egui_webview::init();
+    env_logger::init(); // Log to stderr (if you run with `RUST_LOG=debug`).
+
+    // Start the webview runtime right after logging, before anything else. With CEF, Chromium
+    // runs its helper processes (renderer, GPU, …) from this same executable. In such a
+    // process, this call runs the helper and then exits, so nothing below runs there.
+    let _runtime = egui_webview::Runtime::new();
 
     let viewport = egui::ViewportBuilder::default().with_inner_size([800.0, 600.0]);
     // On Windows, a page only shows through egui's surface in a transparent window.
-    #[cfg(all(feature = "wry", target_os = "windows"))]
+    #[cfg(target_os = "windows")]
     let viewport = viewport.with_transparent(true);
 
-    #[cfg_attr(not(all(feature = "wry", target_os = "windows")), expect(unused_mut))]
+    #[cfg_attr(not(target_os = "windows"), expect(unused_mut))]
     let mut options = eframe::NativeOptions {
         viewport,
         // The pages on macOS and Windows need the wgpu renderer.
@@ -22,7 +26,7 @@ pub fn run(title: &str, create: eframe::AppCreator<'static>) -> eframe::Result {
         ..Default::default()
     };
     // On Windows, egui has to draw above the page's child window.
-    #[cfg(all(feature = "wry", target_os = "windows"))]
+    #[cfg(target_os = "windows")]
     egui_webview::platform::win32::apply_wgpu_configuration(&mut options.wgpu_options);
 
     eframe::run_native(title, options, create)
@@ -35,7 +39,7 @@ pub fn run(_title: &str, create: eframe::AppCreator<'static>) -> eframe::Result 
     use eframe::wasm_bindgen::JsCast as _;
 
     eframe::WebLogger::init(log::LevelFilter::Debug).ok();
-    egui_webview::init();
+    let _runtime = egui_webview::Runtime::new();
 
     wasm_bindgen_futures::spawn_local(async move {
         let canvas = web_sys::window()

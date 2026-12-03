@@ -19,8 +19,9 @@
 
 #![expect(unsafe_code)] // Win32
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use egui::{Context, EmbeddedViewOutput, FocusDirection, Rect, Theme};
 use raw_window_handle::RawWindowHandle;
@@ -28,15 +29,22 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOVE_FOCUS_REASON, COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT,
     COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
 };
-use webview2_com::{FocusChangedEventHandler, MoveFocusRequestedEventHandler};
+use webview2_com::{
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler, FocusChangedEventHandler,
+    MoveFocusRequestedEventHandler,
+};
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, DeleteObject, HRGN, RGN_DIFF, SetWindowRgn,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::core::HSTRING;
 use wry::WebViewExtWindows as _;
 
 use crate::wry_page::WryPage;
-use crate::{Backend, Error, WebViewEvent, WebViewSource, warn};
+use crate::{
+    Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
+    warn,
+};
 
 /// Configures wgpu so that egui draws over the pages. Apply it to eframe's
 /// `NativeOptions::wgpu_options` before [`crate::WebViewInstance::new`] creates a page.
@@ -68,6 +76,17 @@ struct Placed {
     takes_input: bool,
 }
 
+/// The script that `WebView2` runs at the start of every document.
+#[derive(Debug, Default)]
+struct DocumentStartScript {
+    /// Counts the calls to [`Backend::set_document_start_script`], so that a script that
+    /// `WebView2` finishes adding after a later call is known to be outdated.
+    generation: u64,
+
+    /// The ID that `WebView2` gave the script, once it has added it.
+    id: Option<HSTRING>,
+}
+
 /// Shows the page in a `WebView2` under egui's surface.
 #[derive(Debug)]
 pub struct WryBackend {
@@ -93,6 +112,8 @@ pub struct WryBackend {
     ///
     /// Also set when a focused page is hidden, so that it gets the focus back when shown again.
     pending_focus: Option<FocusDirection>,
+
+    document_start_script: Rc<RefCell<DocumentStartScript>>,
 }
 
 impl WryBackend {
@@ -175,6 +196,7 @@ impl WryBackend {
             last: None,
             last_window_rect: None,
             pending_focus: None,
+            document_start_script: Rc::default(),
         })
     }
 
@@ -185,7 +207,7 @@ impl WryBackend {
         if window_rect != self.last_window_rect {
             self.last_window_rect = window_rect;
             // SAFETY: A COM call without arguments on a live controller.
-            warn(unsafe {
+            warn("tell WebView2 that the window moved", unsafe {
                 self.page
                     .webview
                     .controller()
@@ -223,10 +245,13 @@ impl WryBackend {
 
     fn show(&self, placed: &Placed) {
         let [left, top, right, bottom] = placed.rect;
-        warn(self.page.webview.set_bounds(wry::Rect {
-            position: wry::dpi::PhysicalPosition::new(left, top).into(),
-            size: wry::dpi::PhysicalSize::new(right - left, bottom - top).into(),
-        }));
+        warn(
+            "place the page",
+            self.page.webview.set_bounds(wry::Rect {
+                position: wry::dpi::PhysicalPosition::new(left, top).into(),
+                size: wry::dpi::PhysicalSize::new(right - left, bottom - top).into(),
+            }),
+        );
 
         let hwnd = self.page.webview.hwnd();
         // SAFETY: GDI calls on regions that this block creates. `SetWindowRgn` takes ownership
@@ -246,7 +271,7 @@ impl WryBackend {
             _ = EnableWindow(hwnd, placed.takes_input);
         }
 
-        warn(self.page.webview.set_visible(true));
+        warn("show the page", self.page.webview.set_visible(true));
     }
 }
 
@@ -266,6 +291,10 @@ unsafe fn rect_region(rect: [i32; 4], origin: [i32; 2]) -> HRGN {
 }
 
 impl Backend for WryBackend {
+    fn name(&self) -> &'static str {
+        "wry (WebView2)"
+    }
+
     fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
         self.page.load(source)
     }
@@ -286,13 +315,72 @@ impl Backend for WryBackend {
         self.page.forward();
     }
 
+    fn can_go_back(&self) -> bool {
+        self.page.can_go_back()
+    }
+
+    fn can_go_forward(&self) -> bool {
+        self.page.can_go_forward()
+    }
+
+    fn widget(&self) -> Arc<dyn PageWidget> {
+        Arc::new(EmbeddedWidget)
+    }
+
+    fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
+        let webview = self.page.webview.webview();
+        let generation = {
+            let mut state = self.document_start_script.borrow_mut();
+            state.generation += 1;
+            if let Some(id) = state.id.take() {
+                // SAFETY: A COM call with a valid string on a live webview.
+                warn("remove the document start script", unsafe {
+                    webview.RemoveScriptToExecuteOnDocumentCreated(&id)
+                });
+            }
+            state.generation
+        };
+        let Some(JavaScript(source)) = script else {
+            return;
+        };
+
+        // `WebView2` adds the script asynchronously, and only then tells its ID.
+        let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new({
+            let (webview, state) = (webview.clone(), Rc::clone(&self.document_start_script));
+            move |result, id| {
+                result?;
+                let id = HSTRING::from(id);
+                let mut state = state.borrow_mut();
+                if state.generation == generation {
+                    state.id = Some(id);
+                    Ok(())
+                } else {
+                    // A later call replaced this script while `WebView2` added it.
+                    // SAFETY: A COM call with a valid string on a live webview.
+                    unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(&id) }
+                }
+            }
+        }));
+        // SAFETY: A COM call with a valid string and handler on a live webview.
+        warn("add the document start script", unsafe {
+            webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(source.as_str()), &handler)
+        });
+    }
+
+    fn set_trust(&mut self, _trust: PageTrust) {
+        // `WebView2` keeps every page in a process apart from the app.
+    }
+
     fn set_theme(&mut self, theme: Theme) {
         // This sets `PreferredColorScheme` of the `WebView2` profile, which the page sees as its
         // `prefers-color-scheme`. Pages that share the profile all get the theme.
-        warn(self.page.webview.set_theme(match theme {
-            Theme::Dark => wry::Theme::Dark,
-            Theme::Light => wry::Theme::Light,
-        }));
+        warn(
+            "set the color scheme of the page",
+            self.page.webview.set_theme(match theme {
+                Theme::Dark => wry::Theme::Dark,
+                Theme::Light => wry::Theme::Light,
+            }),
+        );
     }
 
     fn place(&mut self, ctx: &Context, output: Option<&EmbeddedViewOutput>) {
@@ -314,7 +402,7 @@ impl Backend for WryBackend {
                 self.blur();
                 self.pending_focus = Some(FocusDirection::None);
             }
-            warn(self.page.webview.set_visible(false));
+            warn("hide the page", self.page.webview.set_visible(false));
         }
         self.last = placed;
         if self.last.is_some()
@@ -335,13 +423,15 @@ impl Backend for WryBackend {
             _ => COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
         };
         // SAFETY: A COM call with a valid enum value on a live controller.
-        warn(unsafe { self.page.webview.controller().MoveFocus(reason) });
+        warn("focus the page", unsafe {
+            self.page.webview.controller().MoveFocus(reason)
+        });
     }
 
     fn blur(&mut self) {
         self.pending_focus = None;
         if self.focused.get() {
-            warn(self.page.webview.focus_parent());
+            warn("give the focus to egui", self.page.webview.focus_parent());
             // Clear the flag now: `LostFocus` arrives later, and until then the webview would
             // read the stale `true` as the page taking the focus back.
             self.focused.set(false);

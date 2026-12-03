@@ -12,28 +12,35 @@
 mod clip_view;
 mod focus_edge;
 mod focus_observer;
+mod navigation;
 
 use std::cell::Cell;
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use egui::{Context, EmbeddedViewOutput, FocusDirection, Pos2, Rect, Theme};
 use objc2::rc::Retained;
-use objc2::{DefinedClass as _, MainThreadMarker};
+use objc2::{DefinedClass as _, MainThreadMarker, MainThreadOnly as _};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization as _, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     NSAutoresizingMaskOptions, NSResponder, NSView,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::NSString;
 use objc2_quartz_core::CAMetalLayer;
+use objc2_web_kit::{WKUserScript, WKUserScriptInjectionTime};
 use raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, RawWindowHandle};
 use wry::WebViewExtMacOS as _;
 
 use self::clip_view::ClipView;
 use self::focus_edge::FocusEdge;
 use self::focus_observer::FocusObserver;
-use crate::wry_page::WryPage;
-use crate::{Backend, Error, WebViewEvent, WebViewSource, warn};
+use self::navigation::NavigationDelegate;
+use crate::wry_page::{WryError, WryPage};
+use crate::{
+    Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
+};
 
 /// The output last applied to the views.
 #[derive(Debug, PartialEq)]
@@ -50,14 +57,15 @@ struct Placement {
 /// If `window` has no `AppKit` window handle, or if egui doesn't render with Metal, since the
 /// pages would then cover egui.
 fn window_view(window: &impl HasWindowHandle) -> Result<Retained<NSView>, Error> {
-    let handle = window.window_handle().map_err(Error::backend)?;
+    let handle = window.window_handle().map_err(WryError::from)?;
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return Err(Error::Unsupported);
+        return Err(Error::UnsupportedWindow("it has no AppKit window handle"));
     };
     // SAFETY: The handle points to an `NSView` that is alive while the handle is borrowed.
     // Retaining the view keeps it alive afterwards.
-    let view = unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }
-        .ok_or(Error::Unsupported)?;
+    let view = unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }.ok_or(
+        Error::UnsupportedWindow("its AppKit window handle has no view"),
+    )?;
 
     // egui's Metal layer is a sublayer of the view's layer, so the pages can go below it.
     // OpenGL draws into the view's backing layer, below all sublayers.
@@ -71,10 +79,7 @@ fn window_view(window: &impl HasWindowHandle) -> Result<Retained<NSView>, Error>
     if has_metal_layer {
         Ok(view)
     } else {
-        Err(Error::backend(
-            "egui doesn't render with Metal, so the page would cover egui. \
-             Use eframe's wgpu renderer.",
-        ))
+        Err(WryError::NotMetal.into())
     }
 }
 
@@ -95,11 +100,6 @@ pub struct WryBackend {
     page: WryPage,
     clip: Retained<ClipView>,
 
-    /// The HTML of the last loaded source, if it was [`WebViewSource::Html`].
-    ///
-    /// [`Backend::reload`] loads it again.
-    html: Option<String>,
-
     /// `None` while hidden, which is how the page starts.
     last: Option<Placement>,
 
@@ -109,6 +109,9 @@ pub struct WryBackend {
     /// Keeps `AppKit` focus notifications active even while egui is idle.
     _focus_observer: Retained<FocusObserver>,
 
+    /// Reports failed loads and crashes. The `WKWebView` only holds a weak reference to it.
+    _navigation: Retained<NavigationDelegate>,
+
     /// The direction in which the keyboard focus left the page, set by a [`FocusEdge`].
     focus_left: Rc<Cell<Option<FocusDirection>>>,
 
@@ -117,6 +120,9 @@ pub struct WryBackend {
     ///
     /// Also set when a focused page is hidden, so that it gets the focus back when shown again.
     pending_focus: Option<FocusDirection>,
+
+    /// The user script of [`Backend::set_document_start_script`], if any.
+    document_start_script: Option<Retained<WKUserScript>>,
 }
 
 impl WryBackend {
@@ -125,8 +131,8 @@ impl WryBackend {
         source: &WebViewSource,
         window: &impl HasWindowHandle,
     ) -> Result<Self, Error> {
-        let mtm = MainThreadMarker::new()
-            .ok_or_else(|| Error::backend("webviews have to be made on the main thread"))?;
+        profiling::function_scope!();
+        let mtm = MainThreadMarker::new().ok_or(WryError::NotMainThread)?;
         let parent = window_view(window)?;
 
         let clip = ClipView::new(mtm);
@@ -165,15 +171,17 @@ impl WryBackend {
         }
 
         let focus_observer = FocusObserver::new(ctx, page.webview.ns_window(), &view);
+        let navigation = NavigationDelegate::install(mtm, &view, Rc::clone(&page.send_event));
         Ok(Self {
             page,
             clip,
-            html: source.html().map(str::to_owned),
             last: None,
             focus_edges,
             _focus_observer: focus_observer,
+            _navigation: navigation,
             focus_left,
             pending_focus: None,
+            document_start_script: None,
         })
     }
 
@@ -203,10 +211,12 @@ impl WryBackend {
 }
 
 impl Backend for WryBackend {
+    fn name(&self) -> &'static str {
+        "wry (WKWebView)"
+    }
+
     fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-        self.page.load(source)?;
-        self.html = source.html().map(str::to_owned);
-        Ok(())
+        self.page.load(source)
     }
 
     fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
@@ -214,21 +224,7 @@ impl Backend for WryBackend {
     }
 
     fn reload(&mut self) {
-        // `WebKit` reloads a page that was loaded from an HTML string as an empty
-        // `about:blank`, so load the HTML again instead.
-        // SAFETY: `URL` is a getter whose only requirement is the main thread, which every
-        // call on the webview runs on.
-        let url = unsafe { self.page.webview.webview().URL() }.and_then(|url| url.absoluteString());
-        if let Some(html) = &self.html
-            && url.is_some_and(|url| {
-                let url = url.to_string();
-                url == "about:blank" || url.starts_with("about:blank#")
-            })
-        {
-            warn(self.page.webview.load_html(html));
-        } else {
-            self.page.reload();
-        }
+        self.page.reload();
     }
 
     fn back(&mut self) {
@@ -237,6 +233,53 @@ impl Backend for WryBackend {
 
     fn forward(&mut self) {
         self.page.forward();
+    }
+
+    fn can_go_back(&self) -> bool {
+        self.page.can_go_back()
+    }
+
+    fn can_go_forward(&self) -> bool {
+        self.page.can_go_forward()
+    }
+
+    fn widget(&self) -> Arc<dyn PageWidget> {
+        Arc::new(EmbeddedWidget)
+    }
+
+    fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
+        let controller = self.page.webview.manager();
+        // SAFETY: The controller is private to this webview, and we are on the main thread, as
+        // its `mtm` shows.
+        unsafe {
+            if let Some(old) = self.document_start_script.take() {
+                // `WebKit` can only remove all user scripts, so add back the others, such as
+                // wry's initialization scripts.
+                let others: Vec<_> = controller
+                    .userScripts()
+                    .iter()
+                    .filter(|user_script| Retained::as_ptr(user_script) != Retained::as_ptr(&old))
+                    .collect();
+                controller.removeAllUserScripts();
+                for user_script in &others {
+                    controller.addUserScript(user_script);
+                }
+            }
+            if let Some(JavaScript(source)) = script {
+                let user_script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    WKUserScript::alloc(controller.mtm()),
+                    &NSString::from_str(source),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    true,
+                );
+                controller.addUserScript(&user_script);
+                self.document_start_script = Some(user_script);
+            }
+        }
+    }
+
+    fn set_trust(&mut self, _trust: PageTrust) {
+        // `WebKit` keeps every page in a process apart from the app.
     }
 
     fn set_theme(&mut self, theme: Theme) {
@@ -256,6 +299,7 @@ impl Backend for WryBackend {
     }
 
     fn place(&mut self, ctx: &Context, output: Option<&EmbeddedViewOutput>) {
+        profiling::function_scope!();
         // `AppKit` places views in window points. One ui point is `zoom` window points.
         let zoom = ctx.zoom_factor();
         self.page.set_zoom(zoom);
@@ -362,6 +406,7 @@ impl Backend for WryBackend {
 
 impl Drop for WryBackend {
     fn drop(&mut self) {
+        profiling::function_scope!();
         // When the first responder is removed from its window, `AppKit` makes the window
         // itself first responder, and winit's view then gets no key events. Give the focus to
         // winit's view first.

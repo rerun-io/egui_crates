@@ -1,12 +1,10 @@
 //! Moves the keyboard focus between egui widgets and a page with Tab, Shift-Tab and clicks, and
 //! checks after each step which egui widget and which page element have the focus.
 //!
-//! Keys meant for egui are injected into egui's input, as in `cef_input_test`. A page in an
-//! embedded view (`WKWebView`, `WebView2`) receives its keys and clicks from the OS rather than
-//! from egui.
-//! For those, the test brings the window to the front and sends OS events: `NSEvent`s through
-//! `NSWindow::sendEvent` on macOS, and `SendInput` on Windows, which moves the mouse cursor.
-//! With CEF, every event is injected into egui's input.
+//! Keys meant for egui are injected into egui's input, as in `cef_input_test`. A page in a native
+//! view (`WKWebView`) receives its keys and clicks from the OS rather than from egui. For those,
+//! the test brings the window to the front and sends OS events: `NSEvent`s through
+//! `NSWindow::sendEvent`. With CEF, every event is injected into egui's input.
 //!
 //! Prints `PASS` and exits with code 0 if the focus is as expected after every step.
 //!
@@ -16,6 +14,7 @@
 //! ```
 
 #![expect(clippy::print_stdout)] // A test.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))] // The test is native only.
 
 use std::sync::Arc;
 
@@ -194,55 +193,63 @@ impl eframe::App for Test {
     }
 }
 
-fn main() -> eframe::Result {
-    egui_webview::init();
-    let cef = cfg!(feature = "cef")
-        && (cfg!(not(all(
-            feature = "wry",
-            any(target_os = "macos", target_os = "windows")
-        ))) || std::env::var("EGUI_WEBVIEW_BACKEND").is_ok_and(|backend| backend == "cef"));
+cfg_select! {
+    target_arch = "wasm32" => {
+        /// The test needs a native window, which it gives synthetic input.
+        fn main() {}
+    }
+    _ => {
+        fn main() -> eframe::Result {
+            env_logger::init();
+            let _runtime = egui_webview::Runtime::new();
+            let cef = cfg!(cef_backend)
+                && (cfg!(not(wry_backend))
+                    || std::env::var("EGUI_WEBVIEW_BACKEND").is_ok_and(|backend| backend == "cef"));
 
-    let viewport = egui::ViewportBuilder::default().with_inner_size([400.0, 300.0]);
-    // On Windows, a page only shows through egui's surface in a transparent window.
-    #[cfg(all(feature = "wry", target_os = "windows"))]
-    let viewport = viewport.with_transparent(true);
+            let viewport = egui::ViewportBuilder::default().with_inner_size([400.0, 300.0]);
+            // On Windows, a page only shows through egui's surface in a transparent window.
+            #[cfg(target_os = "windows")]
+            let viewport = viewport.with_transparent(true);
 
-    #[cfg_attr(not(all(feature = "wry", target_os = "windows")), expect(unused_mut))]
-    let mut options = eframe::NativeOptions {
-        viewport,
-        renderer: eframe::Renderer::Wgpu,
-        ..Default::default()
-    };
-    #[cfg(all(feature = "wry", target_os = "windows"))]
-    egui_webview::platform::win32::apply_wgpu_configuration(&mut options.wgpu_options);
+            #[cfg_attr(not(target_os = "windows"), expect(unused_mut))]
+            let mut options = eframe::NativeOptions {
+                viewport,
+                renderer: eframe::Renderer::Wgpu,
+                ..Default::default()
+            };
+            // On Windows, egui has to draw above the page's child window.
+            #[cfg(target_os = "windows")]
+            egui_webview::platform::win32::apply_wgpu_configuration(&mut options.wgpu_options);
 
-    eframe::run_native(
-        "focus_test",
-        options,
-        Box::new(move |cc| {
-            let queue = Queue::default();
-            cc.egui_ctx.add_plugin(Injector(Arc::clone(&queue)));
-            let webview = WebViewInstance::new(
-                &cc.egui_ctx,
-                Id::unique("page"),
-                &WebViewSource::Html(PAGE.to_owned()),
-                cc.embedded_views(),
-            )?;
-            Ok(Box::new(Test {
-                cef,
-                queue,
-                webview,
-                page_focus: None,
-                step: 0,
-                step_started: None,
-                failures: Vec::new(),
-            }))
-        }),
-    )
+            eframe::run_native(
+                "focus_test",
+                options,
+                Box::new(move |cc| {
+                    let queue = Queue::default();
+                    cc.egui_ctx.add_plugin(Injector(Arc::clone(&queue)));
+                    let webview = WebViewInstance::new(
+                        &cc.egui_ctx,
+                        Id::unique("page"),
+                        &WebViewSource::Html(PAGE.to_owned()),
+                        cc.embedded_views(),
+                    )?;
+                    Ok(Box::new(Test {
+                        cef,
+                        queue,
+                        webview,
+                        page_focus: None,
+                        step: 0,
+                        step_started: None,
+                        failures: Vec::new(),
+                    }))
+                }),
+            )
+        }
+    }
 }
 
 /// Key presses and clicks sent through `AppKit`, for a page in an embedded view.
-#[cfg(all(feature = "wry", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 mod native {
     #![expect(unsafe_code, clippy::unwrap_used)]
 
@@ -311,7 +318,7 @@ mod native {
 }
 
 /// Key presses and clicks sent through the OS input queue, for a page in an embedded view.
-#[cfg(all(feature = "wry", target_os = "windows"))]
+#[cfg(target_os = "windows")]
 mod native {
     #![expect(unsafe_code, clippy::unwrap_used)]
     #![expect(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // Win32 takes `i32` coordinates and sizes.
@@ -386,7 +393,7 @@ mod native {
     }
 }
 
-#[cfg(not(all(feature = "wry", any(target_os = "macos", target_os = "windows"))))]
+#[cfg(not(wry_backend))]
 mod native {
     pub fn press_tab(_frame: &eframe::Frame, _shift: bool) {
         unreachable!("Only CEF here");
