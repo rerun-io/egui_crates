@@ -40,7 +40,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::core::HSTRING;
 use wry::WebViewExtWindows as _;
 
-use crate::wry_page::WryPage;
+use crate::wry_page::{WryError, WryPage};
 use crate::{
     Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
     warn,
@@ -123,9 +123,9 @@ impl WryBackend {
         window: &impl raw_window_handle::HasWindowHandle,
     ) -> Result<Self, Error> {
         profiling::function_scope!();
-        let handle = window.window_handle().map_err(Error::backend)?;
+        let handle = window.window_handle().map_err(WryError::from)?;
         if !matches!(handle.as_raw(), RawWindowHandle::Win32(_)) {
-            return Err(Error::Unsupported);
+            return Err(Error::UnsupportedWindow("it has no Win32 window handle"));
         }
 
         let page = WryPage::new(ctx, source, &handle)?;
@@ -149,7 +149,7 @@ impl WryBackend {
                     })),
                     &raw mut token,
                 )
-                .map_err(Error::backend)?;
+                .map_err(WryError::from)?;
             controller
                 .add_LostFocus(
                     &FocusChangedEventHandler::create(Box::new({
@@ -161,7 +161,7 @@ impl WryBackend {
                     })),
                     &raw mut token,
                 )
-                .map_err(Error::backend)?;
+                .map_err(WryError::from)?;
             controller
                 .add_MoveFocusRequested(
                     &MoveFocusRequestedEventHandler::create(Box::new({
@@ -186,7 +186,7 @@ impl WryBackend {
                     })),
                     &raw mut token,
                 )
-                .map_err(Error::backend)?;
+                .map_err(WryError::from)?;
         }
 
         Ok(Self {

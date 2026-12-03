@@ -88,7 +88,7 @@ impl WryPage {
             profiling::scope!("build_as_child");
             ipc::prepare(builder, &on_message)
                 .build_as_child(parent)
-                .map_err(WryError::from)?
+                .map_err(WryError::from_build)?
         };
         let ipc = ipc::Ipc::new(&webview, on_message);
         let page = Self {
