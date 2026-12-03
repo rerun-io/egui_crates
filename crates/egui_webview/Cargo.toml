@@ -27,9 +27,18 @@ features = ["cef", "cef/dox"]
 [features]
 default = []
 
-## Render pages off screen with CEF (Chromium) into egui textures. `WebViewInstance::new` uses it
-## on every native platform.
-## The build downloads CEF (about 1 GB), and on Windows and macOS requires CMake and Ninja.
+#! The web and macOS always have a backend: an `<iframe>` on the web, and a `WKWebView` through
+#! [wry](https://github.com/tauri-apps/wry) on macOS. `WebViewInstance::new` uses it.
+#!
+#! The `cef` feature adds CEF on the native platforms. `WebViewInstance::new` uses it where there
+#! is no other backend, such as on Linux and Windows. On macOS, it uses CEF when the
+#! `EGUI_WEBVIEW_BACKEND` environment variable is `cef` at run time. `WebViewInstance::new_cef`
+#! always uses CEF.
+#!
+#! The `WKWebView` backend needs eframe's wgpu renderer. CEF downloads about 1 GB at build time,
+#! and on Windows and macOS requires CMake and Ninja.
+
+## Build the CEF (Chromium) backend, which renders pages off screen into egui textures.
 cef = ["dep:base64", "dep:cef", "dep:tempfile", "dep:winit"]
 
 ## Make Chromium's sandbox available to CEF's helper processes. On its own, it changes nothing:
@@ -41,6 +50,7 @@ cef-sandbox = ["cef", "cef/sandbox"]
 cfg_aliases.workspace = true
 
 [dependencies]
+document-features = { workspace = true, optional = true }
 eframe = { workspace = true, default-features = false }
 egui = { workspace = true, default-features = false }
 log.workspace = true
@@ -90,10 +100,68 @@ tempfile = { workspace = true, optional = true }
 # carry.
 winit = { workspace = true, optional = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The wry backend loads HTML as a `data:` URL.
+base64.workspace = true
+# The objc2 crates must be the versions wry uses, so that the `WKWebView` wry returns has the
+# same Rust type as ours.
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "objc2-quartz-core",
+  "NSAppearance",
+  "NSResponder",
+  "NSView",
+  "NSWindow",
+] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "CFCGTypes",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSArray",
+  "NSDictionary",
+  "NSError",
+  "NSKeyValueObserving",
+  "NSString",
+  "NSURL",
+] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "objc2-core-foundation",
+  "CALayer",
+  "CAMetalLayer",
+] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "WKFrameInfo",
+  "WKNavigation",
+  "WKNavigationDelegate",
+  "WKScriptMessage",
+  "WKScriptMessageHandler",
+  "WKUserContentController",
+  "WKUserScript",
+  "WKWebView",
+] }
+raw-window-handle = "0.6.2"
+wry = { version = "0.57.1", default-features = false }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # On Linux, winit's scancode conversion (`PhysicalKeyExtScancode`) needs a windowing backend
 # feature such as `x11`.
 winit = { workspace = true, features = ["x11"], optional = true }
+
+# `focus_test` sends real OS key and mouse events to pages in embedded views.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSEvent",
+  "NSGraphicsContext",
+  "NSResponder",
+  "NSView",
+  "NSWindow",
+] }
 
 [[example]]
 name = "cef_input_test"
