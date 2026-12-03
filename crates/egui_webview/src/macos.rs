@@ -4,7 +4,8 @@
 //! the page shows through while egui windows and popups can still draw over it.
 //!
 //! The webview is a subview of winit's view. `ClipView` clips both drawing and hit-testing to
-//! the visible area, and passes clicks in egui's input areas through to winit.
+//! the visible area, and passes clicks in egui's input areas through to winit. It also lets
+//! the page set the cursor outside those areas.
 //! `FocusEdge` views on either side of the webview handle Tab navigation into and out of it.
 
 #![expect(unsafe_code)] // AppKit
@@ -319,6 +320,7 @@ impl Backend for WryBackend {
                 self.blur();
                 self.pending_focus = Some(FocusDirection::None);
             }
+            self.clip.release_cursor();
             self.clip.setHidden(true);
             return;
         };
@@ -411,6 +413,7 @@ impl Drop for WryBackend {
         // itself first responder, and winit's view then gets no key events. Give the focus to
         // winit's view first.
         self.blur();
+        self.clip.release_cursor();
         self.clip.removeFromSuperview();
     }
 }
