@@ -184,6 +184,9 @@ pub struct Table {
 
     /// Give the row under the mouse pointer [`egui::style::TableStyle::hovered_row_fill`]?
     highlight_hovered_row: bool,
+
+    /// Give each cell a [`Ui`] of its own? See [`Self::ui_per_cell`].
+    ui_per_cell: bool,
 }
 
 impl Default for Table {
@@ -199,6 +202,7 @@ impl Default for Table {
             scroll_to_rows: None,
             stick_to_bottom: false,
             highlight_hovered_row: false,
+            ui_per_cell: true,
         }
     }
 }
@@ -213,6 +217,27 @@ pub struct CellInfo {
     /// The unique [`Id`] of this table.
     pub table_id: Id,
     // We could add more stuff here, like a reference to the column
+}
+
+/// One visible cell of a row, given to [`TableDelegate::row_cells_ui`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct RowCellInfo {
+    /// Which cell this is.
+    pub cell: CellInfo,
+
+    /// The inner rect of the cell (see [`Table`]): where to draw its contents,
+    /// inside [`egui::style::TableStyle::cell_margin`].
+    ///
+    /// In the coordinates of the row [`Ui`], already moved by the scroll offset.
+    /// This is the `max_rect` of the [`Ui`] that [`TableDelegate::cell_ui`] gets.
+    pub rect: Rect,
+
+    /// The outer rect of the cell (see [`Table`]): the inner rect plus the margin.
+    ///
+    /// Clip the contents of the cell to this rect (and the row's [`Ui::clip_rect`]),
+    /// as the [`Ui`] that [`TableDelegate::cell_ui`] gets is.
+    pub outer_rect: Rect,
 }
 
 #[derive(Clone, Debug)]
@@ -276,6 +301,28 @@ pub trait TableDelegate {
     ///
     /// The `ui` is already inside [`egui::style::TableStyle::cell_margin`].
     fn cell_ui(&mut self, ui: &mut Ui, cell: &CellInfo);
+
+    /// The contents of the visible cells of a row, all drawn in the row's [`Ui`].
+    ///
+    /// Only called when [`Table::ui_per_cell`] is `false`, and only in frames
+    /// where none of these columns is being auto-sized: those frames use
+    /// [`Self::cell_ui`], which measures the content.
+    ///
+    /// `ui` is the same [`Ui`] given to [`Self::row_ui`]. Like [`Self::row_ui`],
+    /// this is called once per row and region (sticky and non-sticky columns).
+    /// Draw each cell in its [`RowCellInfo::rect`], the inner rect, clipped to its
+    /// [`RowCellInfo::outer_rect`].
+    ///
+    /// Override this to lay out the cells yourself, without a child [`Ui`] per cell.
+    /// The default gives each cell the same child [`Ui`] the table gives it when
+    /// [`Table::ui_per_cell`] is `true`, and calls [`Self::cell_ui`].
+    fn row_cells_ui(&mut self, ui: &mut Ui, row_nr: u64, cells: &[RowCellInfo]) {
+        for cell in cells {
+            let mut cell_ui = ui.new_child(cell_ui_builder(row_nr, cell.cell.col_nr, cell.rect));
+            cell_ui.shrink_clip_rect(cell.outer_rect);
+            self.cell_ui(&mut cell_ui, &cell.cell);
+        }
+    }
 
     /// The sum of the inner heights of all rows above the given row.
     ///
@@ -380,6 +427,25 @@ impl Table {
     #[inline]
     pub fn highlight_hovered_row(mut self, highlight_hovered_row: bool) -> Self {
         self.highlight_hovered_row = highlight_hovered_row;
+        self
+    }
+
+    /// Give each cell a [`Ui`] of its own, and call [`TableDelegate::cell_ui`] for it?
+    ///
+    /// Default is `true`.
+    ///
+    /// With `false`, the table calls [`TableDelegate::row_cells_ui`] with the row's [`Ui`]
+    /// and the rects of its visible cells, and the delegate lays the cells out itself.
+    /// That saves a child [`Ui`] per visible cell, which adds up when the delegate
+    /// creates its own [`Ui`] per cell anyway (e.g. to give it its own [`Id`]).
+    ///
+    /// Columns are still measured with [`TableDelegate::cell_ui`] when they are auto-sized
+    /// (on the first frame, on double-click on a resize line, and with [`AutoSizeMode`]).
+    /// Between those frames, a resizable column grows only to fit its header,
+    /// not to fit cells drawn in [`TableDelegate::row_cells_ui`].
+    #[inline]
+    pub fn ui_per_cell(mut self, ui_per_cell: bool) -> Self {
+        self.ui_per_cell = ui_per_cell;
         self
     }
 
@@ -1034,6 +1100,14 @@ impl TableSplitScrollDelegate<'_> {
             );
         }
 
+        // Measuring a column needs a `Ui` per cell, so rows are drawn whole only when
+        // none of the columns is being measured.
+        let draw_rows_whole = !self.table.ui_per_cell
+            && !self.table.columns[col_range.clone()]
+                .iter()
+                .any(|column| column.auto_size_this_frame);
+        let mut row_cells = Vec::new();
+
         for row_nr in row_range {
             let y_range = self.row_outer_y(ui, row_nr);
             let row_rect =
@@ -1051,6 +1125,26 @@ impl TableSplitScrollDelegate<'_> {
 
             self.table_delegate.row_ui(&mut row_ui, row_nr);
 
+            if draw_rows_whole {
+                row_cells.clear();
+                row_cells.extend(col_range.clone().map(|col_nr| {
+                    let outer_rect = Rect::from_x_y_ranges(self.col_outer_x[col_nr], y_range)
+                        .translate(-scroll_offset);
+                    RowCellInfo {
+                        cell: CellInfo {
+                            col_nr,
+                            row_nr,
+                            table_id: self.id,
+                        },
+                        rect: outer_rect - cell_margin,
+                        outer_rect,
+                    }
+                }));
+                self.table_delegate
+                    .row_cells_ui(&mut row_ui, row_nr, &row_cells);
+                continue;
+            }
+
             for col_nr in col_range.clone() {
                 let column = &self.table.columns[col_nr];
                 let outer_rect = Rect::from_x_y_ranges(self.col_outer_x[col_nr], y_range)
@@ -1061,10 +1155,7 @@ impl TableSplitScrollDelegate<'_> {
                     // Note: we shrink the contents when auto-sizing, but not the clip rect! This is to avoid flicker.
                     inner_rect.max.x = inner_rect.min.x + column.range.min;
                 }
-                let mut ui_builder = UiBuilder::new()
-                    .max_rect(inner_rect)
-                    .id_salt((row_nr, col_nr))
-                    .layout(egui::Layout::left_to_right(egui::Align::Center));
+                let mut ui_builder = cell_ui_builder(row_nr, col_nr, inner_rect);
                 if column.auto_size_this_frame {
                     ui_builder = ui_builder.sizing_pass();
                 }
@@ -1310,6 +1401,14 @@ fn stack_ranges(
             range
         })
         .collect()
+}
+
+/// The [`UiBuilder`] of the child [`Ui`] of one body cell, in its row's [`Ui`].
+fn cell_ui_builder(row_nr: u64, col_nr: usize, inner_rect: Rect) -> UiBuilder {
+    UiBuilder::new()
+        .max_rect(inner_rect)
+        .id_salt((row_nr, col_nr))
+        .layout(egui::Layout::left_to_right(egui::Align::Center))
 }
 
 /// Returns the index of the first element that returns `true` using binary search.
