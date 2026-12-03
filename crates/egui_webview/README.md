@@ -92,12 +92,14 @@ trunk serve --example minimal_instance
 * Web: an `<iframe>` below egui's canvas.
 * macOS: a `WKWebView`, created through [wry](https://github.com/tauri-apps/wry), below egui's surface.
   It needs eframe's wgpu renderer.
-* Other native platforms, such as Linux and Windows: Chromium, through [CEF](https://github.com/chromiumembedded/cef), renders the page off screen into an egui texture, so it works with every egui renderer.
-  On macOS, the `cef` feature builds it too, and `WebViewInstance::new` uses it when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`.
+* Windows: a `WebView2`, created through wry, below egui's surface.
+  It needs eframe's wgpu renderer, set up with `egui_webview::platform::win32::apply_wgpu_configuration`, and a transparent window (`ViewportBuilder::with_transparent(true)`).
+* Other native platforms, such as Linux: Chromium, through [CEF](https://github.com/chromiumembedded/cef), renders the page off screen into an egui texture, so it works with every egui renderer.
+  On macOS and Windows, the `cef` feature builds it too, and `WebViewInstance::new` uses it when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`.
   `WebViewInstance::new_cef` uses it on any platform, for example to render with Vulkan on Windows.
   `WebViewInstance::new_cef_with_options` also takes `CefOptions`: the page's frame rate, and the background color of pages that set none, which is white by default.
 
-The embedded views (web, macOS) lie below egui's surface, and egui clears their rects to transparent so the pages show through.
+The embedded views (web, macOS, Windows) lie below egui's surface, and egui clears their rects to transparent so the pages show through.
 egui windows and popups above a page paint over it and receive the pointer input there.
 
 When a page asks for a new window (`window.open`, or a link with `target="_blank"`), the CEF backend opens nothing and sends `WebViewEvent::NewWindowRequested` instead. The app decides what to do with the URL, for example load it with `load_url` or open it in the system browser. On the web, the browser handles new windows itself.
@@ -120,7 +122,7 @@ flowchart TB
         Backend{{"<b>trait Backend</b><br/>the page itself"}}
         EmbeddedWidget["<b>EmbeddedWidget</b><br/>widget of Wry + Iframe"]
         CefWidget["<b>chromium::Context</b><br/>widget of Cef; paints a texture"]
-        Wry["<b>WryBackend</b> (macOS)<br/>WKWebView below egui"]
+        Wry["<b>WryBackend</b> (macOS, Windows)<br/>WKWebView or WebView2 below egui"]
         Iframe["<b>IframeBackend</b> (web)<br/>&lt;iframe&gt; below the canvas"]
         Cef["<b>CefBackend</b> (feature cef)<br/>off-screen Chromium"]
     end
@@ -145,7 +147,7 @@ flowchart TB
 ```
 
 In every pass, a `PageWidget` allocates the page's rect.
-For the embedded backends (web, macOS) it is an `egui::EmbeddedView`, which egui clears to transparent and reports as an `EmbeddedViewOutput` after the pass.
+For the embedded backends (web, macOS, Windows) it is an `egui::EmbeddedView`, which egui clears to transparent and reports as an `EmbeddedViewOutput` after the pass.
 `Backend::place` then moves the page there.
 The CEF backend paints the page as a texture instead, and its `place` always gets `None`.
 

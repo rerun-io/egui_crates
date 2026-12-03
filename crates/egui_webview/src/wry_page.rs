@@ -44,6 +44,9 @@ impl std::fmt::Debug for WryPage {
 impl WryPage {
     /// Creates a webview that loads `source`, as a child of `parent`.
     ///
+    /// On Windows, the webview starts hidden, since it is a child window that would otherwise
+    /// show at its default bounds until the first placement.
+    ///
     /// # Errors
     /// If `source` is a URL that the platform's webview can't parse, or if wry fails to create the webview.
     pub fn new(
@@ -65,25 +68,30 @@ impl WryPage {
             move |text| send_event(WebViewEvent::Message(text))
         });
         let builder = wry::WebViewBuilder::new()
-            // Otherwise wry activates the app when it creates the webview.
+            // Otherwise wry activates the app (macOS) or focuses the page (Windows) when it
+            // creates the webview.
             .with_focused(false)
+            .with_visible(cfg!(not(target_os = "windows")))
             .with_on_page_load_handler({
                 let send_event = Rc::clone(&send_event);
                 move |event, url| {
                     let Some(url) = reported_url(&url) else {
                         return;
                     };
-                    send_event(match event {
-                        wry::PageLoadEvent::Started => WebViewEvent::Loading { url },
-                        wry::PageLoadEvent::Finished => WebViewEvent::Loaded { url },
-                    });
+                    match event {
+                        wry::PageLoadEvent::Started => send_event(WebViewEvent::Loading { url }),
+                        // On Windows, wry also reports a failed load as finished. The backend
+                        // tells them apart, and sends the event.
+                        wry::PageLoadEvent::Finished if cfg!(target_os = "windows") => {}
+                        wry::PageLoadEvent::Finished => send_event(WebViewEvent::Loaded { url }),
+                    }
                 }
             });
         let webview = {
             profiling::scope!("build_as_child");
             ipc::prepare(builder, &on_message)
                 .build_as_child(parent)
-                .map_err(WryError::from)?
+                .map_err(WryError::from_build)?
         };
         let ipc = ipc::Ipc::new(&webview, on_message);
         let page = Self {

@@ -151,7 +151,7 @@ impl eframe::App for Test {
                     Action::PageTab { shift } if cef => queue.lock().extend(tab(shift)),
                     Action::PageTab { shift } => native::press_tab(frame, shift),
                     Action::ClickPage if cef => queue.lock().extend(click(page.rect.min + FIELD_B)),
-                    Action::ClickPage => native::click(frame, page.rect.min + FIELD_B),
+                    Action::ClickPage => native::click(frame, &ctx, page.rect.min + FIELD_B),
                     Action::ClickAfter => queue.lock().extend(click(after.rect.center())),
                 }
                 *step_started = Some(now);
@@ -206,11 +206,21 @@ cfg_select! {
                 && (cfg!(not(wry_backend))
                     || std::env::var("EGUI_WEBVIEW_BACKEND").is_ok_and(|backend| backend == "cef"));
 
-            let options = eframe::NativeOptions {
-                viewport: egui::ViewportBuilder::default().with_inner_size([400.0, 300.0]),
+            let viewport = egui::ViewportBuilder::default().with_inner_size([400.0, 300.0]);
+            // On Windows, a page only shows through egui's surface in a transparent window.
+            #[cfg(target_os = "windows")]
+            let viewport = viewport.with_transparent(true);
+
+            #[cfg_attr(not(target_os = "windows"), expect(unused_mut))]
+            let mut options = eframe::NativeOptions {
+                viewport,
                 renderer: eframe::Renderer::Wgpu,
                 ..Default::default()
             };
+            // On Windows, egui has to draw above the page's child window.
+            #[cfg(target_os = "windows")]
+            egui_webview::platform::win32::apply_wgpu_configuration(&mut options.wgpu_options);
+
             eframe::run_native(
                 "focus_test",
                 options,
@@ -239,7 +249,7 @@ cfg_select! {
 }
 
 /// Key presses and clicks sent through `AppKit`, for a page in an embedded view.
-#[cfg(wry_backend)]
+#[cfg(target_os = "macos")]
 mod native {
     #![expect(unsafe_code, clippy::unwrap_used)]
 
@@ -284,7 +294,7 @@ mod native {
         }
     }
 
-    pub fn click(frame: &eframe::Frame, pos: egui::Pos2) {
+    pub fn click(frame: &eframe::Frame, _ctx: &egui::Context, pos: egui::Pos2) {
         let window = window(frame);
         // `AppKit` window coordinates have their origin at the bottom left, egui's at the top left.
         let height = window.contentLayoutRect().size.height;
@@ -307,13 +317,89 @@ mod native {
     }
 }
 
+/// Key presses and clicks sent through the OS input queue, for a page in an embedded view.
+#[cfg(target_os = "windows")]
+mod native {
+    #![expect(unsafe_code, clippy::unwrap_used)]
+    #![expect(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // Win32 takes `i32` coordinates and sizes.
+
+    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+        KEYEVENTF_KEYUP, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
+        SendInput, VIRTUAL_KEY, VK_SHIFT, VK_TAB,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{SetCursorPos, SetForegroundWindow};
+
+    fn to_front(frame: &eframe::Frame) {
+        let RawWindowHandle::Win32(handle) = frame.window_handle().unwrap().as_raw() else {
+            panic!("Not a Win32 window");
+        };
+        // SAFETY: the handle is eframe's live window.
+        unsafe { SetForegroundWindow(HWND(handle.hwnd.get() as _)) }
+            .ok()
+            .ok();
+    }
+
+    fn key(key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: key,
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        }
+    }
+
+    fn mouse(flags: MOUSE_EVENT_FLAGS) -> INPUT {
+        INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        }
+    }
+
+    fn send(inputs: &[INPUT]) {
+        // SAFETY: `inputs` is a valid slice, and the size passed is that of `INPUT`.
+        unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
+    }
+
+    pub fn press_tab(frame: &eframe::Frame, shift: bool) {
+        to_front(frame);
+        let none = KEYBD_EVENT_FLAGS(0);
+        let mut inputs = vec![key(VK_TAB, none), key(VK_TAB, KEYEVENTF_KEYUP)];
+        if shift {
+            inputs.insert(0, key(VK_SHIFT, none));
+            inputs.push(key(VK_SHIFT, KEYEVENTF_KEYUP));
+        }
+        send(&inputs);
+    }
+
+    pub fn click(frame: &eframe::Frame, ctx: &egui::Context, pos: egui::Pos2) {
+        to_front(frame);
+        let (inner, ppp) = ctx.input(|i| (i.viewport().inner_rect, i.pixels_per_point));
+        let screen = (inner.unwrap().min + pos.to_vec2()) * ppp;
+        // SAFETY: `SetCursorPos` only takes screen coordinates.
+        unsafe { SetCursorPos(screen.x as i32, screen.y as i32) }.unwrap();
+        send(&[mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)]);
+    }
+}
+
 #[cfg(not(wry_backend))]
 mod native {
     pub fn press_tab(_frame: &eframe::Frame, _shift: bool) {
         unreachable!("Only CEF here");
     }
 
-    pub fn click(_frame: &eframe::Frame, _pos: egui::Pos2) {
+    pub fn click(_frame: &eframe::Frame, _ctx: &egui::Context, _pos: egui::Pos2) {
         unreachable!("Only CEF here");
     }
 }
