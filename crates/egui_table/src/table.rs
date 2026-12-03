@@ -229,6 +229,21 @@ pub struct HeaderCellInfo {
     pub table_id: Id,
 }
 
+/// What [`Table::show_with_output`] returns.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct TableOutput {
+    /// The response of the whole table.
+    pub response: Response,
+
+    /// How far the non-sticky part of the table is scrolled, in points.
+    ///
+    /// This is the offset the cells were laid out with this frame,
+    /// so a cell's position is its unscrolled position minus this offset.
+    /// The sticky columns don't scroll horizontally, and the header rows don't scroll vertically.
+    pub scroll_offset: Vec2,
+}
+
 /// Data given to the delegate containing information about what is about to be rendered.
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[non_exhaustive]
@@ -483,7 +498,18 @@ impl Table {
     ///
     /// [`egui::style::TableStyle::outer_stroke`] takes up space around the table.
     /// The returned [`Response`] covers all the space the table takes up.
+    ///
+    /// See [`Self::show_with_output`] to also get the scroll offset.
     pub fn show(self, ui: &mut Ui, table_delegate: &mut dyn TableDelegate) -> Response {
+        self.show_with_output(ui, table_delegate).response
+    }
+
+    /// Like [`Self::show`], and also returns the scroll offset.
+    pub fn show_with_output(
+        self,
+        ui: &mut Ui,
+        table_delegate: &mut dyn TableDelegate,
+    ) -> TableOutput {
         let table_style = ui.visuals().table;
         let border_width = table_style.outer_stroke.width;
 
@@ -496,7 +522,7 @@ impl Table {
                 .max_rect(ui.available_rect_before_wrap().shrink(border_width))
                 .layout(*ui.layout()),
         );
-        let table_rect = self
+        let (table_rect, scroll_offset) = self
             .show_inside_border(&mut table_ui, id, table_delegate)
             .inner;
 
@@ -507,21 +533,26 @@ impl Table {
             egui::StrokeKind::Outside,
         );
 
-        ui.allocate_rect(
+        let response = ui.allocate_rect(
             table_ui.min_rect().expand(border_width),
             egui::Sense::hover(),
-        )
+        );
+        TableOutput {
+            response,
+            scroll_offset,
+        }
     }
 
     /// Show the table without its outline.
     ///
-    /// Returns the visible table rect, which may be smaller than the space it was given.
+    /// Returns the visible table rect, which may be smaller than the space it was given,
+    /// and the scroll offset.
     fn show_inside_border(
         mut self,
         ui: &mut Ui,
         id: Id,
         table_delegate: &mut dyn TableDelegate,
-    ) -> egui::InnerResponse<Rect> {
+    ) -> egui::InnerResponse<(Rect, Vec2)> {
         self.num_sticky_cols = self.num_sticky_cols.at_most(self.columns.len());
         let state = TableState::load(ui, id);
         let is_new = state.is_none();
@@ -629,7 +660,7 @@ impl Table {
             let table_rect =
                 Rect::from_min_size(full_rect.min, full_rect.size().min(ui.available_size()));
 
-            ui.push_id(id, |ui| {
+            let scroll_offset = ui.push_id(id, |ui| {
                 let split_scroll = SplitScroll {
                     scroll_enabled: Vec2b::new(true, true),
                     fixed_size: sticky_size,
@@ -654,10 +685,12 @@ impl Table {
                         .intersect(ui.clip_rect()),
                     table_rect,
                     has_prefetched: false,
+                    scroll_offset: Vec2::ZERO,
                 };
                 split_scroll.show(ui, &mut delegate);
+                delegate.scroll_offset
             });
-            table_rect
+            (table_rect, scroll_offset.inner)
         });
 
         for (i, (column, had_stored_state)) in
@@ -748,6 +781,9 @@ struct TableSplitScrollDelegate<'a> {
     table_rect: Rect,
 
     has_prefetched: bool,
+
+    /// The scroll offset the cells were laid out with.
+    scroll_offset: Vec2,
 }
 
 impl TableSplitScrollDelegate<'_> {
@@ -1165,6 +1201,8 @@ impl TableSplitScrollDelegate<'_> {
 impl SplitScrollDelegate for TableSplitScrollDelegate<'_> {
     // First to be called
     fn right_bottom_ui(&mut self, ui: &mut Ui, scroll_offset: Vec2) {
+        self.scroll_offset = scroll_offset;
+
         if self.table.scroll_to_columns.is_some() || self.table.scroll_to_rows.is_some() {
             let mut target_rect = ui.clip_rect(); // no scrolling
             let mut target_align = None;
