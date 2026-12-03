@@ -49,7 +49,8 @@ impl WryPage {
     /// Creates a webview that loads `source`, as a child of `parent`.
     ///
     /// # Errors
-    /// If `source` is a URL that the platform's webview can't parse, or if wry fails to create the webview.
+    /// If `source` is a URL that the platform's webview can't parse, or if wry fails to create
+    /// the webview.
     pub fn new(
         ctx: &Context,
         source: &WebViewSource,

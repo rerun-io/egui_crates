@@ -188,8 +188,8 @@ pub enum WebViewEvent {
     /// such as 404, still counts as loaded.
     ///
     /// Only the CEF and macOS backends send this. On the web, the browser doesn't tell the app
-    /// whether an `<iframe>` loaded its page, so a failed load is reported as [`Self::Loaded`]. That includes
-    /// a page that refuses to be shown in an `<iframe>`.
+    /// whether an `<iframe>` loaded its page, so a failed load is reported as [`Self::Loaded`].
+    /// That includes a page that refuses to be shown in an `<iframe>`.
     LoadFailed {
         /// The URL that failed to load.
         url: Url,
