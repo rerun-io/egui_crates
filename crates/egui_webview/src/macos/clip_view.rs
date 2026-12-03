@@ -1,14 +1,22 @@
 //! [`ClipView`], which clips a `WKWebView` to its visible area.
 
 use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 
 use egui::{Pos2, Rect};
 use objc2::rc::Retained;
+use objc2::runtime::Sel;
 use objc2::{
     AnyThread as _, DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    sel,
 };
-use objc2_app_kit::{NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView};
+use objc2_app_kit::{
+    NSApplication, NSEvent, NSEventModifierFlags, NSTrackingArea, NSTrackingAreaOptions, NSView,
+};
 use objc2_core_foundation::{CGPoint, CGRect};
+
+/// How long the page has to answer a key before [`ClipIvars::pending_edit`] expires.
+const PENDING_EDIT_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Default)]
 pub(super) struct ClipIvars {
@@ -19,6 +27,12 @@ pub(super) struct ClipIvars {
 
     /// Whether the page sets the cursor, because the window's cursor rects are disabled.
     page_sets_cursor: Cell<bool>,
+
+    /// The edit action of the shortcut that last went to the focused page, such as `copy:` for
+    /// Cmd-C, and when it went.
+    ///
+    /// The action runs if the page doesn't handle the key.
+    pending_edit: Cell<Option<(Sel, Instant)>>,
 }
 
 define_class!(
@@ -74,6 +88,46 @@ define_class!(
         fn mouse_exited(&self, _event: &NSEvent) {
             self.set_page_sets_cursor(false);
         }
+
+        /// Notes the edit shortcut, such as Cmd-C, that is on its way to the focused page.
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
+            let action = edit_action(event).filter(|_| self.has_first_responder());
+            self.ivars()
+                .pending_edit
+                .set(action.map(|action| (action, Instant::now())));
+            // SAFETY: The superclass method has the same signature.
+            unsafe { msg_send![super(self), performKeyEquivalent: event] }
+        }
+
+        /// Does the work of an Edit menu for the focused page.
+        ///
+        /// `WebKit` sends the command of a key that the page didn't handle up the responder
+        /// chain. For a shortcut such as Cmd-C, that command is `noop:`: `AppKit` only acts
+        /// on these shortcuts through menu items, and winit's default menu has no Edit menu.
+        ///
+        /// The page gets the key first, because it can have its own action for it, as a code
+        /// editor has for Cmd-Z.
+        #[unsafe(method(doCommandBySelector:))]
+        fn do_command_by_selector(&self, command: Sel) {
+            let pending = self
+                .ivars()
+                .pending_edit
+                .take()
+                .filter(|(_, sent)| sent.elapsed() < PENDING_EDIT_TIMEOUT);
+            let done = command == sel!(noop:)
+                && pending.is_some_and(|(action, _)| {
+                    let app = NSApplication::sharedApplication(self.mtm());
+                    // SAFETY: `action` is a standard edit action, which takes the sender as
+                    // its only argument. Without a target, `AppKit` sends it to the first
+                    // responder that has the action, as for a menu item.
+                    unsafe { app.sendAction_to_from(action, None, Some(self)) }
+                });
+            if !done {
+                // SAFETY: The superclass method has the same signature.
+                unsafe { msg_send![super(self), doCommandBySelector: command] }
+            }
+        }
     }
 );
 
@@ -107,6 +161,15 @@ impl ClipView {
     /// Gives the cursor back to egui, for example before the view is hidden or removed.
     pub(super) fn release_cursor(&self) {
         self.set_page_sets_cursor(false);
+    }
+
+    /// Whether the window's first responder is this view or one of its descendants, such as
+    /// the page.
+    fn has_first_responder(&self) -> bool {
+        self.window()
+            .and_then(|window| window.firstResponder())
+            .and_then(|responder| responder.downcast::<NSView>().ok())
+            .is_some_and(|view| view.isDescendantOf(self))
     }
 
     /// Whether `local`, in the clip view's own coordinates, is in one of egui's input areas.
@@ -145,5 +208,31 @@ impl ClipView {
                 window.invalidateCursorRectsForView(&superview);
             }
         }
+    }
+}
+
+/// The action of the Edit menu item that `event` is the standard shortcut of, if any.
+fn edit_action(event: &NSEvent) -> Option<Sel> {
+    // Other flags, such as Caps Lock, don't change the shortcut.
+    let modifiers = event.modifierFlags()
+        & (NSEventModifierFlags::Command
+            | NSEventModifierFlags::Control
+            | NSEventModifierFlags::Option
+            | NSEventModifierFlags::Shift);
+    let shift = modifiers.contains(NSEventModifierFlags::Shift);
+    if modifiers.difference(NSEventModifierFlags::Shift) != NSEventModifierFlags::Command {
+        return None;
+    }
+    // With Cmd held, `characters` has the Latin letter also on layouts such as Russian and
+    // "Dvorak - QWERTY ⌘", like the shortcuts of menu items.
+    let key = event.characters()?.to_string().to_lowercase();
+    match (key.as_str(), shift) {
+        ("a", false) => Some(sel!(selectAll:)),
+        ("c", false) => Some(sel!(copy:)),
+        ("v", false) => Some(sel!(paste:)),
+        ("x", false) => Some(sel!(cut:)),
+        ("z", false) => Some(sel!(undo:)),
+        ("z", true) => Some(sel!(redo:)),
+        _ => None,
     }
 }

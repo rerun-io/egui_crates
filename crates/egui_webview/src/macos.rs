@@ -5,7 +5,8 @@
 //!
 //! The webview is a subview of winit's view. `ClipView` clips both drawing and hit-testing to
 //! the visible area, and passes clicks in egui's input areas through to winit. It also lets
-//! the page set the cursor outside those areas.
+//! the page set the cursor outside those areas, and runs the edit shortcuts, such as Cmd-C, of
+//! the focused page.
 //! `FocusEdge` views on either side of the webview handle Tab navigation into and out of it.
 
 #![expect(unsafe_code)] // AppKit
