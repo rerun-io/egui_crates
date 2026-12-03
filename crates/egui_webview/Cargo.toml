@@ -67,7 +67,7 @@ system-webview = [
 cfg_aliases.workspace = true
 
 [dependencies]
-document-features = { workspace = true, optional = true }
+document-features.workspace = true
 eframe = { workspace = true, default-features = false }
 egui = { workspace = true, default-features = false }
 log.workspace = true

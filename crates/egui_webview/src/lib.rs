@@ -82,7 +82,7 @@
 //!   egui's passes, so egui repaints at least every 100 ms there while a CEF webview exists.
 //!
 //! ## Feature flags
-#![cfg_attr(feature = "document-features", doc = document_features::document_features!())]
+#![doc = document_features::document_features!()]
 
 mod backend;
 #[cfg(cef_backend)]
