@@ -163,8 +163,10 @@ pub struct CefInitOptions {
     /// A place with a CEF of another version than the one this crate was built with is
     /// skipped. If that place is the first one, `cef_install` replaces the CEF in it.
     ///
-    /// The build's own copy of CEF in `target` isn't used, so an app finds CEF where it would
-    /// on a user's machine.
+    /// The CEF that the build downloads isn't searched for, so an app finds CEF where it would
+    /// on a user's machine. But on Windows, and on Linux if `CEF_PATH` has a CEF at build
+    /// time, the `cef` crate copies CEF's files into `target/<profile>`. A binary that runs
+    /// from there finds them next to itself.
     ///
     /// `cef_install` needs this folder. With `None`, there is nowhere to install CEF.
     ///

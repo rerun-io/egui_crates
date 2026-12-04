@@ -174,7 +174,9 @@ They are two different things:
 * `CefInitOptions::cef_dir` is your app's folder, set in code, or the default one. It is searched first, and it is the only place `cef_install` writes to.
 * `CEF_PATH` is an environment variable of the `cef` crate. At build time it says where the build keeps its CEF, instead of in `target`. At run time it is searched last, as a help for development.
 
-The build's own copy of CEF in `target` is never used at run time. So during development, an app finds CEF where it would on a user's machine, and the first run offers the download.
+The CEF that the build downloads is not searched for at run time. So during development, an app finds CEF where it would on a user's machine, and the first run offers the download.
+
+There is one exception. On Windows, and on Linux if `CEF_PATH` has a CEF at build time, the `cef` crate copies CEF's files into `target/<profile>`. A binary that runs from that folder finds CEF next to itself, and offers no download. An example runs from `target/<profile>/examples`, so it still offers the download.
 
 Both use the same layout. CEF is in `<folder>/<CEF version>/cef_<os>_<arch>`, or directly in the folder. So an app finds the CEF of a build if its `cef_dir` is the build's `CEF_PATH`.
 

@@ -29,7 +29,8 @@ default = []
 
 ## Render pages off screen with CEF (Chromium) into egui textures. `WebViewInstance::new` uses it
 ## on every native platform.
-## The build downloads CEF (about 1 GB), and on Windows and macOS requires CMake and Ninja.
+## On Windows and macOS, the build downloads CEF (about 1 GB), and requires CMake and Ninja.
+## On Linux, the build downloads nothing, and needs neither tool.
 # `cef/runtime-linking` keeps the app from linking to CEF on Linux and Windows, so it starts
 # without it.
 cef = [

@@ -112,8 +112,9 @@ pub fn find(options: &CefInitOptions, exe: &Path) -> Result<PathBuf, CefError> {
 
 /// Where `CEF_PATH` says CEF is, as a help for development.
 ///
-/// The build's own copy of CEF in `target` doesn't count, so that the app finds CEF where it
-/// would on a user's machine.
+/// Without `CEF_PATH`, the `cef` crate points at the CEF that the build downloaded into
+/// `target`. That one doesn't count, so that the app finds CEF where it would on a user's
+/// machine.
 fn env_dir() -> Option<PathBuf> {
     let is_set = std::env::var_os("CEF_PATH").is_some() || std::env::var_os("FLATPAK").is_some();
     is_set.then(cef::sys::get_cef_dir).flatten()
