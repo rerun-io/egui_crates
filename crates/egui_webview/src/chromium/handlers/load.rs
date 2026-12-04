@@ -90,12 +90,15 @@ wrap_load_handler! {
             let Some(url) = failed_url.and_then(|url| reported_url(&url.to_string())) else {
                 return;
             };
-            let code = error_code.as_ref();
+            let code = format!("{:?}", error_code.as_ref());
             let text = error_text.map(ToString::to_string).unwrap_or_default();
-            let error = if text.is_empty() {
-                format!("{code:?}")
+            // CEF's text is often just the name of the code, such as `ERR_NAME_NOT_RESOLVED`.
+            let error = if text.contains(&code) {
+                text
+            } else if text.is_empty() {
+                code
             } else {
-                format!("{text} ({code:?})")
+                format!("{text} ({code})")
             };
             self.context.lock_state().load_failed = true;
             self.context.send(WebViewEvent::LoadFailed { url, error });
