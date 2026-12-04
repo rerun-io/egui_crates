@@ -115,7 +115,7 @@ pub struct UiState {
 }
 
 /// The widget of a page, or why there is no page.
-type WidgetResult = Result<Arc<dyn PageWidget>, Arc<Error>>;
+type WidgetResult = Result<Arc<dyn PageWidget>, Error>;
 
 impl WebViewState {
     pub fn mark_shown(&mut self, pass: u64) {

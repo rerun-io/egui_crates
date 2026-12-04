@@ -74,7 +74,7 @@ struct Page {
     /// The page, or why there is none: it couldn't be created, or it couldn't take the source
     /// or the trust that [`WebView::show`] asked for. A failed page is tried again when the
     /// source or the trust changes, and not before.
-    instance: Result<WebViewInstance, Arc<Error>>,
+    instance: Result<WebViewInstance, Error>,
 }
 
 impl std::fmt::Debug for WebViews {
@@ -195,13 +195,12 @@ impl WebViews {
                     // The page can't be what its widget asked for, so the error takes its
                     // place, as for a page that couldn't be created.
                     is_new_page = true;
-                    page.instance = Err(Arc::new(err));
+                    page.instance = Err(err);
                     page.url = None;
                 }
             } else if new_source.is_some() || page.trust != trust {
                 is_new_page = true;
-                page.instance =
-                    create_page(create, ctx, id, source.as_deref(), trust).map_err(Arc::new);
+                page.instance = create_page(create, ctx, id, source.as_deref(), trust);
             }
             if new_source.is_some() {
                 page.source = source;
@@ -212,7 +211,7 @@ impl WebViews {
             is_new_page = true;
             pages.push_mut(Page {
                 id,
-                instance: create_page(create, ctx, id, source.as_deref(), trust).map_err(Arc::new),
+                instance: create_page(create, ctx, id, source.as_deref(), trust),
                 source,
                 trust,
                 url: None,
@@ -221,7 +220,7 @@ impl WebViews {
 
         let new_widget = is_new_page.then(|| match &page.instance {
             Ok(instance) => Ok(instance.widget()),
-            Err(err) => Err(Arc::clone(err)),
+            Err(err) => Err(err.clone()),
         });
 
         let mut pending_focus_change = None;
@@ -279,7 +278,7 @@ impl WebViews {
                 .iter()
                 .filter(|command| !matches!(command, Command::ChangeFocus(_)));
             events.extend(asked.map(|_| WebViewEvent::CommandFailed {
-                error: Arc::clone(err),
+                error: Arc::new(err.clone()),
             }));
         }
 
