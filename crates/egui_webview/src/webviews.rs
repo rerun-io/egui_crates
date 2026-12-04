@@ -525,15 +525,15 @@ impl<'a> WebView<'a> {
 
         let widget = match page {
             Some(Ok(widget)) => widget,
-            #[cfg(cef_backend)]
-            Some(Err(failed)) if is_cef_missing(&failed) => {
-                let mut response = placeholder(ui, id, size, None, events);
-                missing_cef_ui(ui, response.response.rect);
-                response.error = Some(failed);
-                return response;
-            }
             Some(Err(failed)) => {
-                let mut response = placeholder(ui, id, size, Some(&failed.to_string()), events);
+                // A missing CEF gets the install UI in place of the error's text.
+                let offer_install = cfg!(cef_backend) && is_cef_missing(&failed);
+                let text = (!offer_install).then(|| failed.to_string());
+                let mut response = placeholder(ui, id, size, text.as_deref(), events);
+                #[cfg(cef_backend)]
+                if offer_install {
+                    missing_cef_ui(ui, response.response.rect);
+                }
                 response.error = Some(failed);
                 return response;
             }
