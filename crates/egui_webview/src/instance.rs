@@ -101,7 +101,7 @@ pub(crate) struct Shown {
 }
 
 /// The result of [`WebViewInstance::ui`] and [`crate::WebView::show`].
-#[must_use]
+#[must_use = "The response holds the page's events, such as failed loads, which are lost if ignored"]
 #[derive(Debug)]
 pub struct WebViewResponse {
     /// The events from the page since the previous call.
