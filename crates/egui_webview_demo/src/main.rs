@@ -227,7 +227,7 @@ impl Browser {
                 WebViewEvent::LoadFailed { url, error } => {
                     format!("Failed to load {}: {error}", short_url(&url))
                 }
-                WebViewEvent::Crashed { reason } => format!("The page crashed: {reason}"),
+                WebViewEvent::Crashed { error } => error.to_string(),
                 WebViewEvent::NewWindowRequested { url, user_gesture } => {
                     // Open the page here, unless it is a popup that no click asked for.
                     if user_gesture {

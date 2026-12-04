@@ -41,6 +41,7 @@ mod chromium;
 mod code;
 mod instance;
 mod mailbox;
+mod page_error;
 mod runtime;
 mod style;
 mod trust;
@@ -56,6 +57,7 @@ pub use chromium::{
 };
 pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse};
+pub use page_error::{PageCrashError, PageCrashKind, PageLoadError};
 pub use runtime::Runtime;
 pub use style::PageStyle;
 pub use trust::PageTrust;
@@ -127,8 +129,8 @@ pub enum WebViewEvent {
         /// The URL that failed to load.
         url: Url,
 
-        /// The engine's description of the failure, such as `ERR_NAME_NOT_RESOLVED`.
-        error: String,
+        /// Why it failed.
+        error: PageLoadError,
     },
 
     /// The process that runs the page ended, for example because it crashed or ran out of
@@ -139,8 +141,8 @@ pub enum WebViewEvent {
     ///
     /// Only the CEF backend sends this.
     Crashed {
-        /// The engine's description of why the process ended.
-        reason: String,
+        /// Why the process ended.
+        error: PageCrashError,
     },
 
     /// The page asked for a new window, with `window.open` or a link with `target="_blank"`.

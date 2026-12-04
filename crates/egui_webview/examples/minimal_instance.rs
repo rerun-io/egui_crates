@@ -32,7 +32,7 @@ impl eframe::App for App {
                     WebViewEvent::LoadFailed { url, error } => {
                         log::error!("Failed to load {url}: {error}");
                     }
-                    WebViewEvent::Crashed { reason } => log::error!("The page crashed: {reason}"),
+                    WebViewEvent::Crashed { error } => log::error!("{error}"),
                     _ => {}
                 }
             }
