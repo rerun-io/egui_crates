@@ -93,12 +93,12 @@ pub enum CefLogSeverity {
     /// Warnings and errors.
     Warning,
 
-    /// Errors. Chromium logs many that an app can do nothing about, such as a failed DNS lookup
-    /// of a server that a page asked for.
+    /// Errors. Chromium also logs some that an app can do nothing about, such as a failed DNS
+    /// lookup of a server that a page asked for.
+    #[default]
     Error,
 
     /// Only messages about crashes.
-    #[default]
     Fatal,
 
     /// Nothing.
@@ -187,8 +187,9 @@ pub struct CefInitOptions {
     /// The least severe messages that CEF (Chromium) writes to stderr, from every one of its
     /// processes.
     ///
-    /// The default is [`CefLogSeverity::Fatal`], because Chromium logs many errors that the app
-    /// can do nothing about. Lower it to find out why a page misbehaves.
+    /// The default is [`CefLogSeverity::Error`]. Raise it to [`CefLogSeverity::Fatal`] to hide
+    /// the errors that the app can do nothing about, or lower it to find out why a page
+    /// misbehaves.
     pub log_severity: CefLogSeverity,
 }
 
