@@ -41,9 +41,11 @@ mod backend;
 #[cfg(cef_backend)]
 mod chromium;
 mod code;
+mod error_page;
 mod instance;
 mod mailbox;
 mod page_error;
+mod page_status;
 mod runtime;
 mod style;
 mod trust;
@@ -61,6 +63,7 @@ pub use chromium::{
 pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse};
 pub use page_error::{PageCrashError, PageCrashKind, PageLoadError};
+pub use page_status::PageStatus;
 pub use runtime::Runtime;
 pub use style::PageStyle;
 pub use trust::PageTrust;
@@ -126,6 +129,9 @@ pub enum WebViewEvent {
     /// No [`Self::Loaded`] follows. A page that the server answers with an HTTP error status,
     /// such as 404, still counts as loaded.
     ///
+    /// The webview shows an error page in the page's place, with a button that loads the URL
+    /// again. See [`WebViewInstance::set_error_page_on_failure`].
+    ///
     /// Only the CEF backend sends this. On the web, the browser doesn't tell the app whether an
     /// `<iframe>` loaded its page, so a failed load is reported as [`Self::Loaded`]. That includes
     /// a page that refuses to be shown in an `<iframe>`.
@@ -140,8 +146,9 @@ pub enum WebViewEvent {
     /// The process that runs the page ended, for example because it crashed or ran out of
     /// memory.
     ///
-    /// The page is gone, and its rect stays blank until the app loads a page again, such as
-    /// with [`WebViewInstance::reload`].
+    /// The page is gone until something loads a page again, such as
+    /// [`WebViewInstance::reload`]. The webview shows an error page in the page's place, with
+    /// a button that reloads it. See [`WebViewInstance::set_error_page_on_failure`].
     ///
     /// Only the CEF backend sends this.
     Crashed {

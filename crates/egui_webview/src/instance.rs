@@ -5,9 +5,10 @@ use egui::{
     Context, EmbeddedViewOutput, FocusDirection, Id, Key, Modifiers, Response, Theme, Ui, Vec2,
 };
 
+use crate::error_page::{self, Recovery};
 use crate::{
-    Backend, Css, Error, JavaScript, PageStyle, PageTrust, PageWidget, Url, WebViewEvent,
-    WebViewSource,
+    Backend, Css, Error, JavaScript, PageStatus, PageStyle, PageTrust, PageWidget, Url,
+    WebViewEvent, WebViewSource, warn,
 };
 
 /// A web page shown as an egui widget.
@@ -32,15 +33,39 @@ pub struct WebViewInstance {
     /// took the focus itself. Cleared when the focus leaves the page or the webview.
     page_focused: bool,
 
+    /// See [`Self::status`].
+    status: PageStatus,
+
+    /// What the app set for the page.
+    settings: Settings,
+}
+
+/// The settings of a [`WebViewInstance`], and what its page was last given of them.
+#[derive(Debug)]
+struct Settings {
     /// The theme last given to [`Backend::set_theme`], or `None` before the first
-    /// [`Self::place`].
+    /// [`WebViewInstance::place`].
     theme: Option<Theme>,
 
-    /// See [`Self::set_page_style`].
+    /// See [`WebViewInstance::set_page_style`].
     style: StyleState,
 
-    /// See [`Self::set_trust`].
+    /// See [`WebViewInstance::set_trust`].
     trust: PageTrust,
+
+    /// See [`WebViewInstance::set_error_page_on_failure`].
+    error_page_on_failure: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: None,
+            style: StyleState::default(),
+            trust: PageTrust::default(),
+            error_page_on_failure: true,
+        }
+    }
 }
 
 /// The [`PageStyle`] of a page, and what the page was last given of it.
@@ -105,6 +130,9 @@ pub(crate) struct Shown {
 pub struct WebViewResponse {
     /// The events from the page since the previous call.
     pub events: Vec<WebViewEvent>,
+
+    /// What the page is doing now, after [`Self::events`].
+    pub status: PageStatus,
 
     /// The response for the page's rect. [`Response::has_focus`] is `true` while the page has
     /// the keyboard focus.
@@ -266,9 +294,8 @@ impl WebViewInstance {
             widget: backend.widget(),
             backend: Box::new(backend),
             page_focused: false,
-            theme: None,
-            style: StyleState::default(),
-            trust: PageTrust::default(),
+            status: PageStatus::default(),
+            settings: Settings::default(),
         }
     }
 
@@ -281,15 +308,15 @@ impl WebViewInstance {
     ///
     /// With [`PageStyle::Egui`], [`Self::place`] keeps the page up to date with egui's style.
     pub fn set_page_style(&mut self, ctx: &Context, style: PageStyle) {
-        if self.style.page_style != style {
-            self.style.page_style = style;
+        if self.settings.style.page_style != style {
+            self.settings.style.page_style = style;
             self.update_style_sheet(ctx);
         }
     }
 
     /// See [`Self::set_page_style`].
     pub fn page_style(&self) -> &PageStyle {
-        &self.style.page_style
+        &self.settings.style.page_style
     }
 
     /// Sets how much the app trusts the page. The default is [`PageTrust::Isolated`].
@@ -298,15 +325,15 @@ impl WebViewInstance {
     /// source only with the new trust, create the webview with an empty
     /// [`WebViewSource::Html`], set the trust, and then [`Self::load`] the source.
     pub fn set_trust(&mut self, trust: PageTrust) {
-        if self.trust != trust {
-            self.trust = trust;
+        if self.settings.trust != trust {
+            self.settings.trust = trust;
             self.backend.set_trust(trust);
         }
     }
 
     /// See [`Self::set_trust`].
     pub fn trust(&self) -> PageTrust {
-        self.trust
+        self.settings.trust
     }
 
     fn update_style_sheet(&mut self, ctx: &Context) {
@@ -314,7 +341,7 @@ impl WebViewInstance {
             page_style,
             sheet,
             script: _,
-        } = &self.style;
+        } = &self.settings.style;
         if *page_style == PageStyle::EngineDefault && sheet.is_none() {
             return;
         }
@@ -324,8 +351,8 @@ impl WebViewInstance {
             self.backend
                 .set_document_start_script(css.is_some().then_some(&script));
             self.apply_style(&script);
-            self.style.script = css.is_some().then_some(script);
-            self.style.sheet = css;
+            self.settings.style.script = css.is_some().then_some(script);
+            self.settings.style.sheet = css;
         }
     }
 
@@ -350,9 +377,9 @@ impl WebViewInstance {
     /// egui's current style if the page has [`PageStyle::Egui`].
     pub fn place(&mut self, ctx: &Context, outputs: &[EmbeddedViewOutput]) {
         let theme = ctx.theme();
-        if self.theme != Some(theme) {
+        if self.settings.theme != Some(theme) {
             self.backend.set_theme(theme);
-            self.theme = Some(theme);
+            self.settings.theme = Some(theme);
         }
 
         // egui also reports a view that only touches the clip rect, with nothing to see.
@@ -366,6 +393,20 @@ impl WebViewInstance {
     /// The id that this webview was created with.
     pub fn id(&self) -> Id {
         self.id
+    }
+
+    /// What the page is doing now, as of the latest [`Self::ui`].
+    pub fn status(&self) -> &PageStatus {
+        &self.status
+    }
+
+    /// Whether [`Self::ui`] shows an error page in place of a page that failed to load, or
+    /// that crashed. The default is `true`.
+    ///
+    /// The error page says what went wrong, and has a button that loads the page again. Turn
+    /// it off to show your own, from [`WebViewResponse::status`].
+    pub fn set_error_page_on_failure(&mut self, error_page_on_failure: bool) {
+        self.settings.error_page_on_failure = error_page_on_failure;
     }
 
     /// Loads `source`, replacing the current page.
@@ -441,23 +482,46 @@ impl WebViewInstance {
     /// On the web, the app can't focus an element of a cross-origin page. For such a page, the
     /// focus enters the page with the user's next Tab or Shift-Tab, which the browser handles.
     ///
+    /// If the page failed to load, or crashed, this shows an error page in its place. See
+    /// [`Self::set_error_page_on_failure`].
+    ///
     /// Only call this in the root viewport. Other viewports aren't supported yet.
     pub fn ui(&mut self, ui: &mut Ui, size: Vec2) -> WebViewResponse {
         let id = self.id;
+        // Take the events first, so that this pass shows the page's current status.
+        let events = self.take_events();
 
         if ui.memory(|mem| !mem.has_focus(id)) {
             self.blur();
         }
         let page_focus = self.poll_focus();
 
-        let shown = show_widget(ui, id, size, &*self.widget, page_focus);
-        if let Some(change) = shown.focus_change {
-            self.apply_focus(change);
-        }
-        let events = self.take_events();
+        let response = if self.settings.error_page_on_failure
+            && let Some(shown) = error_page::show(ui, id, size, &self.status)
+        {
+            if let Some(recovery) = shown.recovery {
+                self.recover(recovery);
+            }
+            shown.response
+        } else {
+            let shown = show_widget(ui, id, size, &*self.widget, page_focus);
+            if let Some(change) = shown.focus_change {
+                self.apply_focus(change);
+            }
+            shown.response
+        };
         WebViewResponse {
             events,
-            response: shown.response,
+            status: self.status.clone(),
+            response,
+        }
+    }
+
+    /// Does what the user asked for in the error page.
+    fn recover(&mut self, recovery: Recovery) {
+        match recovery {
+            Recovery::Load(url) => warn("load the page again", self.load_url(url)),
+            Recovery::Reload => self.reload(),
         }
     }
 
@@ -520,6 +584,9 @@ impl WebViewInstance {
     /// The events from the page since the last call, oldest first.
     pub(crate) fn take_events(&mut self) -> Vec<WebViewEvent> {
         let events = self.backend.take_events();
+        for event in &events {
+            self.status.update(event);
+        }
         // A backend that ignores `Backend::set_document_start_script` gets the style here, and
         // so does a document that started to load before the backend had the script.
         let new_document = events.iter().any(|event| {
@@ -528,7 +595,7 @@ impl WebViewInstance {
                 WebViewEvent::Loading { .. } | WebViewEvent::Loaded { .. }
             )
         });
-        if new_document && let Some(script) = self.style.script.clone() {
+        if new_document && let Some(script) = self.settings.style.script.clone() {
             self.apply_style(&script);
         }
         events
