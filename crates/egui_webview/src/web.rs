@@ -89,7 +89,7 @@ impl FocusEdge {
                 "style",
                 "position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none;",
             )
-            .ok();
+            .map_err(js_error)?;
 
         let on_focus = {
             let (ctx, left, parked) = (ctx.clone(), Rc::clone(left), Rc::clone(parked));
@@ -206,7 +206,9 @@ impl IframeBackend {
             .unchecked_into();
         // We don't know the page's rect yet, so hide it until the first `place`. This also
         // matches `last_style`, which starts as `None`.
-        container.set_attribute("style", "display: none;").ok();
+        container
+            .set_attribute("style", "display: none;")
+            .map_err(js_error)?;
         let iframe: HtmlIFrameElement = document
             .create_element("iframe")
             .map_err(js_error)?
@@ -466,15 +468,17 @@ impl Backend for IframeBackend {
         if style == self.last_style {
             return;
         }
-        match &style {
-            None => {
-                self.container.set_attribute("style", "display: none;").ok();
-            }
-            Some(Styles { container, iframe }) => {
-                self.container.set_attribute("style", container).ok();
-                self.iframe.set_attribute("style", iframe).ok();
-            }
+        let result = match &style {
+            None => self.container.set_attribute("style", "display: none;"),
+            Some(Styles { container, iframe }) => self
+                .container
+                .set_attribute("style", container)
+                .and_then(|()| self.iframe.set_attribute("style", iframe)),
+        };
+        if let Err(err) = result {
+            self.report(js_error(err));
         }
+        // Even if it failed, so that a failure is reported once, and not in every frame.
         self.last_style = style;
     }
 
@@ -492,8 +496,11 @@ impl Backend for IframeBackend {
     }
 
     fn apply_style(&mut self, script: &JavaScript) {
-        if self.loaded.get() {
-            run_script(&self.iframe, &script.0).ok();
+        if self.loaded.get()
+            && runs_app_scripts(&self.iframe)
+            && let Err(err) = run_script(&self.iframe, &script.0)
+        {
+            self.report(err);
         }
     }
 
@@ -514,22 +521,27 @@ impl Backend for IframeBackend {
         // includes it when it writes the whole style. Set it here too, so that a hidden page
         // gets it before `place` runs again.
         self.theme = theme;
-        self.iframe
+        if let Err(err) = self
+            .iframe
             .style()
             .set_property("color-scheme", color_scheme(theme))
-            .ok();
+        {
+            self.report(js_error(err));
+        }
     }
 
     fn focus(&mut self, direction: FocusDirection) {
         // From an edge, the browser's next Tab (or Shift-Tab) moves the focus into the page,
         // whatever its origin.
         let [before, after] = &self.focus_edges;
-        match direction {
+        let focused = match direction {
             FocusDirection::Next => before.element.focus(),
             FocusDirection::Previous => after.element.focus(),
             _ => self.iframe.focus(),
+        };
+        if let Err(err) = focused {
+            self.report(js_error(err));
         }
-        .ok();
         // If an edge's `focus` event fired, it was for this call, not for the focus leaving
         // the page.
         self.focus_left.set(None);
@@ -542,9 +554,10 @@ impl Backend for IframeBackend {
         // have moved elsewhere by the time it runs.
         if let Some(script) = crate::backend::focus_script(direction)
             && self.loaded.get()
+            && runs_app_scripts(&self.iframe)
             && let Err(err) = run_script(&self.iframe, &script)
         {
-            log::debug!("egui_webview: can't focus an element of the page: {err}");
+            self.report(err);
         }
     }
 
@@ -554,7 +567,9 @@ impl Backend for IframeBackend {
             // As in eframe, focusing the canvas must not scroll the document it's embedded in.
             let options = web_sys::FocusOptions::new();
             options.set_prevent_scroll(true);
-            self.canvas.focus_with_options(&options).ok();
+            if let Err(err) = self.canvas.focus_with_options(&options) {
+                self.report(js_error(err));
+            }
         }
     }
 
@@ -577,18 +592,19 @@ impl Drop for IframeBackend {
         // so give it to the canvas first.
         self.blur();
         if let Some(window) = web_sys::window() {
-            window
-                .remove_event_listener_with_callback(
-                    "message",
-                    self.on_message.as_ref().unchecked_ref(),
-                )
-                .ok();
-            window
-                .remove_event_listener_with_callback(
-                    "blur",
-                    self.on_window_blur.as_ref().unchecked_ref(),
-                )
-                .ok();
+            let listeners: [(&str, &js_sys::Function); 2] = [
+                ("message", self.on_message.as_ref().unchecked_ref()),
+                ("blur", self.on_window_blur.as_ref().unchecked_ref()),
+            ];
+            for (name, listener) in listeners {
+                if let Err(err) = window.remove_event_listener_with_callback(name, listener) {
+                    // The page is gone, so there are no more events to report this in.
+                    log::warn!(
+                        "egui_webview: failed to remove the `{name}` listener: {}",
+                        js_error(err)
+                    );
+                }
+            }
         }
         self.iframe.set_onload(None);
         self.container.remove();
@@ -608,6 +624,13 @@ fn css_pixels_per_point(ctx: &Context, canvas: &web_sys::DomRect) -> f32 {
     } else {
         ctx.zoom_factor()
     }
+}
+
+/// Whether the app can run scripts in the page of `iframe`: an HTML page through its
+/// prelude, and a page of the app's own origin. The app can't see the document of a
+/// cross-origin page.
+fn runs_app_scripts(iframe: &HtmlIFrameElement) -> bool {
+    iframe.has_attribute("srcdoc") || iframe.content_document().is_some()
 }
 
 /// Runs `script` in the loaded page of `iframe`.

@@ -523,7 +523,7 @@ impl Backend for CefBackend {
     }
 
     fn apply_style(&mut self, script: &JavaScript) {
-        self.run_script(&script.0).ok();
+        self.evaluate_script(&script.0);
     }
 
     fn set_trust(&mut self, _trust: PageTrust) {
@@ -627,7 +627,7 @@ impl Backend for CefBackend {
             host.set_focus(1);
         }
         if let Some(script) = crate::backend::focus_script(direction) {
-            self.run_script(&script).ok();
+            self.evaluate_script(&script);
         }
     }
 
