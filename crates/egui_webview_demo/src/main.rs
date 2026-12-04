@@ -531,7 +531,9 @@ fn main() {
     use eframe::wasm_bindgen::JsCast as _;
 
     // Redirect `log` message to `console.log` and friends:
-    eframe::WebLogger::init(log::LevelFilter::Debug).ok();
+    if let Err(err) = eframe::WebLogger::init(log::LevelFilter::Debug) {
+        log::warn!("Another logger was set, so `log` doesn't go to the console: {err}");
+    }
 
     let _runtime = egui_webview::Runtime::new();
 
