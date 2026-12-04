@@ -10,7 +10,7 @@ use crate::instance::show_widget;
 use crate::mailbox::{Command, Mailbox};
 use crate::{
     Error, PageStatus, PageStyle, PageTrust, PageWidget, Url, WebViewEvent, WebViewInstance,
-    WebViewResponse, WebViewSource, warn,
+    WebViewResponse, WebViewSource,
 };
 
 type Create = Box<dyn FnMut(&Context, Id, &WebViewSource) -> Result<WebViewInstance, Error>>;
@@ -64,12 +64,16 @@ struct Page {
     /// The source that [`WebView::show`] last asked for.
     source: Option<Arc<WebViewSource>>,
 
+    /// The trust that [`WebView::show`] last asked for.
+    trust: PageTrust,
+
     /// The URL of the document in the page, from its latest load. It differs from `source`
     /// once the user follows a link.
     url: Option<Url>,
 
-    /// The page, or why it couldn't be created. A failed page is tried again when the source
-    /// changes, and not before.
+    /// The page, or why there is none: it couldn't be created, or it couldn't take the source
+    /// or the trust that [`WebView::show`] asked for. A failed page is tried again when the
+    /// source or the trust changes, and not before.
     instance: Result<WebViewInstance, String>,
 }
 
@@ -176,33 +180,32 @@ impl WebViews {
         let mut is_new_page = false;
 
         let page = if let Some(page) = pages.iter_mut().find(|page| page.id == id) {
+            // The source, if the builder was told to show something else.
+            let new_source = source
+                .as_ref()
+                .filter(|new| page.source.as_ref() != Some(*new));
             if let Ok(instance) = &mut page.instance {
-                warn(
-                    format_args!("set the trust of {id:?}"),
-                    instance.set_trust(trust),
-                );
-            }
-            if let Some(new) = &source
-                && page.source.as_ref() != Some(new)
-            {
-                // The builder was told to show something else.
-                if let Ok(instance) = &mut page.instance {
-                    // An app that follows the page, such as by showing the URL of a link that
-                    // the user clicked, asks for where the page already is.
-                    let already_there =
-                        matches!(&**new, WebViewSource::Url(url) if page.url.as_ref() == Some(url));
-                    if !already_there {
-                        warn(
-                            format_args!("load the new source of {id:?}"),
-                            instance.load(new),
-                        );
-                    }
-                } else {
+                // An app that follows the page, such as by showing the URL of a link that the
+                // user clicked, asks for where the page already is.
+                let to_load = new_source.filter(|new| !is_at(page.url.as_ref(), new));
+                let result = instance
+                    .set_trust(trust)
+                    .and_then(|()| to_load.map_or(Ok(()), |new| instance.load(new)));
+                if let Err(err) = result {
+                    // The page can't be what its widget asked for, so the error takes its
+                    // place, as for a page that couldn't be created.
                     is_new_page = true;
-                    page.instance = create_page(create, ctx, id, source.as_deref(), trust);
+                    page.instance = Err(err.to_string());
+                    page.url = None;
                 }
+            } else if new_source.is_some() || page.trust != trust {
+                is_new_page = true;
+                page.instance = create_page(create, ctx, id, source.as_deref(), trust);
+            }
+            if new_source.is_some() {
                 page.source = source;
             }
+            page.trust = trust;
             page
         } else {
             is_new_page = true;
@@ -210,6 +213,7 @@ impl WebViews {
                 id,
                 instance: create_page(create, ctx, id, source.as_deref(), trust),
                 source,
+                trust,
                 url: None,
             })
         };
@@ -281,16 +285,19 @@ impl WebViews {
             }
         }
 
+        let no_page = PageStatus::default();
+        let status = page
+            .instance
+            .as_ref()
+            .map_or(&no_page, WebViewInstance::status);
         mailbox.with_view_state(id, |state| {
             if let Some(widget) = new_widget {
                 state.set_page_widget(ctx, widget);
             }
             state.set_pending_focus_change(ctx, pending_focus_change);
             state.extend_events(ctx, events);
-            if let Ok(instance) = &page.instance
-                && state.status != *instance.status()
-            {
-                state.status = instance.status().clone();
+            if state.status != *status {
+                state.status = status.clone();
             }
         });
     }
@@ -317,6 +324,11 @@ fn create_page(
         instance.load(source).map_err(failed)?;
     }
     Ok(instance)
+}
+
+/// Is the document at `url` the one that `source` asks for?
+fn is_at(url: Option<&Url>, source: &WebViewSource) -> bool {
+    matches!(source, WebViewSource::Url(wanted) if Some(wanted) == url)
 }
 
 /// A web page, shown with one call:
@@ -460,9 +472,9 @@ impl<'a> WebView<'a> {
     ///
     /// The page takes part in egui's keyboard focus, as with [`WebViewInstance::ui`].
     ///
-    /// If the page can't be created, this shows the error as text in the page's rect. If the
-    /// page failed to load, or crashed, this shows an error page in its place. See
-    /// [`Self::error_page`].
+    /// If the page can't be created, or can't take the source or the trust that this asks
+    /// for, this shows the error as text in the page's rect. If the page failed to load, or
+    /// crashed, this shows an error page in its place. See [`Self::error_page`].
     pub fn show(self, ui: &mut Ui) -> WebViewResponse {
         let Self {
             id,
@@ -1049,6 +1061,52 @@ mod tests {
             show(ui, "a");
         });
         assert_eq!(harness.log(), ["reload", "script 1 + 1", "place"]);
+    }
+
+    #[test]
+    fn a_page_that_cannot_load_its_new_source_gives_its_place_to_the_error() {
+        let mut harness = Harness::new(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+        harness.log();
+
+        harness.refuse.set(true);
+        for _ in 0..2 {
+            harness.frame(vec![], |ui| {
+                show(ui, "b");
+            });
+        }
+        assert_eq!(harness.log(), ["load https://b.example/", "close"]);
+
+        harness.refuse.set(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "c");
+        });
+        assert_eq!(harness.log(), ["create https://c.example/", "hide"]);
+    }
+
+    #[test]
+    fn a_page_that_cannot_take_its_new_trust_is_closed_until_the_trust_changes() {
+        let mut harness = Harness::new(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+        harness.log();
+
+        harness.refuse.set(true);
+        for _ in 0..2 {
+            harness.frame(vec![], |ui| {
+                show_with_trust(ui, "a", PageTrust::Full);
+            });
+        }
+        assert_eq!(harness.log(), ["trust Full", "close"]);
+
+        harness.refuse.set(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+        assert_eq!(harness.log(), ["create https://a.example/", "hide"]);
     }
 
     #[test]
