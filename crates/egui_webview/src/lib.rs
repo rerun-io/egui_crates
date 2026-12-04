@@ -57,8 +57,8 @@ pub use backend::{Backend, EmbeddedWidget, PageWidget};
 pub use chromium::install as cef_install;
 #[cfg(cef_backend)]
 pub use chromium::{
-    CefError, CefInitOptions, CefInstallError, CefInstallStatus, CefOptions, CefProcess,
-    run_subprocess as run_cef_subprocess, status as cef_status,
+    CefError, CefInitOptions, CefInstallError, CefInstallStatus, CefLogSeverity, CefOptions,
+    CefProcess, run_subprocess as run_cef_subprocess, status as cef_status,
 };
 pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse, uses_cef};

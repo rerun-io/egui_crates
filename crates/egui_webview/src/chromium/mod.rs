@@ -44,7 +44,9 @@ use handlers::MenuItem;
 
 pub use error::{CefError, CefInstallError};
 pub use install::CefInstallStatus;
-pub use runtime::{CefInitOptions, CefProcess, init, run_subprocess, shutdown, status};
+pub use runtime::{
+    CefInitOptions, CefLogSeverity, CefProcess, init, run_subprocess, shutdown, status,
+};
 #[cfg(feature = "cef-download")]
 pub use runtime::{can_install, install};
 
