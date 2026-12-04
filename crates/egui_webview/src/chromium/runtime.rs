@@ -695,8 +695,7 @@ fn temp_cache_dir() -> std::io::Result<TempDir> {
     builder.tempdir()
 }
 
-/// Points CEF at its resources in `cef_dir`, unless they are where CEF looks by itself, as in a
-/// packaged app.
+/// Points CEF at its resources in `cef_dir`.
 fn resource_paths(cef_dir: &Path, exe: &Path, settings: &mut cef::Settings) {
     cfg_select! {
         target_os = "macos" => {
@@ -711,11 +710,10 @@ fn resource_paths(cef_dir: &Path, exe: &Path, settings: &mut cef::Settings) {
             }
         }
         _ => {
-            if exe.parent() != Some(cef_dir) {
-                settings.resources_dir_path = cef_dir.to_string_lossy().as_ref().into();
-                settings.locales_dir_path =
-                    cef_dir.join("locales").to_string_lossy().as_ref().into();
-            }
+            // If CEF is next to the executable, this is where CEF looks by itself.
+            _ = exe;
+            settings.resources_dir_path = cef_dir.to_string_lossy().as_ref().into();
+            settings.locales_dir_path = cef_dir.join("locales").to_string_lossy().as_ref().into();
         }
     }
 }
