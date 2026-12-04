@@ -27,7 +27,7 @@ struct App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ui, |ui| {
-            WebView::new(egui::Id::unique("page"))
+            _ = WebView::new(egui::Id::unique("page"))
                 .url(&self.url)
                 .show(ui);
         });

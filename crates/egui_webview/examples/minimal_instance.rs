@@ -38,7 +38,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some(webview) = &mut self.webview {
-                webview.ui(ui, ui.available_size());
+                _ = webview.ui(ui, ui.available_size());
             } else if let Some(error) = &self.error {
                 ui.colored_label(ui.visuals().error_fg_color, error.to_string());
             } else {
