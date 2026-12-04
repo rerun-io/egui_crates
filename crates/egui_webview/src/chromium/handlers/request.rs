@@ -41,7 +41,6 @@ wrap_request_handler! {
                 code: error_code,
                 name: error_string.map(ToString::to_string).unwrap_or_default(),
             };
-            log::warn!("egui_webview: {error}");
             self.context.send(WebViewEvent::Crashed { error });
         }
     }
