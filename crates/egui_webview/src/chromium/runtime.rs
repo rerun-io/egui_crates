@@ -129,11 +129,11 @@ pub struct CefInitOptions {
     /// depend on how long CEF's build server keeps a build.
     ///
     /// The archive is downloaded from `<download_url>/<archive name>`. The name is the one
-    /// on CEF's build server, such as `cef_binary_158.0.6+…_linux64_minimal.tar.bz2`. You
-    /// find it in the `archive.json` of the CEF that the build downloaded.
+    /// on CEF's build server, such as `cef_binary_158.0.6+…_linux64_minimal.tar.bz2`.
     ///
     /// Copy the file from CEF's build server as it is. Its SHA-1 is checked, so a file that
-    /// was packed again is rejected.
+    /// was packed again is rejected. Also copy `<archive name>.sha1`, which has the SHA-1. A
+    /// build that downloaded CEF knows the SHA-1 already, but a build on Linux doesn't.
     ///
     /// The `CEF_DOWNLOAD_URL` environment variable wins over this, so that whoever runs the
     /// app can still pick a mirror.

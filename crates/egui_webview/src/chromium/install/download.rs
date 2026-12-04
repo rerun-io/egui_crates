@@ -7,10 +7,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::super::error::CefInstallError;
-use super::{ARCHIVE, ARCHIVE_SHA1, CefInstallStatus, versioned_dir};
+use super::{CefInstallStatus, versioned_dir};
 
 /// CEF's build server, which the `cef` crate also downloads from at build time.
 const DOWNLOAD_URL: &str = "https://cef-builds.spotifycdn.com";
+
+/// The archive that the `cef` crate downloaded at build time. Empty if the build had no CEF.
+const BUILD_ARCHIVE: &str = env!("EGUI_WEBVIEW_CEF_ARCHIVE");
+
+/// The SHA-1 of [`BUILD_ARCHIVE`], as CEF's build server published it at build time.
+const BUILD_ARCHIVE_SHA1: &str = env!("EGUI_WEBVIEW_CEF_SHA1");
 
 /// How long the server may take to connect, to answer, and to send the next piece of the
 /// download. Without a limit, a connection that dies silently would leave the install waiting
@@ -97,10 +103,7 @@ fn run(
     ctx: &egui::Context,
 ) -> Result<(), CefInstallError> {
     let cef_dir = cef_dir.ok_or(CefInstallError::NoCefDir)?;
-    if ARCHIVE.is_empty() || ARCHIVE_SHA1.is_empty() {
-        return Err(CefInstallError::UnknownArchive);
-    }
-    // Without a version in its name, the archive isn't one of CEF's.
+    let archive = archive_name().ok_or(CefInstallError::UnknownArchive)?;
     let dest = versioned_dir(cef_dir).ok_or(CefInstallError::UnknownArchive)?;
     // `dest` is `<cef_dir>/<version>/cef_<os>_<arch>`, so it always has a parent.
     let parent = dest.parent().unwrap_or(cef_dir);
@@ -116,11 +119,14 @@ fn run(
         return Ok(());
     }
 
+    let server = Server::new(download_url);
+    let sha1 = archive_sha1(&server, &archive)?;
+
     // Unpack next to the final folder and rename at the end. So a folder with CEF's
     // library in it is always a complete install.
     let partial = dest.with_extension("partial");
     let archive_json = format!(
-        "{{\n  \"type\": \"minimal\",\n  \"name\": \"{ARCHIVE}\",\n  \"sha1\": \"{ARCHIVE_SHA1}\"\n}}"
+        "{{\n  \"type\": \"minimal\",\n  \"name\": \"{archive}\",\n  \"sha1\": \"{sha1}\"\n}}"
     );
     let archive_json_path = partial.join("archive.json");
     // `archive.json` is written last. If it is there, an earlier install got as far as the
@@ -128,7 +134,7 @@ fn run(
     let is_unpacked = std::fs::read_to_string(&archive_json_path).is_ok_and(|json| json == archive_json);
     if !is_unpacked {
         remove_dir(&partial)?;
-        if let Err(err) = download_and_unpack(&partial, download_url, ctx) {
+        if let Err(err) = download_and_unpack(&server, &archive, &sha1, &partial, ctx) {
             // Don't leave up to 1.5 GB of a failed download behind.
             _ = remove_dir(&partial);
             return Err(err);
@@ -158,42 +164,116 @@ fn io_error(action: &'static str, path: &Path, err: std::io::Error) -> CefInstal
     }
 }
 
-/// Downloads the CEF archive and unpacks the files that CEF needs at run time into `dest`.
+/// The name of the CEF archive on CEF's build server for this platform, such as
+/// `cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_linux64_minimal.tar.bz2`.
 ///
-/// The archive is unpacked while it downloads. Its SHA-1 is checked at the end, before
-/// anything uses the files.
+/// `None` on a platform that CEF has no build for.
+fn archive_name() -> Option<String> {
+    let platform: Option<&str> = cfg_select! {
+        all(target_os = "linux", target_arch = "x86_64") => { Some("linux64") }
+        all(target_os = "linux", target_arch = "aarch64") => { Some("linuxarm64") }
+        all(target_os = "linux", target_arch = "arm") => { Some("linuxarm") }
+        all(target_os = "macos", target_arch = "x86_64") => { Some("macosx64") }
+        all(target_os = "macos", target_arch = "aarch64") => { Some("macosarm64") }
+        all(windows, target_arch = "x86_64") => { Some("windows64") }
+        all(windows, target_arch = "aarch64") => { Some("windowsarm64") }
+        all(windows, target_arch = "x86") => { Some("windows32") }
+        _ => { None }
+    };
+    let (build, platform) = (super::cef_build(), platform?);
+    Some(format!("cef_binary_{build}_{platform}_minimal.tar.bz2"))
+}
+
+/// CEF's build server, or the app's mirror of it.
+struct Server {
+    /// The URL that the files' names are appended to, without a trailing `/`.
+    base: String,
+    agent: ureq::Agent,
+}
+
+impl Server {
+    /// `download_url` is [`crate::CefInitOptions::download_url`].
+    fn new(download_url: Option<&str>) -> Self {
+        // The environment variable is from whoever runs the app, so it wins over the app's own
+        // choice.
+        let base = std::env::var("CEF_DOWNLOAD_URL")
+            .ok()
+            .or_else(|| download_url.map(str::to_owned))
+            .unwrap_or_else(|| DOWNLOAD_URL.to_owned());
+        let agent = ureq::Agent::config_builder()
+            // So that whoever runs the server can tell these downloads apart in their logs.
+            .user_agent(concat!("egui_webview/", env!("CARGO_PKG_VERSION")))
+            .timeout_connect(Some(TIMEOUT))
+            .timeout_recv_response(Some(TIMEOUT))
+            // This starts again with every read, so it doesn't limit the whole download.
+            .timeout_per_read(Some(TIMEOUT))
+            .build()
+            .into();
+        Self {
+            base: base.trim_end_matches('/').to_owned(),
+            agent,
+        }
+    }
+
+    /// Requests the file `name`.
+    fn get(&self, name: &str) -> Result<ureq::http::Response<ureq::Body>, CefInstallError> {
+        // A `+` in a URL path is read as a space by some servers.
+        let url = format!("{}/{}", self.base, name.replace('+', "%2B"));
+        self.agent
+            .get(&url)
+            .call()
+            .map_err(|err| self.error(Arc::new(err)))
+    }
+
+    fn error(&self, err: Arc<dyn std::error::Error + Send + Sync>) -> CefInstallError {
+        CefInstallError::Download {
+            base: self.base.clone(),
+            err,
+        }
+    }
+}
+
+/// The SHA-1 of `archive`. A build that downloaded CEF knows it. Otherwise we ask `server`.
+fn archive_sha1(server: &Server, archive: &str) -> Result<String, CefInstallError> {
+    if archive == BUILD_ARCHIVE && !BUILD_ARCHIVE_SHA1.is_empty() {
+        Ok(BUILD_ARCHIVE_SHA1.to_owned())
+    } else {
+        fetch_sha1(server, archive)
+    }
+}
+
+/// Reads the SHA-1 of `archive` from `<archive>.sha1`, which CEF's build server has next to
+/// every archive.
+fn fetch_sha1(server: &Server, archive: &str) -> Result<String, CefInstallError> {
+    let mut body = server.get(&format!("{archive}.sha1"))?.into_body();
+    let text = body
+        .with_config()
+        .limit(1024)
+        .read_to_string()
+        .map_err(|err| server.error(Arc::new(err)))?;
+    let sha1 = text.trim();
+    if sha1.len() == 40 && sha1.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(sha1.to_ascii_lowercase())
+    } else {
+        let err = format!("`{archive}.sha1` has no SHA-1 in it");
+        Err(server.error(Arc::from(Box::<dyn std::error::Error + Send + Sync>::from(err))))
+    }
+}
+
+/// Downloads `archive` from `server`, and unpacks the files that CEF needs at run time into
+/// `dest`.
+///
+/// The archive is unpacked while it downloads. Its SHA-1 is checked against `expected_sha1` at
+/// the end, before anything uses the files.
 fn download_and_unpack(
+    server: &Server,
+    archive: &str,
+    expected_sha1: &str,
     dest: &Path,
-    download_url: Option<&str>,
     ctx: &egui::Context,
 ) -> Result<(), CefInstallError> {
-    // The environment variable is from whoever runs the app, so it wins over the app's own
-    // choice.
-    let base = std::env::var("CEF_DOWNLOAD_URL")
-        .ok()
-        .or_else(|| download_url.map(str::to_owned))
-        .unwrap_or_else(|| DOWNLOAD_URL.to_owned());
-    let base = base.trim_end_matches('/');
-    // A `+` in a URL path is read as a space by some servers.
-    let url = format!("{base}/{}", ARCHIVE.replace('+', "%2B"));
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        // So that whoever runs the server can tell these downloads apart in their logs.
-        .user_agent(concat!("egui_webview/", env!("CARGO_PKG_VERSION")))
-        .timeout_connect(Some(TIMEOUT))
-        .timeout_recv_response(Some(TIMEOUT))
-        // This starts again with every read, so it doesn't limit the whole download.
-        .timeout_per_read(Some(TIMEOUT))
-        .build()
-        .into();
-    let download_error =
-        |err: Arc<dyn std::error::Error + Send + Sync>| CefInstallError::Download {
-            base: base.to_owned(),
-            err,
-        };
-    let response = agent
-        .get(&url)
-        .call()
-        .map_err(|err| download_error(Arc::new(err)))?;
+    let base = server.base.as_str();
+    let response = server.get(archive)?;
     let total = response.body().content_length();
     let mut download = Download {
         body: response.into_body().into_reader(),
@@ -209,7 +289,7 @@ fn download_and_unpack(
     if unpacked.is_ok() {
         // Read what the archive reader left, so that the hash covers the whole file.
         std::io::copy(&mut download, &mut std::io::sink())
-            .map_err(|err| download_error(Arc::new(err)))?;
+            .map_err(|err| server.error(Arc::new(err)))?;
     }
     // A download that was cut off also fails to unpack. Say what really happened.
     if download.ended
@@ -224,11 +304,11 @@ fn download_and_unpack(
     }
     unpacked?;
     let sha1 = download.sha1.digest().to_string();
-    if sha1 != ARCHIVE_SHA1 {
+    if sha1 != expected_sha1 {
         return Err(CefInstallError::WrongSha1 {
             base: base.to_owned(),
             sha1,
-            expected: ARCHIVE_SHA1.to_owned(),
+            expected: expected_sha1.to_owned(),
         });
     }
     Ok(())
@@ -336,6 +416,26 @@ mod tests {
         assert_eq!(path("CMakeLists.txt"), None);
         assert_eq!(path("Release"), None);
         assert_eq!(path("Release/../../evil"), None);
+    }
+
+    #[test]
+    fn archive_name_is_the_one_the_build_downloaded() {
+        if !BUILD_ARCHIVE.is_empty() {
+            assert_eq!(archive_name().as_deref(), Some(BUILD_ARCHIVE));
+        }
+    }
+
+    /// Asks CEF's build server, so it only runs when asked:
+    /// `cargo test -p egui_webview --features cef-download -- --ignored`
+    #[test]
+    #[ignore = "asks CEF's build server"]
+    fn the_servers_sha1_is_the_one_the_build_knew() {
+        let archive = archive_name().expect("no CEF for this platform");
+        let server = Server::new(None);
+        let sha1 = fetch_sha1(&server, &archive).expect("no SHA-1 on the server");
+        if !BUILD_ARCHIVE_SHA1.is_empty() {
+            assert_eq!(sha1, BUILD_ARCHIVE_SHA1);
+        }
     }
 
     /// Downloads a few hundred MB, so it only runs when asked:

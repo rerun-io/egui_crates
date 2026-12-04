@@ -12,16 +12,6 @@ use std::path::{Path, PathBuf};
 use super::error::{CefError, CefInstallError};
 use super::runtime::CefInitOptions;
 
-/// The archive with the CEF build that the `cef` crate's bindings were made for, such as
-/// `cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_linux64_minimal.tar.bz2`.
-///
-/// Empty if the build didn't know the archive.
-const ARCHIVE: &str = env!("EGUI_WEBVIEW_CEF_ARCHIVE");
-
-/// The SHA-1 of [`ARCHIVE`], as CEF's build server published it when this crate was built.
-#[cfg(feature = "cef-download")]
-const ARCHIVE_SHA1: &str = env!("EGUI_WEBVIEW_CEF_SHA1");
-
 /// Whether CEF is on this machine. See [`crate::cef_status`].
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -54,9 +44,18 @@ impl CefInstallStatus {
     }
 }
 
-/// The CEF version in [`ARCHIVE`], such as `158.0.6`.
+/// The CEF build that the `cef` crate's bindings were made for, such as
+/// `158.0.6+g23f1736+chromium-158.0.8127.89`.
+fn cef_build() -> &'static str {
+    std::ffi::CStr::from_bytes_with_nul(cef::sys::CEF_VERSION)
+        .ok()
+        .and_then(|build| build.to_str().ok())
+        .unwrap_or_default()
+}
+
+/// The CEF version of [`cef_build`], such as `158.0.6`.
 fn version() -> Option<&'static str> {
-    let version = ARCHIVE.strip_prefix("cef_binary_")?.split('+').next()?;
+    let version = cef_build().split('+').next()?;
     (!version.is_empty()).then_some(version)
 }
 

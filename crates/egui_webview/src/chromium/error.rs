@@ -129,11 +129,8 @@ pub enum CefInstallError {
     #[error("Set `CefInitOptions::cef_dir` to the folder that CEF should be installed in")]
     NoCefDir,
 
-    /// The build script found no `archive.json` with the name and hash of the CEF archive.
-    #[error(
-        "This build doesn't know which CEF archive to download, because the `cef` crate left \
-         no `archive.json` at build time"
-    )]
+    /// CEF's build server has no CEF for this platform.
+    #[error("There is no CEF to download for this platform")]
     UnknownArchive,
 
     /// The thread that installs CEF couldn't be started.
