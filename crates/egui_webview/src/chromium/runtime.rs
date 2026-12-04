@@ -511,6 +511,14 @@ pub fn install(ctx: &egui::Context) {
     }
 }
 
+/// The size in bytes of the archive that [`install()`] downloads.
+///
+/// Show it before the user agrees to the download.
+#[cfg(feature = "cef-download")]
+pub fn download_size() -> u64 {
+    cef::sys::ARCHIVE_SIZE
+}
+
 /// Why [`install()`] can't install CEF, if it can't.
 #[cfg(feature = "cef-download")]
 pub fn can_install() -> Result<(), CefInstallError> {

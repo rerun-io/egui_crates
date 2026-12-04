@@ -53,13 +53,13 @@ mod web;
 mod webviews;
 
 pub use backend::{Backend, EmbeddedWidget, PageWidget};
-#[cfg(all(feature = "cef-download", cef_backend))]
-pub use chromium::install as cef_install;
 #[cfg(cef_backend)]
 pub use chromium::{
     CefError, CefInitOptions, CefInstallError, CefInstallStatus, CefLogSeverity, CefOptions,
     CefProcess, run_subprocess as run_cef_subprocess, status as cef_status,
 };
+#[cfg(all(feature = "cef-download", cef_backend))]
+pub use chromium::{download_size as cef_download_size, install as cef_install};
 pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse};
 pub use runtime::Runtime;

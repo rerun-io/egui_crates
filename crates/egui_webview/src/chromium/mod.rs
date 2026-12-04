@@ -48,7 +48,7 @@ pub use runtime::{
     CefInitOptions, CefLogSeverity, CefProcess, init, run_subprocess, shutdown, status,
 };
 #[cfg(feature = "cef-download")]
-pub use runtime::{can_install, install};
+pub use runtime::{can_install, download_size, install};
 
 /// How CEF renders a page. Pass it to [`crate::WebViewInstance::new_cef_with_options`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

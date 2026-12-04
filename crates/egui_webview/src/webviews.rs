@@ -751,6 +751,10 @@ fn install_button(ui: &mut Ui, text: &str) {
         feature = "cef-download" => {
             match crate::chromium::can_install() {
                 Ok(()) => {
+                    #[expect(clippy::cast_precision_loss)] // Megabytes for a button text.
+                    let megabytes = crate::cef_download_size() as f64 / 1_000_000.0;
+                    let text = format!("{text} ({megabytes:.0} MB)");
+
                     // The one thing the user can do here, so make it stand out.
                     ui.add_space(8.0);
                     let visuals = ui.visuals();
