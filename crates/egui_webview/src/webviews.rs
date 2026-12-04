@@ -734,6 +734,8 @@ mod tests {
 
         fn set_document_start_script(&mut self, _script: Option<&JavaScript>) {}
 
+        fn apply_style(&mut self, _script: &JavaScript) {}
+
         fn set_trust(&mut self, trust: PageTrust) -> Result<(), Error> {
             self.told(format!("trust {trust:?}"))
         }

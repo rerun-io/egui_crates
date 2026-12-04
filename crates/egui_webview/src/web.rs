@@ -476,6 +476,12 @@ impl Backend for IframeBackend {
         }
     }
 
+    fn apply_style(&mut self, script: &JavaScript) {
+        if self.loaded.get() {
+            run_script(&self.iframe, &script.0).ok();
+        }
+    }
+
     fn set_trust(&mut self, trust: PageTrust) -> Result<(), Error> {
         if self.trust == trust {
             return Ok(());

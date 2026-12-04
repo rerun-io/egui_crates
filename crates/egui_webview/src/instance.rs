@@ -355,17 +355,9 @@ impl WebViewInstance {
             let script = crate::style::script(css.as_ref());
             self.backend
                 .set_document_start_script(css.is_some().then_some(&script));
-            self.apply_style(&script);
+            self.backend.apply_style(&script);
             self.settings.style.script = css.is_some().then_some(script);
             self.settings.style.sheet = css;
-        }
-    }
-
-    /// Runs `script` from [`crate::style::script`] in the current document.
-    fn apply_style(&mut self, script: &JavaScript) {
-        // On the web, the app can't run scripts in a cross-origin page.
-        if let Err(err) = self.backend.evaluate_script(&script.0) {
-            log::debug!("egui_webview: can't style the page: {err}");
         }
     }
 
@@ -613,8 +605,8 @@ impl WebViewInstance {
                 WebViewEvent::Loading { .. } | WebViewEvent::Loaded { .. }
             )
         });
-        if new_document && let Some(script) = self.settings.style.script.clone() {
-            self.apply_style(&script);
+        if new_document && let Some(script) = &self.settings.style.script {
+            self.backend.apply_style(script);
         }
         events
     }

@@ -129,6 +129,15 @@ pub trait Backend: std::fmt::Debug {
     /// The script only needs to run in the main frame.
     fn set_document_start_script(&mut self, script: Option<&JavaScript>);
 
+    /// Runs `script` in the current document, to give it the webview's [`crate::PageStyle`].
+    ///
+    /// Unlike [`Self::evaluate_script`], it reports no failure: the app didn't ask for the
+    /// script, and a page that the app can't run scripts in, such as a cross-origin page on
+    /// the web, keeps its own style. The webview calls this again when the page reports
+    /// [`WebViewEvent::Loading`] or [`WebViewEvent::Loaded`], so a backend can skip a page
+    /// that still loads.
+    fn apply_style(&mut self, script: &JavaScript);
+
     /// Sets how much the app trusts the page. A backend that keeps every page apart from the
     /// app ignores it.
     ///

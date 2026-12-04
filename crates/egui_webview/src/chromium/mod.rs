@@ -255,6 +255,13 @@ impl CefBackend {
             .main_frame()
             .ok_or_else(|| CefError::NoMainFrame.into())
     }
+
+    /// Runs `script` in the main frame.
+    fn run_script(&self, script: &str) -> Result<(), Error> {
+        self.main_frame()?
+            .execute_java_script(Some(&script.into()), None, 0);
+        Ok(())
+    }
 }
 
 /// The half of a CEF page that runs in egui's pass.
@@ -481,9 +488,7 @@ impl Backend for CefBackend {
     }
 
     fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-        self.main_frame()?
-            .execute_java_script(Some(&script.into()), None, 0);
-        Ok(())
+        self.run_script(script)
     }
 
     fn reload(&mut self) -> Result<(), Error> {
@@ -515,6 +520,10 @@ impl Backend for CefBackend {
 
     fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
         self.context.lock_state().document_start_script = script.cloned();
+    }
+
+    fn apply_style(&mut self, script: &JavaScript) {
+        self.run_script(&script.0).ok();
     }
 
     fn set_trust(&mut self, _trust: PageTrust) -> Result<(), Error> {
@@ -619,7 +628,7 @@ impl Backend for CefBackend {
             host.set_focus(1);
         }
         if let Some(script) = crate::backend::focus_script(direction) {
-            self.evaluate_script(&script).ok();
+            self.run_script(&script).ok();
         }
     }
 
