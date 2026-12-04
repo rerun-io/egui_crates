@@ -221,8 +221,7 @@ impl WebViews {
 
         let new_widget = is_new_page.then(|| match &page.instance {
             Ok(instance) => Ok(instance.widget()),
-            // `WebView::show` shows the error in the page's rect.
-            Err(err) => Err(err.to_string()),
+            Err(err) => Err(Arc::clone(err)),
         });
 
         let mut pending_focus_change = None;
@@ -357,7 +356,7 @@ pub struct WebView<'a> {
     source: Option<SourceRef<'a>>,
     style: &'a PageStyle,
     trust: PageTrust,
-    error_page: bool,
+    error_page_on_failure: bool,
     size: Option<Vec2>,
 }
 
@@ -396,7 +395,7 @@ impl<'a> WebView<'a> {
             source: None,
             style: &PageStyle::EngineDefault,
             trust: PageTrust::Isolated,
-            error_page: true,
+            error_page_on_failure: true,
             size: None,
         }
     }
@@ -451,10 +450,10 @@ impl<'a> WebView<'a> {
     /// Whether to show an error page in place of a page that failed to load, or that crashed.
     /// Default: `true`.
     ///
-    /// See [`WebViewInstance::set_error_page`].
+    /// See [`WebViewInstance::set_error_page_on_failure`].
     #[inline]
-    pub fn error_page(mut self, error_page: bool) -> Self {
-        self.error_page = error_page;
+    pub fn error_page_on_failure(mut self, error_page_on_failure: bool) -> Self {
+        self.error_page_on_failure = error_page_on_failure;
         self
     }
 
@@ -471,14 +470,15 @@ impl<'a> WebView<'a> {
     ///
     /// If the page can't be created, or can't take the source or the trust that this asks
     /// for, this shows the error as text in the page's rect. If the page failed to load, or
-    /// crashed, this shows an error page in its place. See [`Self::error_page`].
+    /// crashed, this shows an error page in its place. See
+    /// [`Self::error_page_on_failure`].
     pub fn show(self, ui: &mut Ui) -> WebViewResponse {
         let Self {
             id,
             source: new_source,
             style,
             trust,
-            error_page,
+            error_page_on_failure,
             size,
         } = self;
         let size = size.unwrap_or_else(|| ui.available_size());
@@ -522,12 +522,12 @@ impl<'a> WebView<'a> {
 
         let widget = match page {
             Some(Ok(widget)) => widget,
-            Some(Err(failed)) => return placeholder(ui, id, size, Some(&failed), events),
+            Some(Err(err)) => return placeholder(ui, id, size, Some(&err.to_string()), events),
             // The page doesn't exist yet. `WebViews::update` creates it after this pass.
             None => return placeholder(ui, id, size, None, events),
         };
 
-        if error_page && let Some(shown) = error_page::show(ui, id, size, &status) {
+        if error_page_on_failure && let Some(shown) = error_page::show(ui, id, size, &status) {
             if let Some(recovery) = shown.recovery {
                 mailbox.with_view_state(id, |state| state.push_command(recovery.into()));
             }
@@ -1263,7 +1263,10 @@ mod tests {
         let mut harness = Harness::new(false);
         let mut show = |ui: &mut Ui| {
             let url = example_url("a");
-            WebView::new(id()).url(&url).error_page(false).show(ui);
+            WebView::new(id())
+                .url(&url)
+                .error_page_on_failure(false)
+                .show(ui);
         };
         harness.frame(vec![], &mut show);
         harness.events.borrow_mut().push(load_failed("a"));

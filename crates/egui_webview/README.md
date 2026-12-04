@@ -99,7 +99,7 @@ trunk serve --example minimal_instance
 
 When a page asks for a new window (`window.open`, or a link with `target="_blank"`), the CEF backend opens nothing and sends `WebViewEvent::NewWindowRequested` instead. The app decides what to do with the URL, for example load it with `load_url` or open it in the system browser. On the web, the browser handles new windows itself.
 
-When a page fails to load, or its process crashes, the webview shows what went wrong in the page's rect, with a button that loads the page again. `WebViewResponse::status` says what the page is doing now. To show your own error, turn the error page off with `WebView::error_page(false)` or `WebViewInstance::set_error_page(false)`. Only the CEF backend reports failed loads and crashes.
+When a page fails to load, or its process crashes, the webview shows what went wrong in the page's rect, with a button that loads the page again. `WebViewResponse::status` says what the page is doing now. To show your own error, turn the error page off with `WebView::error_page_on_failure(false)` or `WebViewInstance::set_error_page_on_failure(false)`. Only the CEF backend reports failed loads and crashes.
 
 Every backend gives the page egui's theme as its `prefers-color-scheme`, and updates it when the theme changes.
 So pages that follow the OS theme, such as ones built with Pico CSS or Tailwind's `dark:`, follow the app's theme instead.

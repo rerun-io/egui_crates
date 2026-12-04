@@ -53,8 +53,8 @@ struct Settings {
     /// See [`WebViewInstance::set_trust`].
     trust: PageTrust,
 
-    /// See [`WebViewInstance::set_error_page`].
-    error_page: bool,
+    /// See [`WebViewInstance::set_error_page_on_failure`].
+    error_page_on_failure: bool,
 }
 
 impl Default for Settings {
@@ -63,7 +63,7 @@ impl Default for Settings {
             theme: None,
             style: StyleState::default(),
             trust: PageTrust::default(),
-            error_page: true,
+            error_page_on_failure: true,
         }
     }
 }
@@ -410,8 +410,8 @@ impl WebViewInstance {
     ///
     /// The error page says what went wrong, and has a button that loads the page again. Turn
     /// it off to show your own, from [`WebViewResponse::status`].
-    pub fn set_error_page(&mut self, error_page: bool) {
-        self.settings.error_page = error_page;
+    pub fn set_error_page_on_failure(&mut self, error_page_on_failure: bool) {
+        self.settings.error_page_on_failure = error_page_on_failure;
     }
 
     /// Loads `source`, replacing the current page.
@@ -497,7 +497,7 @@ impl WebViewInstance {
     /// focus enters the page with the user's next Tab or Shift-Tab, which the browser handles.
     ///
     /// If the page failed to load, or crashed, this shows an error page in its place. See
-    /// [`Self::set_error_page`].
+    /// [`Self::set_error_page_on_failure`].
     ///
     /// Only call this in the root viewport. Other viewports aren't supported yet.
     pub fn ui(&mut self, ui: &mut Ui, size: Vec2) -> WebViewResponse {
@@ -510,7 +510,7 @@ impl WebViewInstance {
         }
         let page_focus = self.poll_focus();
 
-        let response = if self.settings.error_page
+        let response = if self.settings.error_page_on_failure
             && let Some(shown) = error_page::show(ui, id, size, &self.status)
         {
             if let Some(recovery) = shown.recovery
