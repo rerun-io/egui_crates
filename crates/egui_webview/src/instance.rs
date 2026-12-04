@@ -33,21 +33,39 @@ pub struct WebViewInstance {
     /// took the focus itself. Cleared when the focus leaves the page or the webview.
     page_focused: bool,
 
-    /// The theme last given to [`Backend::set_theme`], or `None` before the first
-    /// [`Self::place`].
-    theme: Option<Theme>,
-
-    /// See [`Self::set_page_style`].
-    style: StyleState,
-
-    /// See [`Self::set_trust`].
-    trust: PageTrust,
-
     /// See [`Self::status`].
     status: PageStatus,
 
-    /// See [`Self::set_error_page`].
+    /// What the app set for the page.
+    settings: Settings,
+}
+
+/// The settings of a [`WebViewInstance`], and what its page was last given of them.
+#[derive(Debug)]
+struct Settings {
+    /// The theme last given to [`Backend::set_theme`], or `None` before the first
+    /// [`WebViewInstance::place`].
+    theme: Option<Theme>,
+
+    /// See [`WebViewInstance::set_page_style`].
+    style: StyleState,
+
+    /// See [`WebViewInstance::set_trust`].
+    trust: PageTrust,
+
+    /// See [`WebViewInstance::set_error_page`].
     error_page: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: None,
+            style: StyleState::default(),
+            trust: PageTrust::default(),
+            error_page: true,
+        }
+    }
 }
 
 /// The [`PageStyle`] of a page, and what the page was last given of it.
@@ -276,11 +294,8 @@ impl WebViewInstance {
             widget: backend.widget(),
             backend: Box::new(backend),
             page_focused: false,
-            theme: None,
-            style: StyleState::default(),
-            trust: PageTrust::default(),
             status: PageStatus::default(),
-            error_page: true,
+            settings: Settings::default(),
         }
     }
 
@@ -293,15 +308,15 @@ impl WebViewInstance {
     ///
     /// With [`PageStyle::Egui`], [`Self::place`] keeps the page up to date with egui's style.
     pub fn set_page_style(&mut self, ctx: &Context, style: PageStyle) {
-        if self.style.page_style != style {
-            self.style.page_style = style;
+        if self.settings.style.page_style != style {
+            self.settings.style.page_style = style;
             self.update_style_sheet(ctx);
         }
     }
 
     /// See [`Self::set_page_style`].
     pub fn page_style(&self) -> &PageStyle {
-        &self.style.page_style
+        &self.settings.style.page_style
     }
 
     /// Sets how much the app trusts the page. The default is [`PageTrust::Isolated`].
@@ -310,15 +325,15 @@ impl WebViewInstance {
     /// source only with the new trust, create the webview with an empty
     /// [`WebViewSource::Html`], set the trust, and then [`Self::load`] the source.
     pub fn set_trust(&mut self, trust: PageTrust) {
-        if self.trust != trust {
-            self.trust = trust;
+        if self.settings.trust != trust {
+            self.settings.trust = trust;
             self.backend.set_trust(trust);
         }
     }
 
     /// See [`Self::set_trust`].
     pub fn trust(&self) -> PageTrust {
-        self.trust
+        self.settings.trust
     }
 
     fn update_style_sheet(&mut self, ctx: &Context) {
@@ -326,7 +341,7 @@ impl WebViewInstance {
             page_style,
             sheet,
             script: _,
-        } = &self.style;
+        } = &self.settings.style;
         if *page_style == PageStyle::EngineDefault && sheet.is_none() {
             return;
         }
@@ -336,8 +351,8 @@ impl WebViewInstance {
             self.backend
                 .set_document_start_script(css.is_some().then_some(&script));
             self.apply_style(&script);
-            self.style.script = css.is_some().then_some(script);
-            self.style.sheet = css;
+            self.settings.style.script = css.is_some().then_some(script);
+            self.settings.style.sheet = css;
         }
     }
 
@@ -362,9 +377,9 @@ impl WebViewInstance {
     /// egui's current style if the page has [`PageStyle::Egui`].
     pub fn place(&mut self, ctx: &Context, outputs: &[EmbeddedViewOutput]) {
         let theme = ctx.theme();
-        if self.theme != Some(theme) {
+        if self.settings.theme != Some(theme) {
             self.backend.set_theme(theme);
-            self.theme = Some(theme);
+            self.settings.theme = Some(theme);
         }
 
         // egui also reports a view that only touches the clip rect, with nothing to see.
@@ -391,7 +406,7 @@ impl WebViewInstance {
     /// The error page says what went wrong, and has a button that loads the page again. Turn
     /// it off to show your own, from [`WebViewResponse::status`].
     pub fn set_error_page(&mut self, error_page: bool) {
-        self.error_page = error_page;
+        self.settings.error_page = error_page;
     }
 
     /// Loads `source`, replacing the current page.
@@ -481,7 +496,7 @@ impl WebViewInstance {
         }
         let page_focus = self.poll_focus();
 
-        let response = if self.error_page
+        let response = if self.settings.error_page
             && let Some(shown) = error_page::show(ui, id, size, &self.status)
         {
             if let Some(recovery) = shown.recovery {
@@ -580,7 +595,7 @@ impl WebViewInstance {
                 WebViewEvent::Loading { .. } | WebViewEvent::Loaded { .. }
             )
         });
-        if new_document && let Some(script) = self.style.script.clone() {
+        if new_document && let Some(script) = self.settings.style.script.clone() {
             self.apply_style(&script);
         }
         events
