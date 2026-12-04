@@ -239,10 +239,11 @@ impl IframeBackend {
             Closure::<dyn FnMut()>::new(move || {
                 loaded.set(true);
                 for script in pending_scripts.take() {
-                    warn(
-                        "run a script that waited for the page to load",
-                        run_script(&iframe, &script),
-                    );
+                    if let Err(err) = run_script(&iframe, &script) {
+                        events.borrow_mut().push(WebViewEvent::CommandFailed {
+                            error: Arc::new(err),
+                        });
+                    }
                 }
                 if let Some(url) = reported_url(&url(&iframe)) {
                     events.borrow_mut().push(WebViewEvent::Loaded { url });

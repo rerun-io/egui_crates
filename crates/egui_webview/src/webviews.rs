@@ -228,25 +228,20 @@ impl WebViews {
             }
 
             let mut focus_change = None;
+            let mut failed = Vec::new();
             for command in commands {
-                match command {
-                    Command::Load(source) => {
-                        warn(
-                            format_args!("load a page in {id:?}"),
-                            instance.load(&source),
-                        );
+                let result = match command {
+                    Command::Load(source) => instance.load(&source),
+                    Command::EvaluateScript(script) => instance.evaluate_script(&script),
+                    Command::Reload => instance.reload(),
+                    Command::Back => instance.back(),
+                    Command::Forward => instance.forward(),
+                    Command::ChangeFocus(change) => {
+                        focus_change = Some(change);
+                        Ok(())
                     }
-                    Command::EvaluateScript(script) => warn(
-                        format_args!("run a script in {id:?}"),
-                        instance.evaluate_script(&script),
-                    ),
-                    Command::Reload => warn(format_args!("reload {id:?}"), instance.reload()),
-                    Command::Back => warn(format_args!("go back in {id:?}"), instance.back()),
-                    Command::Forward => {
-                        warn(format_args!("go forward in {id:?}"), instance.forward());
-                    }
-                    Command::ChangeFocus(change) => focus_change = Some(change),
-                }
+                };
+                failed.extend(result.err());
             }
 
             // The order matters here. First tell the page what the widget saw in the pass, and
@@ -267,6 +262,10 @@ impl WebViews {
                     page.url = Some(url.clone());
                 }
             }
+            // The widget hears of the commands that failed with the page's other events.
+            events.extend(failed.into_iter().map(|err| WebViewEvent::CommandFailed {
+                error: Arc::new(err),
+            }));
 
             instance.place(ctx, views);
         } else if let Err(err) = &page.instance {
@@ -551,6 +550,9 @@ impl<'a> WebView<'a> {
 /// These work on a page by its id, so you don't need the [`WebViewResponse`] for them.
 ///
 /// They do nothing until [`Self::show`] has run for that id, and after the page is closed.
+///
+/// They run after the pass. If one fails, the page's next [`WebViewResponse::events`] have a
+/// [`WebViewEvent::CommandFailed`].
 impl WebView<'_> {
     /// Keeps the page of `id` for this frame without showing it.
     ///
@@ -655,34 +657,42 @@ mod tests {
 
         /// Whether the page has the keyboard focus.
         focused: Rc<Cell<bool>>,
+
+        /// Makes the page fail at everything it is told to do while it is set.
+        refuse: Rc<Cell<bool>>,
+    }
+
+    impl FakeBackend {
+        /// Writes down `what` the page was told to do, and does it unless it refuses.
+        fn told(&self, what: String) -> Result<(), Error> {
+            self.log.borrow_mut().push(what);
+            if self.refuse.get() {
+                Err(Error::Unsupported)
+            } else {
+                Ok(())
+            }
+        }
     }
 
     impl Backend for FakeBackend {
         fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-            self.log
-                .borrow_mut()
-                .push(format!("load {}", describe(source)));
-            Ok(())
+            self.told(format!("load {}", describe(source)))
         }
 
         fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-            self.log.borrow_mut().push(format!("script {script}"));
-            Ok(())
+            self.told(format!("script {script}"))
         }
 
         fn reload(&mut self) -> Result<(), Error> {
-            self.log.borrow_mut().push("reload".to_owned());
-            Ok(())
+            self.told("reload".to_owned())
         }
 
         fn back(&mut self) -> Result<(), Error> {
-            self.log.borrow_mut().push("back".to_owned());
-            Ok(())
+            self.told("back".to_owned())
         }
 
         fn forward(&mut self) -> Result<(), Error> {
-            self.log.borrow_mut().push("forward".to_owned());
-            Ok(())
+            self.told("forward".to_owned())
         }
 
         fn can_go_back(&self) -> bool {
@@ -717,8 +727,7 @@ mod tests {
         fn set_document_start_script(&mut self, _script: Option<&JavaScript>) {}
 
         fn set_trust(&mut self, trust: PageTrust) -> Result<(), Error> {
-            self.log.borrow_mut().push(format!("trust {trust:?}"));
-            Ok(())
+            self.told(format!("trust {trust:?}"))
         }
 
         fn has_focus(&self) -> bool {
@@ -751,6 +760,9 @@ mod tests {
 
         /// Whether the page has the keyboard focus.
         focused: Rc<Cell<bool>>,
+
+        /// Makes the page fail at everything it is told to do while it is set.
+        refuse: Rc<Cell<bool>>,
     }
 
     impl Harness {
@@ -761,9 +773,11 @@ mod tests {
             let events = Rc::<RefCell<Vec<WebViewEvent>>>::default();
             let fail = Rc::new(Cell::new(fail));
             let focused = Rc::<Cell<bool>>::default();
+            let refuse = Rc::<Cell<bool>>::default();
             let create: Create = {
                 let (log, events) = (Rc::clone(&log), Rc::clone(&events));
                 let (fail, focused) = (Rc::clone(&fail), Rc::clone(&focused));
+                let refuse = Rc::clone(&refuse);
                 Box::new(move |_ctx, id, source| {
                     log.borrow_mut()
                         .push(format!("create {}", describe(source)));
@@ -774,6 +788,7 @@ mod tests {
                         log: Rc::clone(&log),
                         events: Rc::clone(&events),
                         focused: Rc::clone(&focused),
+                        refuse: Rc::clone(&refuse),
                     };
                     Ok(WebViewInstance::with_backend(id, backend))
                 })
@@ -786,6 +801,7 @@ mod tests {
                 events,
                 fail,
                 focused,
+                refuse,
             }
         }
 
@@ -918,6 +934,7 @@ mod tests {
                     log: Rc::clone(&log),
                     events: Rc::clone(&events),
                     focused: Rc::default(),
+                    refuse: Rc::default(),
                 };
                 Ok(WebViewInstance::with_backend(id, backend))
             })
@@ -1035,6 +1052,23 @@ mod tests {
     }
 
     #[test]
+    fn a_command_that_fails_is_sent_as_an_event() {
+        let mut harness = Harness::new(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+
+        harness.refuse.set(true);
+        harness.frame(vec![], |ui| {
+            WebView::reload(ui.ctx(), id());
+            show(ui, "a");
+        });
+        let mut events = Vec::new();
+        harness.frame(vec![], |ui| events = show(ui, "a").events);
+        assert!(matches!(&events[..], [WebViewEvent::CommandFailed { .. }]));
+    }
+
+    #[test]
     fn a_command_for_a_page_that_is_not_shown_does_nothing() {
         let mut harness = Harness::new(false);
         harness.frame(vec![], |ui| WebView::reload(ui.ctx(), id()));
@@ -1106,8 +1140,8 @@ mod tests {
         for _ in 0..2 {
             harness.frame(vec![], |ui| seen.push(show(ui, "a").events));
         }
-        assert_eq!(seen[0], []);
-        assert_eq!(seen[1], [WebViewEvent::Message("hi".to_owned())]);
+        assert!(seen[0].is_empty());
+        assert!(matches!(&seen[1][..], [WebViewEvent::Message(text)] if text == "hi"));
     }
 
     #[test]
@@ -1190,21 +1224,26 @@ mod tests {
         let ctx = Context::default();
         let log = Log::default();
         let events = Rc::<RefCell<Vec<WebViewEvent>>>::default();
+        let refuse = Rc::<Cell<bool>>::default();
         let backend = FakeBackend {
             log: Rc::clone(&log),
             events: Rc::clone(&events),
             focused: Rc::default(),
+            refuse: Rc::clone(&refuse),
         };
         let mut webview = WebViewInstance::with_backend(id(), backend);
+        // Runs a pass, and returns the events of the page.
         let mut pass = |events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 events,
                 ..Default::default()
             };
+            let mut page_events = Vec::new();
             let mut output = ctx.run_ui(input, |ui| {
-                webview.ui(ui, vec2(100.0, 100.0));
+                page_events = webview.ui(ui, vec2(100.0, 100.0)).events;
             });
             output.textures_delta.clear();
+            page_events
         };
 
         events.borrow_mut().push(WebViewEvent::Crashed {
@@ -1216,8 +1255,16 @@ mod tests {
         });
         pass(vec![]);
         pass(vec![tab()]);
-        pass(vec![key(egui::Key::Enter)]);
+        assert!(pass(vec![key(egui::Key::Enter)]).is_empty());
         assert_eq!(*log.borrow(), ["reload"]);
+
+        // The page hears of a reload that fails.
+        refuse.set(true);
+        let page_events = pass(vec![key(egui::Key::Enter)]);
+        assert!(matches!(
+            &page_events[..],
+            [WebViewEvent::CommandFailed { .. }]
+        ));
     }
 
     #[test]

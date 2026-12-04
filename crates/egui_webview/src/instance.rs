@@ -8,7 +8,7 @@ use egui::{
 use crate::error_page::{self, Recovery};
 use crate::{
     Backend, Css, Error, JavaScript, PageStatus, PageStyle, PageTrust, PageWidget, Url,
-    WebViewEvent, WebViewSource, warn,
+    WebViewEvent, WebViewSource,
 };
 
 /// A web page shown as an egui widget.
@@ -503,7 +503,7 @@ impl WebViewInstance {
     pub fn ui(&mut self, ui: &mut Ui, size: Vec2) -> WebViewResponse {
         let id = self.id;
         // Take the events first, so that this pass shows the page's current status.
-        let events = self.take_events();
+        let mut events = self.take_events();
 
         if ui.memory(|mem| !mem.has_focus(id)) {
             self.blur();
@@ -513,8 +513,12 @@ impl WebViewInstance {
         let response = if self.settings.error_page
             && let Some(shown) = error_page::show(ui, id, size, &self.status)
         {
-            if let Some(recovery) = shown.recovery {
-                self.recover(recovery);
+            if let Some(recovery) = shown.recovery
+                && let Err(err) = self.recover(recovery)
+            {
+                events.push(WebViewEvent::CommandFailed {
+                    error: Arc::new(err),
+                });
             }
             shown.response
         } else {
@@ -532,10 +536,10 @@ impl WebViewInstance {
     }
 
     /// Does what the user asked for in the error page.
-    fn recover(&mut self, recovery: Recovery) {
+    fn recover(&mut self, recovery: Recovery) -> Result<(), Error> {
         match recovery {
-            Recovery::Load(url) => warn("load the page again", self.load_url(url)),
-            Recovery::Reload => warn("reload the page", self.reload()),
+            Recovery::Load(url) => self.load_url(url),
+            Recovery::Reload => self.reload(),
         }
     }
 
