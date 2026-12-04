@@ -10,7 +10,7 @@ After the pass, it places the page from eframe's output hook:
 ```rust,ignore
 impl eframe::App for MyApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        _ = self.webview.ui(ui, ui.available_size());
+        self.webview.ui(ui, ui.available_size());
     }
 
     fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {

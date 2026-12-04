@@ -199,7 +199,7 @@ impl eframe::App for App {
         };
 
         egui::CentralPanel::default().show(ui, |ui| {
-            _ = webview.ui(ui, egui::vec2(ui.available_width(), height));
+            webview.ui(ui, egui::vec2(ui.available_width(), height));
         });
 
         if *still {
