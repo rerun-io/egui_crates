@@ -35,7 +35,7 @@ type Create = Box<dyn FnMut(&Context, Id, &WebViewSource) -> Result<WebViewInsta
 ///
 /// impl eframe::App for MyApp {
 ///     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-///         _ = egui_webview::WebView::new(egui::Id::unique("docs"))
+///         egui_webview::WebView::new(egui::Id::unique("docs"))
 ///             .url(&self.docs_url)
 ///             .show(ui);
 ///     }
@@ -692,7 +692,7 @@ fn missing_cef_ui(ui: &mut Ui, rect: egui::Rect) {
 /// // In `eframe::App::ui`:
 /// match &mut self.webview {
 ///     Some(webview) => {
-///         _ = webview.ui(ui, ui.available_size());
+///         webview.ui(ui, ui.available_size());
 ///     }
 ///     None => {
 ///         egui_webview::cef_install_ui(ui);
@@ -961,24 +961,19 @@ mod tests {
         }
     }
 
-    /// Shows the page at `https://{name}.example/`.
-    fn show(ui: &mut Ui, name: &str) {
-        show_with_trust(ui, name, PageTrust::default());
-    }
-
-    /// Shows the page at `https://{name}.example/`, with `trust`.
-    fn show_with_trust(ui: &mut Ui, name: &str, trust: PageTrust) {
-        _ = show_response(ui, name, trust);
-    }
-
     /// `https://{name}.example/`.
     fn example_url(name: &str) -> Url {
         let url = format!("https://{name}.example/");
         Url::parse(&url).unwrap_or_else(|err| panic!("Invalid URL {url:?}: {err}"))
     }
 
-    /// Shows the page at `https://{name}.example/`, with `trust`, and returns the response.
-    fn show_response(ui: &mut Ui, name: &str, trust: PageTrust) -> WebViewResponse {
+    /// Shows the page at `https://{name}.example/`.
+    fn show(ui: &mut Ui, name: &str) -> WebViewResponse {
+        show_with_trust(ui, name, PageTrust::default())
+    }
+
+    /// Shows the page at `https://{name}.example/`, with `trust`.
+    fn show_with_trust(ui: &mut Ui, name: &str, trust: PageTrust) -> WebViewResponse {
         let url = example_url(name);
         WebView::new(id())
             .url(&url)
@@ -1246,9 +1241,7 @@ mod tests {
         let mut seen = Vec::new();
         // This frame's `update` picks the event up, so the frame after it shows it.
         for _ in 0..2 {
-            harness.frame(vec![], |ui| {
-                seen.push(show_response(ui, "a", PageTrust::default()).events);
-            });
+            harness.frame(vec![], |ui| seen.push(show(ui, "a").events));
         }
         assert_eq!(seen[0], []);
         assert_eq!(seen[1], [WebViewEvent::Message("hi".to_owned())]);
@@ -1316,7 +1309,7 @@ mod tests {
         let failed = Cell::new(false);
         for _ in 0..2 {
             harness.frame(vec![], |ui| {
-                let response = show_response(ui, "a", PageTrust::default());
+                let response = show(ui, "a");
                 failed.set(matches!(
                     response.error.as_deref(),
                     Some(Error::Unsupported)
