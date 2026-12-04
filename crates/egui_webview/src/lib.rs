@@ -42,6 +42,7 @@ mod code;
 mod instance;
 mod mailbox;
 mod page_error;
+mod page_status;
 mod runtime;
 mod style;
 mod trust;
@@ -58,6 +59,7 @@ pub use chromium::{
 pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse};
 pub use page_error::{PageCrashError, PageCrashKind, PageLoadError};
+pub use page_status::PageStatus;
 pub use runtime::Runtime;
 pub use style::PageStyle;
 pub use trust::PageTrust;

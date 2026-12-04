@@ -8,8 +8,8 @@ use egui::{Context, EmbeddedViewOutput, Id, Sense, Ui, Vec2, ViewportId};
 use crate::instance::show_widget;
 use crate::mailbox::{Command, Mailbox};
 use crate::{
-    Error, PageStyle, PageTrust, PageWidget, Url, WebViewEvent, WebViewInstance, WebViewResponse,
-    WebViewSource, warn,
+    Error, PageStatus, PageStyle, PageTrust, PageWidget, Url, WebViewEvent, WebViewInstance,
+    WebViewResponse, WebViewSource, warn,
 };
 
 type Create = Box<dyn FnMut(&Context, Id, &WebViewSource) -> Result<WebViewInstance, Error>>;
@@ -284,6 +284,11 @@ impl WebViews {
             }
             state.set_pending_focus_change(ctx, pending_focus_change);
             state.extend_events(ctx, events);
+            if let Ok(instance) = &page.instance
+                && state.status != *instance.status()
+            {
+                state.status = instance.status().clone();
+            }
         });
     }
 }
@@ -466,7 +471,7 @@ impl<'a> WebView<'a> {
             return placeholder(ui, id, size, Some(text), Vec::new());
         }
 
-        let (page, events, pending_focus_change) = mailbox.with(|inner| {
+        let (page, events, status, pending_focus_change) = mailbox.with(|inner| {
             let fallback = inner.fallback.clone();
             let state = inner.webviews.entry(id).or_default();
 
@@ -485,6 +490,7 @@ impl<'a> WebView<'a> {
             (
                 state.ui.widget.clone().or_else(|| fallback.map(Ok)),
                 std::mem::take(&mut state.events),
+                state.status.clone(),
                 state.ui.pending_focus_change.take(),
             )
         });
@@ -508,6 +514,7 @@ impl<'a> WebView<'a> {
 
         WebViewResponse {
             events,
+            status,
             response: shown.response,
         }
     }
@@ -591,7 +598,11 @@ fn placeholder(
             ui.visuals().error_fg_color,
         );
     }
-    WebViewResponse { events, response }
+    WebViewResponse {
+        events,
+        status: PageStatus::default(),
+        response,
+    }
 }
 
 #[cfg(test)]
@@ -602,7 +613,7 @@ mod tests {
     use egui::{FocusDirection, vec2};
 
     use super::*;
-    use crate::{Backend, EmbeddedWidget, JavaScript};
+    use crate::{Backend, EmbeddedWidget, JavaScript, PageLoadError};
 
     type Log = Rc<RefCell<Vec<String>>>;
 
@@ -1047,6 +1058,32 @@ mod tests {
         }
         assert_eq!(seen[0], []);
         assert_eq!(seen[1], [WebViewEvent::Message("hi".to_owned())]);
+    }
+
+    #[test]
+    fn the_status_follows_the_loads_of_the_page() {
+        let mut harness = Harness::new(false);
+        let mut status = PageStatus::default();
+        harness.frame(vec![], |ui| status = show(ui, "a").status);
+        assert_eq!(status, PageStatus::Starting);
+
+        let error = PageLoadError {
+            code: -105,
+            name: "ERR_NAME_NOT_RESOLVED".to_owned(),
+        };
+        harness.events.borrow_mut().extend([
+            WebViewEvent::LoadFailed {
+                url: example_url("a"),
+                error: error.clone(),
+            },
+            // Not a load, so the status stays.
+            WebViewEvent::Message("hi".to_owned()),
+        ]);
+        for _ in 0..2 {
+            harness.frame(vec![], |ui| status = show(ui, "a").status);
+        }
+        let url = example_url("a");
+        assert_eq!(status, PageStatus::LoadFailed { url, error });
     }
 
     #[test]

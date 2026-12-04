@@ -6,8 +6,8 @@ use egui::{
 };
 
 use crate::{
-    Backend, Css, Error, JavaScript, PageStyle, PageTrust, PageWidget, Url, WebViewEvent,
-    WebViewSource,
+    Backend, Css, Error, JavaScript, PageStatus, PageStyle, PageTrust, PageWidget, Url,
+    WebViewEvent, WebViewSource,
 };
 
 /// A web page shown as an egui widget.
@@ -41,6 +41,9 @@ pub struct WebViewInstance {
 
     /// See [`Self::set_trust`].
     trust: PageTrust,
+
+    /// See [`Self::status`].
+    status: PageStatus,
 }
 
 /// The [`PageStyle`] of a page, and what the page was last given of it.
@@ -105,6 +108,9 @@ pub(crate) struct Shown {
 pub struct WebViewResponse {
     /// The events from the page since the previous call.
     pub events: Vec<WebViewEvent>,
+
+    /// What the page is doing now, after [`Self::events`].
+    pub status: PageStatus,
 
     /// The response for the page's rect. [`Response::has_focus`] is `true` while the page has
     /// the keyboard focus.
@@ -269,6 +275,7 @@ impl WebViewInstance {
             theme: None,
             style: StyleState::default(),
             trust: PageTrust::default(),
+            status: PageStatus::default(),
         }
     }
 
@@ -368,6 +375,11 @@ impl WebViewInstance {
         self.id
     }
 
+    /// What the page is doing now, as of the latest [`Self::ui`].
+    pub fn status(&self) -> &PageStatus {
+        &self.status
+    }
+
     /// Loads `source`, replacing the current page.
     ///
     /// # Errors
@@ -457,6 +469,7 @@ impl WebViewInstance {
         let events = self.take_events();
         WebViewResponse {
             events,
+            status: self.status.clone(),
             response: shown.response,
         }
     }
@@ -520,6 +533,9 @@ impl WebViewInstance {
     /// The events from the page since the last call, oldest first.
     pub(crate) fn take_events(&mut self) -> Vec<WebViewEvent> {
         let events = self.backend.take_events();
+        for event in &events {
+            self.status.update(event);
+        }
         // A backend that ignores `Backend::set_document_start_script` gets the style here, and
         // so does a document that started to load before the backend had the script.
         let new_document = events.iter().any(|event| {
