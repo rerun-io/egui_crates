@@ -444,7 +444,7 @@ pub fn install(ctx: &egui::Context) {
     install::install(ctx, cef_dir, download_url);
 }
 
-/// Whether [`install`] has a folder to install CEF in: the [`Runtime`] has a
+/// Whether [`install()`] has a folder to install CEF in: the [`Runtime`] has a
 /// [`CefInitOptions::cef_dir`].
 #[cfg(feature = "cef-download")]
 pub fn can_install() -> bool {
