@@ -1,10 +1,8 @@
-//! Sets the cfg aliases, tells the crate which CEF archive the build used, and writes the stubs
-//! that load CEF at run time on Linux and Windows.
+//! Sets the cfg aliases, and tells the crate which CEF archive the build used.
 //!
 //! The crate downloads that archive again when the app installs CEF at run time.
 
 use std::env;
-use std::fmt::Write as _;
 use std::path::Path;
 
 fn main() {
@@ -23,23 +21,13 @@ fn main() {
     let is_wasm = env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "wasm32");
     // docs.rs builds with `cef/dox`, which builds nothing.
     let is_docs_rs = env::var_os("DOCS_RS").is_some();
-    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    // Where we load the CEF library ourselves, through stubs. On macOS, the `cef` crate loads
-    // the framework.
-    let has_stubs = target_os == "linux" || target_os == "windows";
     if !has_cef || is_wasm {
         return;
     }
     if is_docs_rs {
-        // There is no CEF to read the function names from, and nothing is linked.
+        // There is no CEF, so no archive to tell the crate about.
         println!("cargo::rustc-env=EGUI_WEBVIEW_CEF_ARCHIVE=");
         println!("cargo::rustc-env=EGUI_WEBVIEW_CEF_SHA1=");
-        if has_stubs {
-            write_out_file(
-                "cef_stubs.rs",
-                "pub const NAMES: [&std::ffi::CStr; 0] = [];\n",
-            );
-        }
         return;
     }
 
@@ -50,11 +38,7 @@ fn main() {
         println!("cargo::error=`cef-dll-sys` didn't report where it put CEF");
         return;
     };
-    let cef_dir = Path::new(&cef_dir);
-    export_archive(cef_dir);
-    if has_stubs {
-        write_stubs(cef_dir);
-    }
+    export_archive(Path::new(&cef_dir));
 }
 
 /// Tells the crate which CEF archive `cef-dll-sys` downloaded, and its SHA-1. The app downloads
@@ -75,152 +59,4 @@ fn export_archive(cef_dir: &Path) {
     let (name, sha1) = (string("name"), string("sha1"));
     println!("cargo::rustc-env=EGUI_WEBVIEW_CEF_ARCHIVE={name}");
     println!("cargo::rustc-env=EGUI_WEBVIEW_CEF_SHA1={sha1}");
-}
-
-/// Writes `contents` to `name` in the build's output directory.
-fn write_out_file(name: &str, contents: &str) {
-    let Some(out_dir) = env::var_os("OUT_DIR") else {
-        return;
-    };
-    let path = Path::new(&out_dir).join(name);
-    if let Err(err) = std::fs::write(&path, contents) {
-        println!("cargo::error=failed to write {}: {err}", path.display());
-    }
-}
-
-// TODO(tauri-apps/cef-rs#528): remove the stubs once that PR has landed. See
-// `src/chromium/loader.rs`.
-//
-/// Writes `cef_stubs.rs`, which `src/chromium/loader.rs` includes. It defines every function
-/// that the CEF library exports as a stub that jumps to the real function.
-///
-/// `cef-dll-sys` links `libcef.so` or `libcef.dll`, so a binary would need the library just to
-/// start. With the stubs in the binary, nothing refers to the library anymore, and the linker
-/// leaves it out. We load it when the first webview needs it.
-///
-/// On Windows, the linker only takes a function from CEF's import library `libcef.lib` if no
-/// object file defines it. Our stubs define all of them, so `libcef.dll` isn't imported.
-fn write_stubs(cef_dir: &Path) {
-    // CEF's headers declare the exported functions.
-    let include = cef_dir.join("include");
-    println!("cargo::rerun-if-changed={}", include.display());
-    let mut names = Vec::new();
-    if let Err(err) = exported_functions(&include, &mut names) {
-        println!(
-            "cargo::error=failed to read the CEF headers in {}: {err}",
-            include.display()
-        );
-        return;
-    }
-    names.sort();
-    names.dedup();
-    if names.is_empty() {
-        println!(
-            "cargo::error=found no exported functions in the CEF headers in {}",
-            include.display()
-        );
-        return;
-    }
-
-    let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
-    let os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    let is_windows = os == "windows";
-    let mut source = String::new();
-    _ = writeln!(
-        source,
-        "pub const NAMES: [&std::ffi::CStr; {}] = [",
-        names.len()
-    );
-    for name in &names {
-        _ = writeln!(source, "    c\"{name}\",");
-    }
-    _ = writeln!(source, "];\n");
-    _ = writeln!(source, "std::arch::global_asm!(");
-    if is_windows {
-        // COFF has no `.pushsection`. We switch back to `.text` at the end.
-        _ = writeln!(
-            source,
-            "    \".section .text$egui_webview_cef_stubs,\\\"xr\\\"\","
-        );
-    } else {
-        _ = writeln!(
-            source,
-            "    \".pushsection .text.egui_webview_cef_stubs,\\\"ax\\\",@progbits\","
-        );
-    }
-    // An ARM64 instruction must start at a multiple of 4 bytes. A new section doesn't promise
-    // that on its own.
-    _ = writeln!(source, "    \".p2align 2\",");
-    // `loader.rs` refers to this symbol, so that the linker takes the stubs with the loader.
-    for symbol in std::iter::once("egui_webview_cef_stubs").chain(names.iter().map(String::as_str))
-    {
-        _ = writeln!(source, "    \".globl {symbol}\",");
-        if !is_windows {
-            // Hidden, so that the binary doesn't export the stubs. `libcef.so` calls some of
-            // its own exports by name, and would otherwise end up in our stubs. An executable
-            // on Windows exports nothing that it doesn't ask for.
-            _ = writeln!(source, "    \".hidden {symbol}\",");
-            _ = writeln!(source, "    \".type {symbol},@function\",");
-        }
-        _ = writeln!(source, "    \"{symbol}:\",");
-        if symbol == "egui_webview_cef_stubs" {
-            continue;
-        }
-        let offset = 8 * names.iter().position(|name| name == symbol).unwrap_or(0);
-        match arch.as_str() {
-            "x86_64" => {
-                _ = writeln!(
-                    source,
-                    "    \"jmp qword ptr [rip + {{slots}} + {offset}]\","
-                );
-            }
-            "aarch64" => {
-                // x16 is the register that the ABI sets aside for stubs like this one.
-                _ = writeln!(source, "    \"adrp x16, {{slots}}\",");
-                _ = writeln!(source, "    \"add x16, x16, :lo12:{{slots}}\",");
-                _ = writeln!(source, "    \"ldr x16, [x16, #{offset}]\",");
-                _ = writeln!(source, "    \"br x16\",");
-            }
-            _ => {
-                println!("cargo::error=the `cef` feature doesn't support `{arch}` on {os}");
-                return;
-            }
-        }
-    }
-    if is_windows {
-        _ = writeln!(source, "    \".text\",");
-    } else {
-        _ = writeln!(source, "    \".popsection\",");
-    }
-    _ = writeln!(source, "    slots = sym super::SLOTS,");
-    _ = writeln!(source, ");");
-
-    write_out_file("cef_stubs.rs", &source);
-}
-
-/// Collects the names of the functions that the headers in `dir` declare with `CEF_EXPORT`.
-fn exported_functions(dir: &Path, names: &mut Vec<String>) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            exported_functions(&path, names)?;
-        } else if path.extension().is_some_and(|extension| extension == "h") {
-            let header = String::from_utf8_lossy(&std::fs::read(&path)?).into_owned();
-            // A declaration looks like `CEF_EXPORT int cef_initialize(…);`. The return type
-            // can be several words, and the name can be on the next line.
-            for declaration in header.split("CEF_EXPORT").skip(1) {
-                let before_arguments = declaration.split(['(', ';', '{', '#']).next();
-                let name = before_arguments.and_then(|text| text.split_whitespace().last());
-                if let Some(name) = name.map(|name| name.trim_start_matches('*'))
-                    && name.starts_with("cef_")
-                    && name
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-                {
-                    names.push(name.to_owned());
-                }
-            }
-        }
-    }
-    Ok(())
 }

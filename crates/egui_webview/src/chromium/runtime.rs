@@ -302,36 +302,15 @@ fn load_library(options: &CefInitOptions) -> Result<&'static Path, CefError> {
     }
     let exe = current_exe()?;
     let dir = install::find(options, &exe)?;
-    cfg_select! {
-        target_os = "macos" => { load_framework(&dir)?; }
-        _ => { super::loader::load(&dir)?; }
-    }
-    // A CEF that doesn't know the API version of these bindings answers with a null pointer.
-    // It is older than the CEF this app was built for, and calling into it would crash.
-    if cef::api_hash(sys::CEF_API_VERSION_LAST, 0).is_null() {
-        return Err(CefError::WrongVersion { dir });
-    }
-    Ok(CEF_DIR.get_or_init(|| dir))
-}
-
-/// Loads the CEF framework on macOS from `dir`.
-#[cfg(target_os = "macos")]
-fn load_framework(dir: &Path) -> Result<(), CefError> {
-    use std::os::unix::ffi::OsStrExt as _;
-
-    let path = dir.join(install::LIBRARY);
-    // A path with a NUL byte names no file.
-    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
-        .map_err(|_err| CefError::LoadFramework { path: path.clone() })?;
-    // SAFETY: `path` is a NUL-terminated C string that lives until after `cef::load_library`
-    // returns.
+    // SAFETY: loading a library runs its start-up code. We trust the CEF that the app points us
+    // at as much as one linked at build time.
     #[expect(unsafe_code)]
-    let name = unsafe { &*c_path.as_ptr() };
-    if cef::load_library(Some(name)) == 1 {
-        Ok(())
-    } else {
-        Err(CefError::LoadFramework { path })
-    }
+    let loaded = unsafe { sys::load_library(&dir.join(sys::LIBRARY_PATH)) };
+    loaded.map_err(|err| CefError::LoadLibrary(Arc::new(err)))?;
+    // `load_library` checked that this is the CEF the bindings were made for, so it knows
+    // their API version.
+    _ = cef::api_hash(sys::CEF_API_VERSION_LAST, 0);
+    Ok(CEF_DIR.get_or_init(|| dir))
 }
 
 /// Initializes CEF once per process, and has `ctx` run CEF's message loop work at the start of

@@ -43,7 +43,7 @@ pub enum CefError {
     /// is installed. As a `CefError`, it only shows up in the log.
     #[error(
         "CEF isn't installed. Looked for `{}` in: {}",
-        super::install::LIBRARY,
+        cef::sys::LIBRARY_PATH,
         display_paths(searched)
     )]
     NotFound {
@@ -51,44 +51,10 @@ pub enum CefError {
         searched: Vec<PathBuf>,
     },
 
-    /// The CEF framework is there, but can't be loaded.
-    ///
-    /// CEF doesn't say why. The usual reason is the one in the message: the downloaded
-    /// framework isn't signed by the app's team.
-    #[cfg(target_os = "macos")]
-    #[error(
-        "Failed to load the CEF framework from `{}`. An app with the hardened runtime needs \
-         the `com.apple.security.cs.disable-library-validation` entitlement to load a CEF that \
-         it downloaded",
-        path.display()
-    )]
-    LoadFramework {
-        /// The path of the framework's library.
-        path: PathBuf,
-    },
-
-    /// The CEF library is there, but can't be loaded.
-    #[cfg(any(target_os = "linux", windows))]
-    #[error("Failed to load the CEF library `{}`: {err}", path.display())]
-    LoadLibrary {
-        /// The path of the library.
-        path: PathBuf,
-
-        /// Why the system didn't load it.
-        err: Arc<libloading::Error>,
-    },
-
-    /// The CEF that was found is older than the one this app was built for. Calling into it
-    /// would crash.
-    #[error(
-        "The CEF in `{}` is older than the one this app was built for. Remove it, so that the \
-         right one can be installed",
-        dir.display()
-    )]
-    WrongVersion {
-        /// The folder with CEF's files.
-        dir: PathBuf,
-    },
+    /// The CEF library is there, but can't be loaded, or is another version of CEF than the
+    /// one this app was built for.
+    #[error("{}{}", .0, load_hint(.0))]
+    LoadLibrary(Arc<cef::sys::LoadError>),
 
     /// [`crate::CefInitOptions::sandbox`] is set without the `cef-sandbox` feature.
     #[error("CEF: `CefInitOptions::sandbox` needs the `cef-sandbox` feature")]
@@ -258,6 +224,24 @@ fn display_paths(paths: &[PathBuf]) -> String {
         .map(|path| path.display().to_string())
         .collect();
     paths.join(", ")
+}
+
+/// What to do about a CEF that can't be loaded.
+fn load_hint(err: &cef::sys::LoadError) -> &'static str {
+    match err {
+        cef::sys::LoadError::Version { .. } => {
+            ". Remove it, so that the right one can be installed"
+        }
+        // CEF doesn't say why it can't load the framework. The usual reason is that the
+        // downloaded framework isn't signed by the app's team.
+        #[cfg(target_os = "macos")]
+        cef::sys::LoadError::Library { .. } => {
+            ". An app with the hardened runtime needs the \
+             `com.apple.security.cs.disable-library-validation` entitlement to load a CEF that \
+             it downloaded"
+        }
+        _ => "",
+    }
 }
 
 /// What to check when CEF fails to initialize with a cache directory.

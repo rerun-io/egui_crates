@@ -55,7 +55,6 @@ image = { version = "0.25.10", default-features = false, features = ["gif"] }
 insta = "1.49"
 itertools = "0.15.0"
 js-sys = "0.3.107"
-libloading = "0.9.0"
 log = { version = "0.4.35", features = ["std"] }
 parking_lot = "0.12.5" # 0.13 would duplicate the 0.12 that eframe, arboard, and others pull in. Bump once they move.
 profiling = { version = "1.0.18", default-features = false }
@@ -99,6 +98,10 @@ opt-level = 2
 
 
 [patch.crates-io]
+# TODO(tauri-apps/cef-rs#532): remove this patch once that PR is in a release of `cef`.
+cef = { git = "https://github.com/rerun-io/re_cef.git", branch = "emilk/load-library" }
+cef-dll-sys = { git = "https://github.com/rerun-io/re_cef.git", branch = "emilk/load-library" }
+
 # Useful while developing:
 
 # While this is uncommented every egui crate the workspace uses must be listed here, or

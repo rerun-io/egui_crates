@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::super::error::CefInstallError;
-use super::{ARCHIVE, ARCHIVE_SHA1, CefInstallStatus, LIBRARY, versioned_dir};
+use super::{ARCHIVE, ARCHIVE_SHA1, CefInstallStatus, versioned_dir};
 
 /// CEF's build server, which the `cef` crate also downloads from at build time.
 const DOWNLOAD_URL: &str = "https://cef-builds.spotifycdn.com";
@@ -112,7 +112,7 @@ fn run(
     let lock = File::create(&lock_path).map_err(|err| io_error("create", &lock_path, err))?;
     lock.lock()
         .map_err(|err| io_error("lock", &lock_path, err))?;
-    if dest.join(LIBRARY).exists() {
+    if dest.join(cef::sys::LIBRARY_PATH).exists() {
         return Ok(());
     }
 
