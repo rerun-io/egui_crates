@@ -108,7 +108,7 @@ impl From<Url> for WebViewSource {
 }
 
 /// Events returned by the webview.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum WebViewEvent {
     /// A page started loading.
@@ -176,15 +176,18 @@ pub enum WebViewEvent {
     /// On the web, a page loaded from a URL has no `window.ipc`. It sends messages with
     /// `window.parent.postMessage(text, "*")` instead, and only string messages are reported.
     Message(String),
-}
 
-/// Logs a warning for a failed call whose error isn't returned to the caller.
-///
-/// `action` says what failed, as in "failed to {action}".
-pub(crate) fn warn<E: std::fmt::Display>(action: impl std::fmt::Display, result: Result<(), E>) {
-    if let Err(err) = result {
-        log::warn!("egui_webview: failed to {action}: {err}");
-    }
+    /// Something that the page was asked to do failed, such as [`WebViewInstance::back`] on the
+    /// web for a cross-origin page.
+    ///
+    /// The calls that ask the page to do something report their failures here, and return
+    /// nothing: the methods of [`WebViewInstance`] and the commands of [`WebView`]. So does the
+    /// button of the error page. A load that the engine starts, but that fails later, is a
+    /// [`Self::LoadFailed`] instead.
+    CommandFailed {
+        /// Why it failed.
+        error: Error,
+    },
 }
 
 /// Parses a URL that a backend's engine reported for a [`WebViewEvent`].

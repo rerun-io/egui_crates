@@ -8,7 +8,7 @@ use egui::{
 use crate::error_page::{self, Recovery};
 use crate::{
     Backend, Css, Error, JavaScript, PageStatus, PageStyle, PageTrust, PageWidget, Url,
-    WebViewEvent, WebViewSource, warn,
+    WebViewEvent, WebViewSource,
 };
 
 /// A web page shown as an egui widget.
@@ -324,6 +324,10 @@ impl WebViewInstance {
     /// On the web, the page loads its current source again, with the new trust. To load a
     /// source only with the new trust, create the webview with an empty
     /// [`WebViewSource::Html`], set the trust, and then [`Self::load`] the source.
+    ///
+    /// If the new trust can't load the current source, such as on the web a URL that only
+    /// [`PageTrust::Full`] can load, the page is empty instead, and the next events have a
+    /// [`WebViewEvent::CommandFailed`].
     pub fn set_trust(&mut self, trust: PageTrust) {
         if self.settings.trust != trust {
             self.settings.trust = trust;
@@ -350,17 +354,9 @@ impl WebViewInstance {
             let script = crate::style::script(css.as_ref());
             self.backend
                 .set_document_start_script(css.is_some().then_some(&script));
-            self.apply_style(&script);
+            self.backend.apply_style(&script);
             self.settings.style.script = css.is_some().then_some(script);
             self.settings.style.sheet = css;
-        }
-    }
-
-    /// Runs `script` from [`crate::style::script`] in the current document.
-    fn apply_style(&mut self, script: &JavaScript) {
-        // On the web, the app can't run scripts in a cross-origin page.
-        if let Err(err) = self.backend.evaluate_script(&script.0) {
-            log::debug!("egui_webview: can't style the page: {err}");
         }
     }
 
@@ -411,28 +407,25 @@ impl WebViewInstance {
 
     /// Loads `source`, replacing the current page.
     ///
-    /// # Errors
-    /// If the page can't start loading, for example because the engine can't parse the URL.
-    /// Errors that occur while the page loads aren't reported.
-    pub fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-        self.backend.load(source)
+    /// If the page can't start loading, such as on the web for a URL that its trust doesn't
+    /// allow, the next events have a [`WebViewEvent::CommandFailed`]. A load that fails later
+    /// is a [`WebViewEvent::LoadFailed`].
+    pub fn load(&mut self, source: &WebViewSource) {
+        self.backend.load(source);
     }
 
-    /// Loads the page at `url`.
-    ///
-    /// # Errors
-    /// See [`Self::load`].
-    pub fn load_url(&mut self, url: Url) -> Result<(), Error> {
-        self.load(&WebViewSource::Url(url))
+    /// Loads the page at `url`. See [`Self::load`].
+    pub fn load_url(&mut self, url: Url) {
+        self.load(&WebViewSource::Url(url));
     }
 
     /// Runs `script` in the page.
     ///
-    /// # Errors
-    /// If the script can't be passed to the page, for example on the web for a cross-origin
-    /// page. Most engines run the script asynchronously, so exceptions it throws aren't reported.
-    pub fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-        self.backend.evaluate_script(script)
+    /// If the script can't be passed to the page, such as on the web for a cross-origin page,
+    /// the next events have a [`WebViewEvent::CommandFailed`]. Most engines run the script
+    /// asynchronously, so exceptions it throws aren't reported.
+    pub fn evaluate_script(&mut self, script: &str) {
+        self.backend.evaluate_script(script);
     }
 
     /// Reloads the current page.
@@ -449,7 +442,8 @@ impl WebViewInstance {
     ///
     /// On the web, the `<iframe>` shares the joint session history of the browser tab, so when
     /// the page has nothing to go back to, this navigates the app's own document back instead.
-    /// For a cross-origin page it does nothing, because the app can't run scripts in it.
+    /// The app can't run scripts in a cross-origin page, so for one this fails, and the next
+    /// events have a [`WebViewEvent::CommandFailed`].
     pub fn back(&mut self) {
         self.backend.back();
     }
@@ -520,7 +514,7 @@ impl WebViewInstance {
     /// Does what the user asked for in the error page.
     fn recover(&mut self, recovery: Recovery) {
         match recovery {
-            Recovery::Load(url) => warn("load the page again", self.load_url(url)),
+            Recovery::Load(url) => self.load_url(url),
             Recovery::Reload => self.reload(),
         }
     }
@@ -595,8 +589,8 @@ impl WebViewInstance {
                 WebViewEvent::Loading { .. } | WebViewEvent::Loaded { .. }
             )
         });
-        if new_document && let Some(script) = self.settings.style.script.clone() {
-            self.apply_style(&script);
+        if new_document && let Some(script) = &self.settings.style.script {
+            self.backend.apply_style(script);
         }
         events
     }

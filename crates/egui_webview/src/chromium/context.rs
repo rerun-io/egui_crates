@@ -194,10 +194,13 @@ impl Context {
     /// Queues `event` for [`crate::Backend::take_events`], and requests a repaint so that the
     /// widget picks it up.
     pub fn send(&self, event: WebViewEvent) {
-        // CEF closes a browser some time after its backend is dropped. Nobody receives the
-        // events of a page in between.
-        self.events.send(event).ok();
-        self.request_repaint();
+        if let Err(mpsc::SendError(event)) = self.events.send(event) {
+            // CEF closes a browser some time after its backend is dropped. Nobody receives the
+            // events of a page in between.
+            log::debug!("egui_webview: dropped an event of a closed page: {event:?}");
+        } else {
+            self.request_repaint();
+        }
     }
 
     /// Requests a repaint of the root viewport, which is the one that shows the page.

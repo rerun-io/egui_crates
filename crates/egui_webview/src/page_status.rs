@@ -61,7 +61,9 @@ impl PageStatus {
                     error: error.clone(),
                 };
             }
-            WebViewEvent::NewWindowRequested { .. } | WebViewEvent::Message(_) => {}
+            WebViewEvent::NewWindowRequested { .. }
+            | WebViewEvent::Message(_)
+            | WebViewEvent::CommandFailed { .. } => {}
         }
     }
 }

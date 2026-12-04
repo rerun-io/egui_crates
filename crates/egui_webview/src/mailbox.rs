@@ -114,7 +114,7 @@ pub struct UiState {
     pub pending_focus_change: Option<FocusChange>,
 }
 
-/// The widget of a page, or why the page couldn't be created.
+/// The widget of a page, or why there is no page.
 type WidgetResult = Result<Arc<dyn PageWidget>, Error>;
 
 impl WebViewState {

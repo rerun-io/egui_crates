@@ -255,6 +255,13 @@ impl CefBackend {
             .main_frame()
             .ok_or_else(|| CefError::NoMainFrame.into())
     }
+
+    /// Runs `script` in the main frame.
+    fn run_script(&self, script: &str) -> Result<(), Error> {
+        self.main_frame()?
+            .execute_java_script(Some(&script.into()), None, 0);
+        Ok(())
+    }
 }
 
 /// The half of a CEF page that runs in egui's pass.
@@ -474,16 +481,17 @@ impl Context {
 }
 
 impl Backend for CefBackend {
-    fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-        self.main_frame()?
-            .load_url(Some(&source_url(source).as_str().into()));
-        Ok(())
+    fn load(&mut self, source: &WebViewSource) {
+        match self.main_frame() {
+            Ok(frame) => frame.load_url(Some(&source_url(source).as_str().into())),
+            Err(error) => self.context.send(WebViewEvent::CommandFailed { error }),
+        }
     }
 
-    fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-        self.main_frame()?
-            .execute_java_script(Some(&script.into()), None, 0);
-        Ok(())
+    fn evaluate_script(&mut self, script: &str) {
+        if let Err(error) = self.run_script(script) {
+            self.context.send(WebViewEvent::CommandFailed { error });
+        }
     }
 
     fn reload(&mut self) {
@@ -512,6 +520,10 @@ impl Backend for CefBackend {
 
     fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
         self.context.lock_state().document_start_script = script.cloned();
+    }
+
+    fn apply_style(&mut self, script: &JavaScript) {
+        self.evaluate_script(&script.0);
     }
 
     fn set_trust(&mut self, _trust: PageTrust) {
@@ -615,7 +627,7 @@ impl Backend for CefBackend {
             host.set_focus(1);
         }
         if let Some(script) = crate::backend::focus_script(direction) {
-            self.evaluate_script(&script).ok();
+            self.evaluate_script(&script);
         }
     }
 

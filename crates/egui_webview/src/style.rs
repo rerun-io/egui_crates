@@ -64,63 +64,69 @@ impl PageStyle {
 
 /// The CSS of [`PageStyle::Egui`].
 fn style_sheet(style: &Style, fonts: &FontDefinitions) -> String {
-    let visuals = &style.visuals;
-    let body = style.text_styles.get(&TextStyle::Body);
-    let monospace = style.text_styles.get(&TextStyle::Monospace);
+    EguiStyleSheet { style, fonts }.to_string()
+}
 
-    let mut css = String::new();
+/// Displays the CSS of [`PageStyle::Egui`].
+struct EguiStyleSheet<'a> {
+    style: &'a Style,
+    fonts: &'a FontDefinitions,
+}
 
-    let mut font_names: Vec<&str> = [body, monospace]
-        .into_iter()
-        .flatten()
-        .flat_map(|font| font_names(fonts, &font.family))
-        .collect();
-    font_names.sort_unstable();
-    font_names.dedup();
-    for name in font_names {
-        // `font-family` matches family names, and `local()` matches full and `PostScript` names.
-        // egui's fonts are named freely, so try the name as both.
+impl fmt::Display for EguiStyleSheet<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { style, fonts } = self;
+        let visuals = &style.visuals;
+        let body = style.text_styles.get(&TextStyle::Body);
+        let monospace = style.text_styles.get(&TextStyle::Monospace);
+
+        let mut font_names: Vec<&str> = [body, monospace]
+            .into_iter()
+            .flatten()
+            .flat_map(|font| font_names(fonts, &font.family))
+            .collect();
+        font_names.sort_unstable();
+        font_names.dedup();
+        for name in font_names {
+            // `font-family` matches family names, and `local()` matches full and `PostScript` names.
+            // egui's fonts are named freely, so try the name as both.
+            writeln!(
+                f,
+                "@font-face {{ font-family: {}; src: local({}); }}",
+                CssString(&local_alias(name)),
+                CssString(name),
+            )?;
+        }
+
+        let color_scheme = if visuals.dark_mode { "dark" } else { "light" };
+        writeln!(f, ":root {{")?;
+        writeln!(f, "  color-scheme: {color_scheme};")?;
+        writeln!(f, "  background-color: {};", color(visuals.panel_fill))?;
+        writeln!(f, "  color: {};", color(visuals.text_color()))?;
+        writeln!(f, "  accent-color: {};", color(visuals.selection.bg_fill))?;
+        if let Some(body) = body {
+            write_font(f, "  ", fonts, body)?;
+        }
+        writeln!(f, "}}")?;
+
         writeln!(
-            css,
-            "@font-face {{ font-family: {}; src: local({}); }}",
-            CssString(&local_alias(name)),
-            CssString(name),
-        )
-        .ok();
+            f,
+            "a:any-link {{ color: {}; }}",
+            color(visuals.hyperlink_color)
+        )?;
+        writeln!(
+            f,
+            "::selection {{ background-color: {}; }}",
+            color(visuals.selection.bg_fill)
+        )?;
+        if let Some(monospace) = monospace {
+            writeln!(f, "code, kbd, pre, samp {{")?;
+            write_font(f, "  ", fonts, monospace)?;
+            writeln!(f, "}}")?;
+        }
+        // Browsers give form controls a font of their own.
+        writeln!(f, "button, input, select, textarea {{ font: inherit; }}")
     }
-
-    let color_scheme = if visuals.dark_mode { "dark" } else { "light" };
-    writeln!(css, ":root {{").ok();
-    writeln!(css, "  color-scheme: {color_scheme};").ok();
-    writeln!(css, "  background-color: {};", color(visuals.panel_fill)).ok();
-    writeln!(css, "  color: {};", color(visuals.text_color())).ok();
-    writeln!(css, "  accent-color: {};", color(visuals.selection.bg_fill)).ok();
-    if let Some(body) = body {
-        write_font(&mut css, "  ", fonts, body);
-    }
-    writeln!(css, "}}").ok();
-
-    writeln!(
-        css,
-        "a:any-link {{ color: {}; }}",
-        color(visuals.hyperlink_color)
-    )
-    .ok();
-    writeln!(
-        css,
-        "::selection {{ background-color: {}; }}",
-        color(visuals.selection.bg_fill)
-    )
-    .ok();
-    if let Some(monospace) = monospace {
-        writeln!(css, "code, kbd, pre, samp {{").ok();
-        write_font(&mut css, "  ", fonts, monospace);
-        writeln!(css, "}}").ok();
-    }
-    // Browsers give form controls a font of their own.
-    writeln!(css, "button, input, select, textarea {{ font: inherit; }}").ok();
-
-    css
 }
 
 /// The names that egui has for the fonts of `family`, most important first.
@@ -143,24 +149,28 @@ fn local_alias(name: &str) -> String {
 }
 
 /// Writes the `font-family` and `font-size` of `font`.
-fn write_font(css: &mut String, indent: &str, fonts: &FontDefinitions, font: &FontId) {
+fn write_font(
+    f: &mut fmt::Formatter<'_>,
+    indent: &str,
+    fonts: &FontDefinitions,
+    font: &FontId,
+) -> fmt::Result {
     let FontId { size, family } = font;
-    write!(css, "{indent}font-family: ").ok();
+    write!(f, "{indent}font-family: ")?;
     for name in font_names(fonts, family) {
         write!(
-            css,
+            f,
             "{}, {}, ",
             CssString(&local_alias(name)),
             CssString(name)
-        )
-        .ok();
+        )?;
     }
     let generic = match family {
         FontFamily::Monospace => "ui-monospace, monospace",
         FontFamily::Proportional | FontFamily::Name(_) => "system-ui, sans-serif",
     };
-    writeln!(css, "{generic};").ok();
-    writeln!(css, "{indent}font-size: {size}px;").ok();
+    writeln!(f, "{generic};")?;
+    writeln!(f, "{indent}font-size: {size}px;")
 }
 
 fn color(color: Color32) -> String {

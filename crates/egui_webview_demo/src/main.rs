@@ -138,7 +138,7 @@ impl Browser {
     fn toolbar(&mut self, ui: &mut egui::Ui, log: &mut Vec<String>) {
         ui.horizontal(|ui| {
             self.nav_buttons(ui);
-            ui.menu_button("☰", |ui| self.page_menu(ui, log));
+            ui.menu_button("☰", |ui| self.page_menu(ui));
             self.url_field(ui, log);
         });
     }
@@ -168,20 +168,17 @@ impl Browser {
     }
 
     /// The items of the page menu, in the menu bar of the main page and under ☰ in a window.
-    fn page_menu(&mut self, ui: &mut egui::Ui, log: &mut Vec<String>) {
+    fn page_menu(&mut self, ui: &mut egui::Ui) {
         let webview = &mut self.webview;
         for (name, url) in SOURCES {
             if ui.button(name).clicked() {
-                report(log, webview.load(&source(url)));
+                webview.load(&source(url));
             }
         }
         ui.separator();
         if ui.button("Run script").clicked() {
-            report(
-                log,
-                webview.evaluate_script(
-                    "document.body.style.background = `hsl(${Math.random() * 360}, 60%, 85%)`",
-                ),
+            webview.evaluate_script(
+                "document.body.style.background = `hsl(${Math.random() * 360}, 60%, 85%)`",
             );
         }
         let reload = egui::Button::new("Reload").shortcut_text(ui.ctx().format_shortcut(&RELOAD));
@@ -203,7 +200,7 @@ impl Browser {
                 field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             if go_clicked || entered {
                 match self.url.parse() {
-                    Ok(url) => report(log, self.webview.load_url(url)),
+                    Ok(url) => self.webview.load_url(url),
                     Err(err) => log.push(format!("Invalid URL {:?}: {err}", self.url)),
                 }
             }
@@ -230,11 +227,12 @@ impl Browser {
                 WebViewEvent::NewWindowRequested { url, user_gesture } => {
                     // Open the page here, unless it is a popup that no click asked for.
                     if user_gesture {
-                        report(log, self.webview.load(&WebViewSource::Url(url.clone())));
+                        self.webview.load(&WebViewSource::Url(url.clone()));
                     }
                     format!("New window requested: {}", short_url(&url))
                 }
                 WebViewEvent::Message(message) => format!("Message: {message}"),
+                WebViewEvent::CommandFailed { error } => format!("Error: {error}"),
                 other => format!("{other:?}"),
             };
             log.push(format!("{}: {line}", self.name));
@@ -341,7 +339,7 @@ impl eframe::App for DemoApp {
                         windows.clear();
                     }
                 });
-                ui.menu_button("Page", |ui| main.page_menu(ui, log));
+                ui.menu_button("Page", |ui| main.page_menu(ui));
                 ui.menu_button("Demo", |ui| {
                     if ui.button("Show modal…").clicked() {
                         *show_modal = true;
@@ -505,12 +503,6 @@ fn short_url(url: &egui_webview::Url) -> &str {
     }
 }
 
-fn report(log: &mut Vec<String>, result: Result<(), egui_webview::Error>) {
-    if let Err(err) = result {
-        log.push(format!("Error: {err}"));
-    }
-}
-
 // When compiling natively:
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
@@ -539,7 +531,9 @@ fn main() {
     use eframe::wasm_bindgen::JsCast as _;
 
     // Redirect `log` message to `console.log` and friends:
-    eframe::WebLogger::init(log::LevelFilter::Debug).ok();
+    if let Err(err) = eframe::WebLogger::init(log::LevelFilter::Debug) {
+        log::warn!("Another logger was set, so `log` doesn't go to the console: {err}");
+    }
 
     let _runtime = egui_webview::Runtime::new();
 
