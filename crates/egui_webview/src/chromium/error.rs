@@ -40,7 +40,7 @@ pub enum CefError {
     /// [`crate::CefInitOptions::cef_dir`] for the places.
     ///
     /// A webview reports this as [`crate::Error::CefNotInstalled`], and tries again once CEF
-    /// is installed. As a `CefError`, it only shows up in the log.
+    /// is installed. As a `CefError`, it only shows up in the log of a helper process.
     #[error(
         "CEF isn't installed. Looked for `{}` in: {}",
         cef::sys::LIBRARY_PATH,

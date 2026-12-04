@@ -409,13 +409,8 @@ pub fn initialize(ctx: &egui::Context) -> Result<Engine, Error> {
                 }
             }
             // Stay ready, so that the next webview tries again after the app installed CEF.
-            Err(err @ CefError::NotFound { .. }) => {
-                // Every new webview tries again, so only say once where we looked.
-                static LOGGED: AtomicBool = AtomicBool::new(false);
-                if !LOGGED.swap(true, Ordering::Relaxed) {
-                    log::debug!("egui_webview: {err}");
-                }
-                return Err(Error::CefNotInstalled);
+            Err(CefError::NotFound { searched }) => {
+                return Err(Error::CefNotInstalled { searched });
             }
             Err(err) => State::Failed(err),
         };

@@ -221,9 +221,12 @@ pub enum Error {
     /// Only the CEF backend returns this.
     #[error(
         "CEF (Chromium) isn't installed. Install it with `egui_webview::cef_install`, or put \
-         it where `CefInitOptions::cef_dir` says"
+         it where `CefInitOptions::cef_dir` says. Searched: {searched:?}"
     )]
-    CefNotInstalled,
+    CefNotInstalled {
+        /// The folders that were searched for CEF's files, in that order.
+        searched: Vec<std::path::PathBuf>,
+    },
 
     /// The backend reported an error. For the CEF backend, it is a [`CefError`].
     #[error(transparent)]

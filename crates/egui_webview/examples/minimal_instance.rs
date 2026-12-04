@@ -77,7 +77,7 @@ fn main() -> eframe::Result {
                 cc.embedded_views(),
             ) {
                 Ok(webview) => Some(webview),
-                Err(Error::CefNotInstalled) => None,
+                Err(Error::CefNotInstalled { .. }) => None,
                 Err(err) => return Err(err.into()),
             };
             Ok(Box::new(App {

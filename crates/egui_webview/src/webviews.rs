@@ -325,7 +325,7 @@ fn create_page(
 
 /// Whether a page couldn't be created because CEF's files aren't on this machine.
 fn is_cef_missing(err: &Error) -> bool {
-    matches!(err, Error::CefNotInstalled)
+    matches!(err, Error::CefNotInstalled { .. })
 }
 
 /// Whether CEF's files are on this machine now.
