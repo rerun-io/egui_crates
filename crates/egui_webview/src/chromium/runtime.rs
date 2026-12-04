@@ -28,7 +28,7 @@ use tempfile::TempDir;
 use super::context::Context;
 use super::error::CefError;
 use super::install::{self, CefInstallStatus};
-use crate::{Error, Runtime, runtime::Engine};
+use crate::{Error, Runtime, Url, runtime::Engine};
 
 /// The name of the process message that brings the text of a page's
 /// `window.ipc.postMessage(text)` from the render process to the browser process.
@@ -170,8 +170,9 @@ pub struct CefInitOptions {
     /// [`Error::CefNotInstalled`], and [`crate::cef_status`] is [`CefInstallStatus::NotInstalled`].
     pub cef_dir: Option<PathBuf>,
 
-    /// Where `cef_install` downloads CEF from, such as `https://cdn.example.com/cef`. With
-    /// `None`, the default, it is CEF's build server, `https://cef-builds.spotifycdn.com`.
+    /// The URL of the folder that `cef_install` downloads CEF from, such as
+    /// `https://cdn.example.com/cef`. With `None`, the default, it is CEF's build server,
+    /// `https://cef-builds.spotifycdn.com`.
     ///
     /// Use it to serve CEF from a server of your own. An app that you ship then doesn't
     /// depend on how long CEF's build server keeps a build.
@@ -184,7 +185,7 @@ pub struct CefInitOptions {
     ///
     /// The `CEF_DOWNLOAD_URL` environment variable wins over this, so that whoever runs the
     /// app can still pick a mirror.
-    pub download_url: Option<String>,
+    pub download_url: Option<Url>,
 
     /// The least severe messages that CEF (Chromium) writes to stderr, from every one of its
     /// processes.

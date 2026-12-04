@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::Url;
+
 /// An error from CEF, or from getting CEF to run.
 ///
 /// It is `Clone` because the first failure to start CEF is kept, and every later page reports it.
@@ -152,11 +154,21 @@ pub enum CefInstallError {
         err: Arc<std::io::Error>,
     },
 
+    /// The `CEF_DOWNLOAD_URL` environment variable isn't a URL.
+    #[error("The environment variable `CEF_DOWNLOAD_URL` isn't a URL: {err}. Value: {value:?}")]
+    DownloadUrlEnv {
+        /// The value of the environment variable.
+        value: String,
+
+        /// Why it isn't a URL.
+        err: url::ParseError,
+    },
+
     /// The server didn't answer, or the connection broke.
-    #[error("Failed to download CEF from {base}: {err}")]
+    #[error("Failed to download CEF: {err}. URL: {url}")]
     Download {
-        /// The server, without the archive's name.
-        base: String,
+        /// The URL of the archive.
+        url: Url,
 
         /// Why it failed.
         err: Arc<dyn std::error::Error + Send + Sync>,
@@ -164,13 +176,13 @@ pub enum CefInstallError {
 
     /// The server closed the connection before the whole archive had arrived.
     #[error(
-        "The CEF download from {base} stopped after {} of {} MB. Try again",
+        "The CEF download stopped after {} of {} MB. Try again. URL: {url}",
         downloaded / 1_000_000,
         total / 1_000_000
     )]
     CutOff {
-        /// The server, without the archive's name.
-        base: String,
+        /// The URL of the archive.
+        url: Url,
 
         /// How many bytes arrived.
         downloaded: u64,
@@ -181,12 +193,12 @@ pub enum CefInstallError {
 
     /// The archive isn't the one that this crate was built with.
     #[error(
-        "The CEF download from {base} is corrupt, or another file: its SHA-1 is {sha1}, \
-         expected {expected}"
+        "The CEF download is corrupt, or another file: its SHA-1 is {sha1}, expected \
+         {expected}. URL: {url}"
     )]
     WrongSha1 {
-        /// The server, without the archive's name.
-        base: String,
+        /// The URL of the archive.
+        url: Url,
 
         /// The SHA-1 of what was downloaded.
         sha1: String,
