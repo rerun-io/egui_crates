@@ -213,10 +213,6 @@ fn download_and_unpack(
     dest: &Path,
     ctx: &egui::Context,
 ) -> Result<(), CefInstallError> {
-    let download_error = |err: Arc<dyn std::error::Error + Send + Sync>| CefInstallError::Download {
-        url: url.clone(),
-        err,
-    };
     let agent: ureq::Agent = ureq::Agent::config_builder()
         // So that whoever runs the server can tell these downloads apart in their logs.
         .user_agent(concat!("egui_webview/", env!("CARGO_PKG_VERSION")))
@@ -229,25 +225,49 @@ fn download_and_unpack(
     let response = agent
         .get(url.as_str())
         .call()
-        .map_err(|err| download_error(Arc::new(err)))?;
+        .map_err(|err| CefInstallError::Download {
+            url: url.clone(),
+            err: Arc::new(err),
+        })?;
     let total = response.body().content_length();
+    let body = response.into_body().into_reader();
+    unpack_body(body, total, url, expected_sha1, dest, ctx)
+}
+
+/// Unpacks the archive in `body`, which is the download of `url`, into `dest`. `total` is the
+/// size of the archive in bytes, if the server told us.
+fn unpack_body(
+    body: impl Read,
+    total: Option<u64>,
+    url: &Url,
+    expected_sha1: &str,
+    dest: &Path,
+    ctx: &egui::Context,
+) -> Result<(), CefInstallError> {
     let mut download = Download {
-        body: response.into_body().into_reader(),
+        body,
         sha1: sha1_smol::Sha1::new(),
         downloaded: 0,
         total,
         reported: 0,
+        failed: None,
         ended: false,
         ctx,
     };
 
     let unpacked = unpack(&mut download, dest);
     if unpacked.is_ok() {
-        // Read what the archive reader left, so that the hash covers the whole file.
-        std::io::copy(&mut download, &mut std::io::sink())
-            .map_err(|err| download_error(Arc::new(err)))?;
+        // Read what the archive reader left, so that the hash covers the whole file. If that
+        // fails, `download.failed` has the reason.
+        std::io::copy(&mut download, &mut std::io::sink()).ok();
     }
-    // A download that was cut off also fails to unpack. Say what really happened.
+    // A download that failed or was cut off also fails to unpack. Say what really happened.
+    if let Some(err) = download.failed.take() {
+        return Err(CefInstallError::Download {
+            url: url.clone(),
+            err,
+        });
+    }
     if download.ended
         && let Some(total) = total
         && download.downloaded < total
@@ -331,14 +351,27 @@ struct Download<'a, R> {
     /// The value of `downloaded` when the progress was last reported.
     reported: u64,
 
-    /// Whether the body has ended, or failed.
+    /// Why the last read of the body failed, if it did.
+    failed: Option<Arc<std::io::Error>>,
+
+    /// Whether the body has ended, without a failure.
     ended: bool,
     ctx: &'a egui::Context,
 }
 
 impl<R: Read> Read for Download<'_, R> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        let read = self.body.read(buffer).inspect_err(|_| self.ended = true)?;
+        let read = match self.body.read(buffer) {
+            Ok(read) => read,
+            Err(err) => {
+                // The reader of the archive reports this as a failure to unpack. Keep the
+                // reason, so that it is reported as a failure to download.
+                let err = Arc::new(err);
+                self.failed = Some(Arc::clone(&err));
+                return Err(std::io::Error::new(err.kind(), err));
+            }
+        };
+        self.failed = None;
         self.ended |= read == 0 && !buffer.is_empty();
         self.sha1.update(buffer.get(..read).unwrap_or_default());
         self.downloaded += read as u64;
@@ -391,6 +424,26 @@ mod tests {
         assert_eq!(
             url("https://example.com/cef?token=1"),
             "https://example.com/cef/cef_1%2Bg2.tar.bz2?token=1"
+        );
+    }
+
+    #[test]
+    fn a_body_that_fails_is_a_failed_download() {
+        struct Broken;
+
+        impl Read for Broken {
+            fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::ConnectionReset.into())
+            }
+        }
+
+        let url = Url::parse(DOWNLOAD_URL).expect("not a URL");
+        let ctx = egui::Context::default();
+        // Nothing is unpacked, so the folder isn't used.
+        let result = unpack_body(Broken, None, &url, "", Path::new("unused"), &ctx);
+        assert!(
+            matches!(result, Err(CefInstallError::Download { .. })),
+            "{result:?}"
         );
     }
 
