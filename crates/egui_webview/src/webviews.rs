@@ -287,7 +287,11 @@ fn create_page(
     trust: PageTrust,
 ) -> Result<WebViewInstance, Arc<Error>> {
     let failed = |err: Error| {
-        log::warn!("egui_webview: failed to create the page of {id:?}: {err}");
+        // A missing CEF is no surprise before the user has downloaded it, and `WebView` says so
+        // in the page's place.
+        if !is_cef_missing(&err) {
+            log::warn!("egui_webview: failed to create the page of {id:?}: {err}");
+        }
         Arc::new(err)
     };
     let empty = WebViewSource::Html(String::new());
@@ -1089,6 +1093,17 @@ mod tests {
             show(ui, "a");
         });
         assert!(!harness.ctx.memory(|mem| mem.has_focus(id())));
+    }
+
+    #[test]
+    fn a_page_that_could_not_be_created_is_not_created_again() {
+        let mut harness = Harness::new(true);
+        for _ in 0..5 {
+            harness.frame(vec![], |ui| {
+                show(ui, "a");
+            });
+        }
+        assert_eq!(harness.log(), ["create https://a.example/"]);
     }
 
     #[test]
