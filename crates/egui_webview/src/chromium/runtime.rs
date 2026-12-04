@@ -692,9 +692,12 @@ pub fn wait_on_ui_thread<T: Send + 'static>(
 ) -> Result<T, CefError> {
     profiling::function_scope!();
     let (sender, receiver) = mpsc::channel();
-    // `receiver` lives until `job` has run or is dropped, so the send can't fail.
     on_ui_thread(move || {
-        sender.send(job()).ok();
+        let sent = sender.send(job());
+        debug_assert!(
+            sent.is_ok(),
+            "`receiver` lives until `job` has run or is dropped"
+        );
     })?;
     // If CEF drops the job, it drops the sender with it, and this returns.
     receiver
