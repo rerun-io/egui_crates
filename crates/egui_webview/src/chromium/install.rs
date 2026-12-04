@@ -44,6 +44,22 @@ impl CefInstallStatus {
     }
 }
 
+/// The folders with a CEF of another version than the one this build needs. [`find`] skips
+/// them, so that it finds the right CEF in a later place, or the app installs it.
+#[expect(clippy::disallowed_types)] // egui's `Mutex` has no `const` constructor for a `static`.
+static REJECTED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn lock_rejected() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
+    REJECTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Has [`find`] skip `dir`, which is a folder that it returned.
+pub fn reject(dir: PathBuf) {
+    lock_rejected().push(dir);
+}
+
 /// Where CEF for this build is, or gets installed, in the app's folder `cef_dir`:
 /// `<cef_dir>/<CEF version>/cef_<os>_<arch>`.
 ///
@@ -84,9 +100,10 @@ pub fn find(options: &CefInitOptions, exe: &Path) -> Result<PathBuf, CefError> {
         .flatten()
         .filter_map(|dir| std::path::absolute(dir).ok())
         .collect();
+    let rejected = lock_rejected();
     let found = candidates
         .iter()
-        .find(|dir| dir.join(cef::sys::LIBRARY_PATH).exists())
+        .find(|dir| !rejected.contains(dir) && dir.join(cef::sys::LIBRARY_PATH).exists())
         .cloned();
     found.ok_or(CefError::NotFound {
         searched: candidates,

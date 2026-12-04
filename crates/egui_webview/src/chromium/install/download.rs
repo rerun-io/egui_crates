@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::super::error::CefInstallError;
-use super::{CefInstallStatus, versioned_dir};
+use super::{CefInstallStatus, lock_rejected, versioned_dir};
 
 /// CEF's build server, which the `cef` crate also downloads from at build time.
 const DOWNLOAD_URL: &str = "https://cef-builds.spotifycdn.com";
@@ -103,6 +103,8 @@ fn run(
     // The archive that the `cef` crate's bindings were made from, and its SHA-1.
     let (archive, sha1) = (cef::sys::ARCHIVE_NAME, cef::sys::ARCHIVE_SHA1);
     let dest = versioned_dir(cef_dir);
+    // `find` knows the folders by their absolute paths.
+    let dest = std::path::absolute(&dest).unwrap_or(dest);
     // `dest` is `<cef_dir>/<version>/cef_<os>_<arch>`, so it always has a parent.
     let parent = dest.parent().unwrap_or(cef_dir);
     std::fs::create_dir_all(parent).map_err(|err| io_error("create", parent, err))?;
@@ -113,6 +115,10 @@ fn run(
     let lock = File::create(&lock_path).map_err(|err| io_error("create", &lock_path, err))?;
     lock.lock()
         .map_err(|err| io_error("lock", &lock_path, err))?;
+    if take_rejected(&dest) {
+        // It has a CEF of another version, which is in the way of the right one.
+        remove_dir(&dest)?;
+    }
     if dest.join(cef::sys::LIBRARY_PATH).exists() {
         return Ok(());
     }
@@ -132,6 +138,15 @@ fn run(
         remove_dir(&partial).ok();
     }
     installed
+}
+
+/// Has [`super::find`] look in `dir` again, where the right CEF gets installed. Returns whether
+/// it skipped `dir`.
+fn take_rejected(dir: &Path) -> bool {
+    let mut rejected = lock_rejected();
+    let before = rejected.len();
+    rejected.retain(|rejected| rejected != dir);
+    rejected.len() < before
 }
 
 /// Removes `dir` and what is in it, if it exists.

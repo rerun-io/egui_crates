@@ -141,7 +141,7 @@ Creating the `Runtime` is cheap. It starts no engine, process, or thread. CEF it
 CEF is over 1 GB unpacked, so you may not want it in your installer.
 The app starts without CEF's files, and CEF is loaded when the first webview needs it.
 
-* `CefInitOptions::cef_dir` is the folder for CEF. By default it is `egui_webview/cef` in the platform's cache folder. CEF for this build goes in `<cef_dir>/<CEF version>/cef_<os>_<arch>`. CEF is also found next to the executable.
+* `CefInitOptions::cef_dir` is the folder for CEF. By default it is `egui_webview/cef` in the platform's cache folder. CEF for this build goes in `<cef_dir>/<CEF version>/cef_<os>_<arch>`. CEF is also found next to the executable. A CEF of another version than the one the app was built with is skipped, as if it wasn't there.
 * `egui_webview::cef_status` says whether CEF is there.
 * With the `cef-download` feature, `egui_webview::cef_install` downloads the CEF build that the crate was built with into `cef_dir`, on its own thread. It is a few hundred MB. Nothing is downloaded unless you call it, so ask the user first. It needs `cef_dir`. With `None`, the install fails, and the webview offers no download. The download comes from CEF's build server, and is checked against the SHA-1 that the `cef` crate has for it. Set `CefInitOptions::download_url` to serve the same archive from a server of your own.
 * A `WebView` whose page can't be created because CEF is missing says so in the page's place, offers the download, shows its progress, and shows the page once CEF is there. `WebViewResponse::error` says why there is no page.

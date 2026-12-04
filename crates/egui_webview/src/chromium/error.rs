@@ -51,8 +51,10 @@ pub enum CefError {
         searched: Vec<PathBuf>,
     },
 
-    /// The CEF library is there, but can't be loaded, or is another version of CEF than the
-    /// one this app was built for.
+    /// The CEF library is there, but can't be loaded.
+    ///
+    /// A CEF of another version than the one this app was built for isn't an error. It is
+    /// skipped, as if it wasn't there.
     #[error("{}{}", .0, load_hint(.0))]
     LoadLibrary(Arc<cef::sys::LoadError>),
 
@@ -221,19 +223,14 @@ fn display_paths(paths: &[PathBuf]) -> String {
 
 /// What to do about a CEF that can't be loaded.
 fn load_hint(err: &cef::sys::LoadError) -> &'static str {
-    match err {
-        cef::sys::LoadError::Version { .. } => {
-            ". Remove it, so that the right one can be installed"
-        }
-        // CEF doesn't say why it can't load the framework. The usual reason is that the
-        // downloaded framework isn't signed by the app's team.
-        #[cfg(target_os = "macos")]
-        cef::sys::LoadError::Library { .. } => {
-            ". An app with the hardened runtime needs the \
-             `com.apple.security.cs.disable-library-validation` entitlement to load a CEF that \
-             it downloaded"
-        }
-        _ => "",
+    // CEF doesn't say why it can't load the framework. The usual reason is that the downloaded
+    // framework isn't signed by the app's team.
+    if cfg!(target_os = "macos") && matches!(err, cef::sys::LoadError::Library { .. }) {
+        ". An app with the hardened runtime needs the \
+         `com.apple.security.cs.disable-library-validation` entitlement to load a CEF that it \
+         downloaded"
+    } else {
+        ""
     }
 }
 

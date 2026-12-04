@@ -158,6 +158,9 @@ pub struct CefInitOptions {
     /// 3. Next to the executable, or in the app bundle on macOS.
     /// 4. Where the `CEF_PATH` environment variable says, as a help for development.
     ///
+    /// A place with a CEF of another version than the one this crate was built with is
+    /// skipped. If that place is the first one, `cef_install` replaces the CEF in it.
+    ///
     /// The build's own copy of CEF in `target` isn't used, so an app finds CEF where it would
     /// on a user's machine.
     ///
@@ -365,12 +368,24 @@ fn load_library(options: &CefInitOptions) -> Result<&'static Path, CefError> {
         return Ok(dir);
     }
     let exe = current_exe()?;
-    let dir = install::find(options, &exe)?;
-    // SAFETY: loading a library runs its start-up code. We trust the CEF that the app points us
-    // at as much as one linked at build time.
-    #[expect(unsafe_code)]
-    let loaded = unsafe { sys::load_library(&dir.join(sys::LIBRARY_PATH)) };
-    loaded.map_err(|err| CefError::LoadLibrary(Arc::new(err)))?;
+    let dir = loop {
+        let dir = install::find(options, &exe)?;
+        // SAFETY: loading a library runs its start-up code. We trust the CEF that the app points
+        // us at as much as one linked at build time.
+        #[expect(unsafe_code)]
+        let loaded = unsafe { sys::load_library(&dir.join(sys::LIBRARY_PATH)) };
+        match loaded {
+            Ok(()) => break dir,
+            // A later place may have the right CEF. If none has, the app can install it.
+            Err(err @ sys::LoadError::Version { .. }) => {
+                log::warn!("egui_webview: skipping a CEF that this build can't use: {err}");
+                install::reject(dir);
+            }
+            Err(err @ (sys::LoadError::Library { .. } | sys::LoadError::Function { .. })) => {
+                return Err(CefError::LoadLibrary(Arc::new(err)));
+            }
+        }
+    };
     // `load_library` checked that this is the CEF the bindings were made for, so it knows
     // their API version.
     _ = cef::api_hash(sys::CEF_API_VERSION_LAST, 0);
