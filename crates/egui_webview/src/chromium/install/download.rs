@@ -142,7 +142,7 @@ fn run(
         std::fs::rename(&partial, &dest).map_err(|err| io_error("rename", &partial, err))
     });
     if installed.is_err() {
-        // Don't leave up to 1.5 GB of a failed install behind.
+        // Don't leave up to 1.5 GiB of a failed install behind.
         remove_dir(&partial).ok();
     }
     installed
@@ -451,7 +451,7 @@ mod tests {
         );
     }
 
-    /// Downloads a few hundred MB, so it only runs when asked:
+    /// Downloads a few hundred MiB, so it only runs when asked:
     /// `cargo test -p egui_webview --features cef-download -- --ignored`
     #[test]
     #[ignore = "downloads CEF"]

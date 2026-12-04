@@ -5,6 +5,9 @@ use std::sync::Arc;
 
 use crate::Url;
 
+/// The bytes in a mebibyte (MiB).
+const MIB: u64 = 1024 * 1024;
+
 /// An error from CEF, or from getting CEF to run.
 ///
 /// It is `Clone` because the first failure to start CEF is kept, and every later page reports it.
@@ -183,9 +186,9 @@ pub enum CefInstallError {
 
     /// The server closed the connection before the whole archive had arrived.
     #[error(
-        "The CEF download stopped after {} of {} MB. Try again. URL: {url}",
-        downloaded / 1_000_000,
-        total / 1_000_000
+        "The CEF download stopped after {} of {} MiB. Try again. URL: {url}",
+        downloaded / MIB,
+        total / MIB
     )]
     CutOff {
         /// The URL of the archive.
