@@ -63,6 +63,10 @@ struct Page {
     /// The source that [`WebView::show`] last asked for.
     source: Option<Arc<WebViewSource>>,
 
+    /// The URL of the document in the page, from its latest load. It differs from `source`
+    /// once the user follows a link.
+    url: Option<Url>,
+
     /// The page, or why it couldn't be created. A failed page is tried again when the source
     /// changes, or when it failed because CEF was missing and CEF is installed now.
     instance: Result<WebViewInstance, Arc<Error>>,
@@ -185,10 +189,16 @@ impl WebViews {
             {
                 // The builder was told to show something else.
                 if let Ok(instance) = &mut page.instance {
-                    warn(
-                        format_args!("load the new source of {id:?}"),
-                        instance.load(new),
-                    );
+                    // An app that follows the page, such as by showing the URL of a link that
+                    // the user clicked, asks for where the page already is.
+                    let already_there =
+                        matches!(&**new, WebViewSource::Url(url) if page.url.as_ref() == Some(url));
+                    if !already_there {
+                        warn(
+                            format_args!("load the new source of {id:?}"),
+                            instance.load(new),
+                        );
+                    }
                 } else {
                     is_new_page = true;
                     page.instance = create_page(create, ctx, id, source.as_deref(), trust);
@@ -202,6 +212,7 @@ impl WebViews {
                 id,
                 instance: create_page(create, ctx, id, source.as_deref(), trust),
                 source,
+                url: None,
             })
         };
 
@@ -251,6 +262,11 @@ impl WebViews {
             }
             pending_focus_change = instance.poll_focus();
             events = instance.take_events();
+            for event in &events {
+                if let WebViewEvent::Loading { url } | WebViewEvent::Loaded { url } = event {
+                    page.url = Some(url.clone());
+                }
+            }
 
             instance.place(ctx, views);
         } else if let Err(err) = &page.instance {
@@ -416,6 +432,9 @@ impl<'a> WebView<'a> {
     ///
     /// The page is loaded when the value you pass changes. It isn't loaded again when the user
     /// navigates somewhere else in the page. Use [`Self::load_url`] for that.
+    ///
+    /// To follow the page, pass the URL of its latest [`WebViewEvent::Loading`]. The page is
+    /// already there, so that doesn't load it again.
     #[inline]
     pub fn url(mut self, url: &'a Url) -> Self {
         self.source = Some(SourceRef::Url(url));
@@ -961,10 +980,15 @@ mod tests {
         _ = show_response(ui, name, trust);
     }
 
+    /// `https://{name}.example/`.
+    fn example_url(name: &str) -> Url {
+        let url = format!("https://{name}.example/");
+        Url::parse(&url).unwrap_or_else(|err| panic!("Invalid URL {url:?}: {err}"))
+    }
+
     /// Shows the page at `https://{name}.example/`, with `trust`, and returns the response.
     fn show_response(ui: &mut Ui, name: &str, trust: PageTrust) -> WebViewResponse {
-        let url = format!("https://{name}.example/");
-        let url = Url::parse(&url).unwrap_or_else(|err| panic!("Invalid URL {url:?}: {err}"));
+        let url = example_url(name);
         WebView::new(id())
             .url(&url)
             .trust(trust)
@@ -1111,6 +1135,33 @@ mod tests {
             show(ui, "a");
         });
         assert!(!harness.ctx.memory(|mem| mem.has_focus(id())));
+    }
+
+    #[test]
+    fn asking_for_where_the_page_already_is_does_not_load_it_again() {
+        let mut harness = Harness::new(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+
+        // The user follows a link to b.
+        harness.events.borrow_mut().push(WebViewEvent::Loading {
+            url: example_url("b"),
+        });
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+        harness.log();
+
+        harness.frame(vec![], |ui| {
+            show(ui, "b");
+        });
+        assert_eq!(harness.log(), ["place"]);
+
+        harness.frame(vec![], |ui| {
+            show(ui, "c");
+        });
+        assert_eq!(harness.log(), ["load https://c.example/", "place"]);
     }
 
     #[test]
