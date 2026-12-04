@@ -728,8 +728,7 @@ pub fn cef_install_ui(ui: &mut Ui) -> crate::CefInstallStatus {
             install_button(ui, "Try again");
         }
         CefInstallStatus::Installed => {}
-        // `CefInstallStatus` is non-exhaustive for apps, so the fallback arm covers `NotInstalled`.
-        _ => {
+        CefInstallStatus::NotInstalled => {
             ui.label("The webview needs Chromium (CEF), which isn't installed.");
             install_button(ui, "Download Chromium");
         }
