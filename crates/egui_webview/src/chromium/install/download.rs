@@ -49,21 +49,17 @@ pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>, download_url: Opti
             total: None,
         });
     }
-    let ctx = ctx.clone();
     let spawned = std::thread::Builder::new()
         .name("egui_webview_cef_install".to_owned())
         .spawn({
             let ctx = ctx.clone();
             move || {
-                let _finish = Finish(ctx.clone());
-                let result = run(cef_dir.as_deref(), download_url.as_deref(), &ctx);
+                let mut finish = Finish { ctx, result: None };
+                let result = run(cef_dir.as_deref(), download_url.as_deref(), &finish.ctx);
                 if let Err(err) = &result {
                     log::warn!("egui_webview: failed to install CEF: {err}");
                 }
-                *lock_install() = Some(match result {
-                    Ok(()) => CefInstallStatus::Installed,
-                    Err(err) => CefInstallStatus::InstallFailed(err),
-                });
+                finish.result = Some(result);
             }
         });
     if let Err(err) = spawned {
@@ -73,20 +69,27 @@ pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>, download_url: Opti
     }
 }
 
-/// Runs when the install thread ends. It repaints, so that the app shows the result.
+/// Stores the result of the install when the install thread ends, and repaints, so that the
+/// app shows it.
 ///
-/// If the thread panicked, the status would stay `Installing` forever, and nothing could start
-/// a new install. So that counts as a failed install.
-struct Finish(egui::Context);
+/// It does that when it is dropped, so that a thread that panicked also stores a result. The
+/// status would otherwise stay `Installing` forever, and nothing could start a new install.
+struct Finish {
+    ctx: egui::Context,
+
+    /// What [`run`] returned. `None` if it panicked.
+    result: Option<Result<(), CefInstallError>>,
+}
 
 impl Drop for Finish {
     fn drop(&mut self) {
-        let mut install = lock_install();
-        if matches!(*install, Some(CefInstallStatus::Installing { .. })) {
-            *install = Some(CefInstallStatus::InstallFailed(CefInstallError::Stopped));
-        }
-        drop(install);
-        self.0.request_repaint();
+        let status = match self.result.take() {
+            Some(Ok(())) => CefInstallStatus::Installed,
+            Some(Err(err)) => CefInstallStatus::InstallFailed(err),
+            None => CefInstallStatus::InstallFailed(CefInstallError::Stopped),
+        };
+        *lock_install() = Some(status);
+        self.ctx.request_repaint();
     }
 }
 
@@ -327,7 +330,7 @@ impl<R: Read> Read for Download<'_, R> {
         // Often enough for a smooth progress bar, without a repaint for every packet.
         if self.reported + (1 << 20) <= self.downloaded || read == 0 {
             self.reported = self.downloaded;
-            *super::download::lock_install() = Some(CefInstallStatus::Installing {
+            *lock_install() = Some(CefInstallStatus::Installing {
                 downloaded: self.downloaded,
                 total: self.total,
             });
