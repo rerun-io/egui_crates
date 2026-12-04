@@ -111,30 +111,12 @@ pub struct WebViewResponse {
     /// the keyboard focus.
     pub response: Response,
 
-    /// Why there is no page, if [`crate::WebView::show`] couldn't create it. The rect is still
-    /// reserved, so you can show something of your own in it.
+    /// Why there is no page, if [`crate::WebView::show`] couldn't create it. The page's rect
+    /// then shows the error, or the CEF install UI.
     ///
     /// [`Error::CefNotInstalled`] means CEF's files are missing. Always `None` from
     /// [`WebViewInstance::ui`], because a [`WebViewInstance`] has its page.
     pub error: Option<Arc<Error>>,
-}
-
-/// Whether [`WebViewInstance::new`] and [`crate::WebView`] show their pages with CEF.
-///
-/// That depends on the platform and on the `EGUI_WEBVIEW_BACKEND` environment variable. It
-/// is always `false` without the `cef` feature.
-///
-/// Use it with `cef_status` to find out whether webviews need a CEF that isn't installed:
-///
-/// ```ignore
-/// let needs_install =
-///     egui_webview::uses_cef() && !egui_webview::cef_status().is_installed();
-/// ```
-///
-/// On a platform with a system webview, `cef_status` alone would say that CEF is missing,
-/// although no webview needs it.
-pub fn uses_cef() -> bool {
-    cfg!(cef_backend) && DefaultBackend::pick() == DefaultBackend::Cef
 }
 
 /// The backends that [`WebViewInstance::new`] chooses from.
@@ -174,11 +156,8 @@ impl DefaultBackend {
     }
 
     /// The backend that [`WebViewInstance::new`] uses.
-    ///
-    /// The environment is read once, so that an app can ask in every frame.
     fn pick() -> Self {
-        static PICKED: std::sync::OnceLock<DefaultBackend> = std::sync::OnceLock::new();
-        *PICKED.get_or_init(|| Self::from_env().unwrap_or(Self::FOR_TARGET))
+        Self::from_env().unwrap_or(Self::FOR_TARGET)
     }
 }
 

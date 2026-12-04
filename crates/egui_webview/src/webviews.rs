@@ -371,7 +371,6 @@ pub struct WebView<'a> {
     style: &'a PageStyle,
     trust: PageTrust,
     size: Option<Vec2>,
-    cef_install_ui: bool,
 }
 
 /// A [`WebViewSource`] that borrows its content.
@@ -410,22 +409,7 @@ impl<'a> WebView<'a> {
             style: &PageStyle::EngineDefault,
             trust: PageTrust::Isolated,
             size: None,
-            cef_install_ui: true,
         }
-    }
-
-    /// Whether to show `egui_webview::cef_install_ui` in place of a page that can't be
-    /// created because CEF isn't installed. The default is `true`.
-    ///
-    /// With `false`, the page's rect stays empty, and [`WebViewResponse::error`] is
-    /// [`Error::CefNotInstalled`]. Show your own UI in the rect, and call `cef_install` when
-    /// the user agrees. The page appears once CEF is there.
-    ///
-    /// This does nothing without the `cef` feature.
-    #[inline]
-    pub fn cef_install_ui(mut self, show: bool) -> Self {
-        self.cef_install_ui = show;
-        self
     }
 
     /// Shows the page at `url`.
@@ -490,8 +474,7 @@ impl<'a> WebView<'a> {
     ///
     /// If it can't be created because CEF isn't installed, this shows that, with a button
     /// that downloads CEF if the `cef-download` feature is on, and then the progress. The page
-    /// appears when CEF is there. To ask the user in your own way, turn that off with
-    /// [`Self::cef_install_ui`].
+    /// appears when CEF is there.
     ///
     /// In both cases, [`WebViewResponse::error`] says why there is no page.
     pub fn show(self, ui: &mut Ui) -> WebViewResponse {
@@ -501,7 +484,6 @@ impl<'a> WebView<'a> {
             style,
             trust,
             size,
-            cef_install_ui: show_cef_install_ui,
         } = self;
         let size = size.unwrap_or_else(|| ui.available_size());
 
@@ -546,14 +528,11 @@ impl<'a> WebView<'a> {
             #[cfg(cef_backend)]
             Some(Err(failed)) if is_cef_missing(&failed) => {
                 let mut response = placeholder(ui, id, size, None, events);
-                if show_cef_install_ui {
-                    missing_cef_ui(ui, response.response.rect);
-                }
+                missing_cef_ui(ui, response.response.rect);
                 response.error = Some(failed);
                 return response;
             }
             Some(Err(failed)) => {
-                _ = show_cef_install_ui;
                 let mut response = placeholder(ui, id, size, Some(&failed.to_string()), events);
                 response.error = Some(failed);
                 return response;

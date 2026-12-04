@@ -61,7 +61,7 @@ pub use chromium::{
     CefProcess, run_subprocess as run_cef_subprocess, status as cef_status,
 };
 pub use code::{Css, JavaScript};
-pub use instance::{WebViewInstance, WebViewResponse, uses_cef};
+pub use instance::{WebViewInstance, WebViewResponse};
 pub use runtime::Runtime;
 pub use style::PageStyle;
 pub use trust::PageTrust;
