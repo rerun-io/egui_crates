@@ -5,9 +5,10 @@ use egui::{
     Context, EmbeddedViewOutput, FocusDirection, Id, Key, Modifiers, Response, Theme, Ui, Vec2,
 };
 
+use crate::error_page::{self, Recovery};
 use crate::{
     Backend, Css, Error, JavaScript, PageStatus, PageStyle, PageTrust, PageWidget, Url,
-    WebViewEvent, WebViewSource,
+    WebViewEvent, WebViewSource, warn,
 };
 
 /// A web page shown as an egui widget.
@@ -44,6 +45,9 @@ pub struct WebViewInstance {
 
     /// See [`Self::status`].
     status: PageStatus,
+
+    /// See [`Self::set_error_page`].
+    error_page: bool,
 }
 
 /// The [`PageStyle`] of a page, and what the page was last given of it.
@@ -276,6 +280,7 @@ impl WebViewInstance {
             style: StyleState::default(),
             trust: PageTrust::default(),
             status: PageStatus::default(),
+            error_page: true,
         }
     }
 
@@ -380,6 +385,15 @@ impl WebViewInstance {
         &self.status
     }
 
+    /// Whether [`Self::ui`] shows an error page in place of a page that failed to load, or
+    /// that crashed. The default is `true`.
+    ///
+    /// The error page says what went wrong, and has a button that loads the page again. Turn
+    /// it off to show your own, from [`WebViewResponse::status`].
+    pub fn set_error_page(&mut self, error_page: bool) {
+        self.error_page = error_page;
+    }
+
     /// Loads `source`, replacing the current page.
     ///
     /// # Errors
@@ -453,24 +467,46 @@ impl WebViewInstance {
     /// On the web, the app can't focus an element of a cross-origin page. For such a page, the
     /// focus enters the page with the user's next Tab or Shift-Tab, which the browser handles.
     ///
+    /// If the page failed to load, or crashed, this shows an error page in its place. See
+    /// [`Self::set_error_page`].
+    ///
     /// Only call this in the root viewport. Other viewports aren't supported yet.
     pub fn ui(&mut self, ui: &mut Ui, size: Vec2) -> WebViewResponse {
         let id = self.id;
+        // Take the events first, so that this pass shows the page's current status.
+        let events = self.take_events();
 
         if ui.memory(|mem| !mem.has_focus(id)) {
             self.blur();
         }
         let page_focus = self.poll_focus();
 
-        let shown = show_widget(ui, id, size, &*self.widget, page_focus);
-        if let Some(change) = shown.focus_change {
-            self.apply_focus(change);
-        }
-        let events = self.take_events();
+        let response = if self.error_page
+            && let Some(shown) = error_page::show(ui, id, size, &self.status)
+        {
+            if let Some(recovery) = shown.recovery {
+                self.recover(recovery);
+            }
+            shown.response
+        } else {
+            let shown = show_widget(ui, id, size, &*self.widget, page_focus);
+            if let Some(change) = shown.focus_change {
+                self.apply_focus(change);
+            }
+            shown.response
+        };
         WebViewResponse {
             events,
             status: self.status.clone(),
-            response: shown.response,
+            response,
+        }
+    }
+
+    /// Does what the user asked for in the error page.
+    fn recover(&mut self, recovery: Recovery) {
+        match recovery {
+            Recovery::Load(url) => warn("load the page again", self.load_url(url)),
+            Recovery::Reload => self.reload(),
         }
     }
 
