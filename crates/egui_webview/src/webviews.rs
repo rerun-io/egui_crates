@@ -64,16 +64,12 @@ struct Page {
     /// The source that [`WebView::show`] last asked for.
     source: Option<Arc<WebViewSource>>,
 
-    /// The trust that [`WebView::show`] last asked for.
-    trust: PageTrust,
-
     /// The URL of the document in the page, from its latest load. It differs from `source`
     /// once the user follows a link.
     url: Option<Url>,
 
-    /// The page, or why there is none: it couldn't be created, or it couldn't take the source
-    /// or the trust that [`WebView::show`] asked for. A failed page is tried again when the
-    /// source or the trust changes, and not before.
+    /// The page, or why it couldn't be created. A failed page is tried again when the source
+    /// changes, and not before.
     instance: Result<WebViewInstance, Error>,
 }
 
@@ -180,32 +176,25 @@ impl WebViews {
         let mut is_new_page = false;
 
         let page = if let Some(page) = pages.iter_mut().find(|page| page.id == id) {
-            // The source, if the builder was told to show something else.
-            let new_source = source
-                .as_ref()
-                .filter(|new| page.source.as_ref() != Some(*new));
             if let Ok(instance) = &mut page.instance {
-                // An app that follows the page, such as by showing the URL of a link that the
-                // user clicked, asks for where the page already is.
-                let to_load = new_source.filter(|new| !is_at(page.url.as_ref(), new));
-                let result = instance
-                    .set_trust(trust)
-                    .and_then(|()| to_load.map_or(Ok(()), |new| instance.load(new)));
-                if let Err(err) = result {
-                    // The page can't be what its widget asked for, so the error takes its
-                    // place, as for a page that couldn't be created.
-                    is_new_page = true;
-                    page.instance = Err(err);
-                    page.url = None;
-                }
-            } else if new_source.is_some() || page.trust != trust {
-                is_new_page = true;
-                page.instance = create_page(create, ctx, id, source.as_deref(), trust);
+                instance.set_trust(trust);
             }
-            if new_source.is_some() {
+            if let Some(new) = &source
+                && page.source.as_ref() != Some(new)
+            {
+                // The builder was told to show something else.
+                if let Ok(instance) = &mut page.instance {
+                    // An app that follows the page, such as by showing the URL of a link that
+                    // the user clicked, asks for where the page already is.
+                    if !is_at(page.url.as_ref(), new) {
+                        instance.load(new);
+                    }
+                } else {
+                    is_new_page = true;
+                    page.instance = create_page(create, ctx, id, source.as_deref(), trust);
+                }
                 page.source = source;
             }
-            page.trust = trust;
             page
         } else {
             is_new_page = true;
@@ -213,7 +202,6 @@ impl WebViews {
                 id,
                 instance: create_page(create, ctx, id, source.as_deref(), trust),
                 source,
-                trust,
                 url: None,
             })
         };
@@ -232,20 +220,15 @@ impl WebViews {
             }
 
             let mut focus_change = None;
-            let mut failed = Vec::new();
             for command in commands {
-                let result = match command {
+                match command {
                     Command::Load(source) => instance.load(&source),
                     Command::EvaluateScript(script) => instance.evaluate_script(&script),
                     Command::Reload => instance.reload(),
                     Command::Back => instance.back(),
                     Command::Forward => instance.forward(),
-                    Command::ChangeFocus(change) => {
-                        focus_change = Some(change);
-                        Ok(())
-                    }
-                };
-                failed.extend(result.err());
+                    Command::ChangeFocus(change) => focus_change = Some(change),
+                }
             }
 
             // The order matters here. First tell the page what the widget saw in the pass, and
@@ -266,12 +249,6 @@ impl WebViews {
                     page.url = Some(url.clone());
                 }
             }
-            // The widget hears of the commands that failed with the page's other events.
-            events.extend(
-                failed
-                    .into_iter()
-                    .map(|error| WebViewEvent::CommandFailed { error }),
-            );
 
             instance.place(ctx, views);
         } else if let Err(err) = &page.instance {
@@ -314,9 +291,9 @@ fn create_page(
     }
     // Load the source only once the page has its trust.
     let mut instance = create(ctx, id, &empty)?;
-    instance.set_trust(trust)?;
+    instance.set_trust(trust);
     if let Some(source) = source {
-        instance.load(source)?;
+        instance.load(source);
     }
     Ok(instance)
 }
@@ -467,9 +444,8 @@ impl<'a> WebView<'a> {
     ///
     /// The page takes part in egui's keyboard focus, as with [`WebViewInstance::ui`].
     ///
-    /// If the page can't be created, or can't take the source or the trust that this asks
-    /// for, this shows the error as text in the page's rect. If the page failed to load, or
-    /// crashed, this shows an error page in its place. See
+    /// If the page can't be created, this shows the error as text in the page's rect. If the
+    /// page failed to load, or crashed, this shows an error page in its place. See
     /// [`Self::error_page_on_failure`].
     pub fn show(self, ui: &mut Ui) -> WebViewResponse {
         let Self {
@@ -671,36 +647,36 @@ mod tests {
     }
 
     impl FakeBackend {
-        /// Writes down `what` the page was told to do, and does it unless it refuses.
-        fn told(&self, what: String) -> Result<(), Error> {
+        /// Writes down `what` the page was told to do, and reports a failure if it refuses.
+        fn told(&self, what: String) {
             self.log.borrow_mut().push(what);
             if self.refuse.get() {
-                Err(Error::Unsupported)
-            } else {
-                Ok(())
+                self.events.borrow_mut().push(WebViewEvent::CommandFailed {
+                    error: Error::Unsupported,
+                });
             }
         }
     }
 
     impl Backend for FakeBackend {
-        fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-            self.told(format!("load {}", describe(source)))
+        fn load(&mut self, source: &WebViewSource) {
+            self.told(format!("load {}", describe(source)));
         }
 
-        fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-            self.told(format!("script {script}"))
+        fn evaluate_script(&mut self, script: &str) {
+            self.told(format!("script {script}"));
         }
 
-        fn reload(&mut self) -> Result<(), Error> {
-            self.told("reload".to_owned())
+        fn reload(&mut self) {
+            self.told("reload".to_owned());
         }
 
-        fn back(&mut self) -> Result<(), Error> {
-            self.told("back".to_owned())
+        fn back(&mut self) {
+            self.told("back".to_owned());
         }
 
-        fn forward(&mut self) -> Result<(), Error> {
-            self.told("forward".to_owned())
+        fn forward(&mut self) {
+            self.told("forward".to_owned());
         }
 
         fn can_go_back(&self) -> bool {
@@ -736,8 +712,8 @@ mod tests {
 
         fn apply_style(&mut self, _script: &JavaScript) {}
 
-        fn set_trust(&mut self, trust: PageTrust) -> Result<(), Error> {
-            self.told(format!("trust {trust:?}"))
+        fn set_trust(&mut self, trust: PageTrust) {
+            self.told(format!("trust {trust:?}"));
         }
 
         fn has_focus(&self) -> bool {
@@ -1062,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_cannot_load_its_new_source_gives_its_place_to_the_error() {
+    fn a_new_source_that_the_page_refuses_is_sent_as_an_event() {
         let mut harness = Harness::new(false);
         harness.frame(vec![], |ui| {
             show(ui, "a");
@@ -1070,41 +1046,14 @@ mod tests {
         harness.log();
 
         harness.refuse.set(true);
-        for _ in 0..2 {
-            harness.frame(vec![], |ui| {
-                show(ui, "b");
-            });
-        }
-        assert_eq!(harness.log(), ["load https://b.example/", "close"]);
-
-        harness.refuse.set(false);
         harness.frame(vec![], |ui| {
-            show(ui, "c");
+            show(ui, "b");
         });
-        assert_eq!(harness.log(), ["create https://c.example/", "hide"]);
-    }
-
-    #[test]
-    fn a_page_that_cannot_take_its_new_trust_is_closed_until_the_trust_changes() {
-        let mut harness = Harness::new(false);
-        harness.frame(vec![], |ui| {
-            show(ui, "a");
-        });
-        harness.log();
-
-        harness.refuse.set(true);
-        for _ in 0..2 {
-            harness.frame(vec![], |ui| {
-                show_with_trust(ui, "a", PageTrust::Full);
-            });
-        }
-        assert_eq!(harness.log(), ["trust Full", "close"]);
-
-        harness.refuse.set(false);
-        harness.frame(vec![], |ui| {
-            show(ui, "a");
-        });
-        assert_eq!(harness.log(), ["create https://a.example/", "hide"]);
+        let mut events = Vec::new();
+        harness.frame(vec![], |ui| events = show(ui, "b").events);
+        assert!(matches!(&events[..], [WebViewEvent::CommandFailed { .. }]));
+        // The page stays, and isn't told the same source again.
+        assert_eq!(harness.log(), ["load https://b.example/", "place", "place"]);
     }
 
     #[test]
@@ -1317,11 +1266,11 @@ mod tests {
         assert!(pass(vec![key(egui::Key::Enter)]).is_empty());
         assert_eq!(*log.borrow(), ["reload"]);
 
-        // The page hears of a reload that fails.
+        // The page hears of a reload that fails, in the next pass.
         refuse.set(true);
-        let page_events = pass(vec![key(egui::Key::Enter)]);
+        pass(vec![key(egui::Key::Enter)]);
         assert!(matches!(
-            &page_events[..],
+            &pass(vec![])[..],
             [WebViewEvent::CommandFailed { .. }]
         ));
     }

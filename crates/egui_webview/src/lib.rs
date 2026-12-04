@@ -177,11 +177,13 @@ pub enum WebViewEvent {
     /// `window.parent.postMessage(text, "*")` instead, and only string messages are reported.
     Message(String),
 
-    /// Something that the webview did after the call that asked for it failed, so the call
-    /// couldn't return the error.
+    /// Something that the page was asked to do failed, such as [`WebViewInstance::back`] on the
+    /// web for a cross-origin page.
     ///
-    /// The commands of [`WebView`], such as [`WebView::load`], run after the pass. So does the
-    /// button of the error page. On the web, a script waits until its page has loaded.
+    /// The calls that ask the page to do something report their failures here, and return
+    /// nothing: the methods of [`WebViewInstance`] and the commands of [`WebView`]. So does the
+    /// button of the error page. A load that the engine starts, but that fails later, is a
+    /// [`Self::LoadFailed`] instead.
     CommandFailed {
         /// Why it failed.
         error: Error,

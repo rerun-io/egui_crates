@@ -325,15 +325,14 @@ impl WebViewInstance {
     /// source only with the new trust, create the webview with an empty
     /// [`WebViewSource::Html`], set the trust, and then [`Self::load`] the source.
     ///
-    /// # Errors
-    /// If the page can't load its source again with the new trust, such as on the web a URL
-    /// that only [`PageTrust::Full`] can load. The page then keeps the trust it had.
-    pub fn set_trust(&mut self, trust: PageTrust) -> Result<(), Error> {
+    /// If the new trust can't load the current source, such as on the web a URL that only
+    /// [`PageTrust::Full`] can load, the page is empty instead, and the next events have a
+    /// [`WebViewEvent::CommandFailed`].
+    pub fn set_trust(&mut self, trust: PageTrust) {
         if self.settings.trust != trust {
-            self.backend.set_trust(trust)?;
             self.settings.trust = trust;
+            self.backend.set_trust(trust);
         }
-        Ok(())
     }
 
     /// See [`Self::set_trust`].
@@ -408,28 +407,25 @@ impl WebViewInstance {
 
     /// Loads `source`, replacing the current page.
     ///
-    /// # Errors
-    /// If the page can't start loading, for example because the engine can't parse the URL.
-    /// Errors that occur while the page loads aren't reported.
-    pub fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-        self.backend.load(source)
+    /// If the page can't start loading, such as on the web for a URL that its trust doesn't
+    /// allow, the next events have a [`WebViewEvent::CommandFailed`]. A load that fails later
+    /// is a [`WebViewEvent::LoadFailed`].
+    pub fn load(&mut self, source: &WebViewSource) {
+        self.backend.load(source);
     }
 
-    /// Loads the page at `url`.
-    ///
-    /// # Errors
-    /// See [`Self::load`].
-    pub fn load_url(&mut self, url: Url) -> Result<(), Error> {
-        self.load(&WebViewSource::Url(url))
+    /// Loads the page at `url`. See [`Self::load`].
+    pub fn load_url(&mut self, url: Url) {
+        self.load(&WebViewSource::Url(url));
     }
 
     /// Runs `script` in the page.
     ///
-    /// # Errors
-    /// If the script can't be passed to the page, for example on the web for a cross-origin
-    /// page. Most engines run the script asynchronously, so exceptions it throws aren't reported.
-    pub fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-        self.backend.evaluate_script(script)
+    /// If the script can't be passed to the page, such as on the web for a cross-origin page,
+    /// the next events have a [`WebViewEvent::CommandFailed`]. Most engines run the script
+    /// asynchronously, so exceptions it throws aren't reported.
+    pub fn evaluate_script(&mut self, script: &str) {
+        self.backend.evaluate_script(script);
     }
 
     /// Reloads the current page.
@@ -438,33 +434,23 @@ impl WebViewInstance {
     ///
     /// On the web, this loads the last [`WebViewSource`] again and so discards any navigation
     /// since then, because only a same-origin page lets the app call `location.reload()`.
-    ///
-    /// # Errors
-    /// If the page can't start to load again. A load that fails later is a
-    /// [`WebViewEvent::LoadFailed`] instead.
-    pub fn reload(&mut self) -> Result<(), Error> {
-        self.backend.reload()
+    pub fn reload(&mut self) {
+        self.backend.reload();
     }
 
     /// Navigates back in the webview's session history.
     ///
     /// On the web, the `<iframe>` shares the joint session history of the browser tab, so when
     /// the page has nothing to go back to, this navigates the app's own document back instead.
-    ///
-    /// # Errors
-    /// On the web, for a cross-origin page, because the app can't run scripts in it. With CEF,
-    /// this doesn't fail. A navigation that fails later is a [`WebViewEvent::LoadFailed`]
-    /// instead.
-    pub fn back(&mut self) -> Result<(), Error> {
-        self.backend.back()
+    /// The app can't run scripts in a cross-origin page, so for one this fails, and the next
+    /// events have a [`WebViewEvent::CommandFailed`].
+    pub fn back(&mut self) {
+        self.backend.back();
     }
 
     /// Navigates forward in the webview's session history. See [`Self::back`] for the web.
-    ///
-    /// # Errors
-    /// See [`Self::back`].
-    pub fn forward(&mut self) -> Result<(), Error> {
-        self.backend.forward()
+    pub fn forward(&mut self) {
+        self.backend.forward();
     }
 
     /// Whether [`Self::back`] has a page to go to.
@@ -497,7 +483,7 @@ impl WebViewInstance {
     pub fn ui(&mut self, ui: &mut Ui, size: Vec2) -> WebViewResponse {
         let id = self.id;
         // Take the events first, so that this pass shows the page's current status.
-        let mut events = self.take_events();
+        let events = self.take_events();
 
         if ui.memory(|mem| !mem.has_focus(id)) {
             self.blur();
@@ -507,10 +493,8 @@ impl WebViewInstance {
         let response = if self.settings.error_page_on_failure
             && let Some(shown) = error_page::show(ui, id, size, &self.status)
         {
-            if let Some(recovery) = shown.recovery
-                && let Err(err) = self.recover(recovery)
-            {
-                events.push(WebViewEvent::CommandFailed { error: err });
+            if let Some(recovery) = shown.recovery {
+                self.recover(recovery);
             }
             shown.response
         } else {
@@ -528,7 +512,7 @@ impl WebViewInstance {
     }
 
     /// Does what the user asked for in the error page.
-    fn recover(&mut self, recovery: Recovery) -> Result<(), Error> {
+    fn recover(&mut self, recovery: Recovery) {
         match recovery {
             Recovery::Load(url) => self.load_url(url),
             Recovery::Reload => self.reload(),

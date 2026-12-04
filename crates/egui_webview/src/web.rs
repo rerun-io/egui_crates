@@ -301,7 +301,7 @@ impl IframeBackend {
         };
         // Set the source before the `<iframe>` is in the document, so that it doesn't load
         // `about:blank` first.
-        this.load(source)?;
+        this.try_load(source)?;
         parent.append_child(&this.container).map_err(js_error)?;
         Ok(this)
     }
@@ -366,8 +366,9 @@ impl IframeBackend {
     }
 }
 
-impl Backend for IframeBackend {
-    fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
+impl IframeBackend {
+    /// Loads `source`, or says why the page can't start loading it.
+    fn try_load(&mut self, source: &WebViewSource) -> Result<(), Error> {
         if let WebViewSource::Url(url) = source {
             self.trust.check(url)?;
         }
@@ -407,27 +408,41 @@ impl Backend for IframeBackend {
         Ok(())
     }
 
-    fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-        if self.loaded.get() {
-            run_script(&self.iframe, script)
-        } else {
-            self.pending_scripts.borrow_mut().push(script.to_owned());
-            Ok(())
+    /// Reports a call that failed as a [`WebViewEvent::CommandFailed`].
+    fn report(&self, error: Error) {
+        self.events
+            .borrow_mut()
+            .push(WebViewEvent::CommandFailed { error });
+    }
+}
+
+impl Backend for IframeBackend {
+    fn load(&mut self, source: &WebViewSource) {
+        if let Err(err) = self.try_load(source) {
+            self.report(err);
         }
     }
 
-    fn reload(&mut self) -> Result<(), Error> {
+    fn evaluate_script(&mut self, script: &str) {
+        if !self.loaded.get() {
+            self.pending_scripts.borrow_mut().push(script.to_owned());
+        } else if let Err(err) = run_script(&self.iframe, script) {
+            self.report(err);
+        }
+    }
+
+    fn reload(&mut self) {
         // A cross-origin page doesn't let the app call `location.reload()`, so load the source
         // again. This discards any navigation within the page since the last `load`.
-        self.load(&self.source.clone())
+        self.load(&self.source.clone());
     }
 
-    fn back(&mut self) -> Result<(), Error> {
-        self.evaluate_script("history.back()")
+    fn back(&mut self) {
+        self.evaluate_script("history.back()");
     }
 
-    fn forward(&mut self) -> Result<(), Error> {
-        self.evaluate_script("history.forward()")
+    fn forward(&mut self) {
+        self.evaluate_script("history.forward()");
     }
 
     fn can_go_back(&self) -> bool {
@@ -482,14 +497,16 @@ impl Backend for IframeBackend {
         }
     }
 
-    fn set_trust(&mut self, trust: PageTrust) -> Result<(), Error> {
+    fn set_trust(&mut self, trust: PageTrust) {
         if self.trust == trust {
-            return Ok(());
+            return;
         }
-        let old_trust = std::mem::replace(&mut self.trust, trust);
-        // A page that can't load with the new trust keeps its document, and so its old trust.
-        self.load(&self.source.clone())
-            .inspect_err(|_| self.trust = old_trust)
+        self.trust = trust;
+        if let Err(err) = self.try_load(&self.source.clone()) {
+            // The document must not keep the trust that the app took back.
+            self.report(err);
+            self.load(&WebViewSource::Html(String::new()));
+        }
     }
 
     fn set_theme(&mut self, theme: Theme) {

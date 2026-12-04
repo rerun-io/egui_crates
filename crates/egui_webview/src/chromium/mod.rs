@@ -481,29 +481,29 @@ impl Context {
 }
 
 impl Backend for CefBackend {
-    fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-        self.main_frame()?
-            .load_url(Some(&source_url(source).as_str().into()));
-        Ok(())
+    fn load(&mut self, source: &WebViewSource) {
+        match self.main_frame() {
+            Ok(frame) => frame.load_url(Some(&source_url(source).as_str().into())),
+            Err(error) => self.context.send(WebViewEvent::CommandFailed { error }),
+        }
     }
 
-    fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-        self.run_script(script)
+    fn evaluate_script(&mut self, script: &str) {
+        if let Err(error) = self.run_script(script) {
+            self.context.send(WebViewEvent::CommandFailed { error });
+        }
     }
 
-    fn reload(&mut self) -> Result<(), Error> {
+    fn reload(&mut self) {
         self.browser.reload();
-        Ok(())
     }
 
-    fn back(&mut self) -> Result<(), Error> {
+    fn back(&mut self) {
         self.browser.go_back();
-        Ok(())
     }
 
-    fn forward(&mut self) -> Result<(), Error> {
+    fn forward(&mut self) {
         self.browser.go_forward();
-        Ok(())
     }
 
     fn can_go_back(&self) -> bool {
@@ -526,9 +526,8 @@ impl Backend for CefBackend {
         self.run_script(&script.0).ok();
     }
 
-    fn set_trust(&mut self, _trust: PageTrust) -> Result<(), Error> {
+    fn set_trust(&mut self, _trust: PageTrust) {
         // CEF keeps every page in a process apart from the app.
-        Ok(())
     }
 
     fn set_theme(&mut self, theme: Theme) {

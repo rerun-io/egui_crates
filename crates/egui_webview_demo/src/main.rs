@@ -137,15 +137,15 @@ impl Browser {
     /// The bar of a browser window: everything in one row.
     fn toolbar(&mut self, ui: &mut egui::Ui, log: &mut Vec<String>) {
         ui.horizontal(|ui| {
-            self.nav_buttons(ui, log);
-            ui.menu_button("☰", |ui| self.page_menu(ui, log));
+            self.nav_buttons(ui);
+            ui.menu_button("☰", |ui| self.page_menu(ui));
             self.url_field(ui, log);
         });
     }
 
     /// Back, forward and reload: square, and framed only on hover like the menu buttons next
     /// to them.
-    fn nav_buttons(&mut self, ui: &mut egui::Ui, log: &mut Vec<String>) {
+    fn nav_buttons(&mut self, ui: &mut egui::Ui) {
         let webview = &mut self.webview;
         let side = ui.spacing().interact_size.y;
         let nav = |ui: &mut egui::Ui, enabled: bool, glyph: &str, hover: &str| {
@@ -157,36 +157,33 @@ impl Browser {
                 .clicked()
         };
         if nav(ui, webview.can_go_back(), "⏴", "Back") {
-            report(log, webview.back());
+            webview.back();
         }
         if nav(ui, webview.can_go_forward(), "⏵", "Forward") {
-            report(log, webview.forward());
+            webview.forward();
         }
         if nav(ui, true, "⟳", "Reload") {
-            report(log, webview.reload());
+            webview.reload();
         }
     }
 
     /// The items of the page menu, in the menu bar of the main page and under ☰ in a window.
-    fn page_menu(&mut self, ui: &mut egui::Ui, log: &mut Vec<String>) {
+    fn page_menu(&mut self, ui: &mut egui::Ui) {
         let webview = &mut self.webview;
         for (name, url) in SOURCES {
             if ui.button(name).clicked() {
-                report(log, webview.load(&source(url)));
+                webview.load(&source(url));
             }
         }
         ui.separator();
         if ui.button("Run script").clicked() {
-            report(
-                log,
-                webview.evaluate_script(
-                    "document.body.style.background = `hsl(${Math.random() * 360}, 60%, 85%)`",
-                ),
+            webview.evaluate_script(
+                "document.body.style.background = `hsl(${Math.random() * 360}, 60%, 85%)`",
             );
         }
         let reload = egui::Button::new("Reload").shortcut_text(ui.ctx().format_shortcut(&RELOAD));
         if ui.add(reload).clicked() {
-            report(log, webview.reload());
+            webview.reload();
         }
     }
 
@@ -203,7 +200,7 @@ impl Browser {
                 field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             if go_clicked || entered {
                 match self.url.parse() {
-                    Ok(url) => report(log, self.webview.load_url(url)),
+                    Ok(url) => self.webview.load_url(url),
                     Err(err) => log.push(format!("Invalid URL {:?}: {err}", self.url)),
                 }
             }
@@ -230,7 +227,7 @@ impl Browser {
                 WebViewEvent::NewWindowRequested { url, user_gesture } => {
                     // Open the page here, unless it is a popup that no click asked for.
                     if user_gesture {
-                        report(log, self.webview.load(&WebViewSource::Url(url.clone())));
+                        self.webview.load(&WebViewSource::Url(url.clone()));
                     }
                     format!("New window requested: {}", short_url(&url))
                 }
@@ -325,7 +322,7 @@ impl eframe::App for DemoApp {
 
         let mut open_window = ui.input_mut(|input| input.consume_shortcut(&NEW_WINDOW));
         if ui.input_mut(|input| input.consume_shortcut(&RELOAD)) {
-            report(log, main.webview.reload());
+            main.webview.reload();
         }
 
         egui::Panel::top("toolbar").show(ui, |ui| {
@@ -342,7 +339,7 @@ impl eframe::App for DemoApp {
                         windows.clear();
                     }
                 });
-                ui.menu_button("Page", |ui| main.page_menu(ui, log));
+                ui.menu_button("Page", |ui| main.page_menu(ui));
                 ui.menu_button("Demo", |ui| {
                     if ui.button("Show modal…").clicked() {
                         *show_modal = true;
@@ -383,7 +380,7 @@ impl eframe::App for DemoApp {
                         }
                     }
                     ui.separator();
-                    main.nav_buttons(ui, log);
+                    main.nav_buttons(ui);
                     main.url_field(ui, log);
                 });
             });
@@ -503,12 +500,6 @@ fn short_url(url: &egui_webview::Url) -> &str {
         "data:…"
     } else {
         url.as_str()
-    }
-}
-
-fn report(log: &mut Vec<String>, result: Result<(), egui_webview::Error>) {
-    if let Err(err) = result {
-        log.push(format!("Error: {err}"));
     }
 }
 
