@@ -313,9 +313,15 @@ fn unpack(archive: &mut impl Read, dest: &Path) -> Result<(), CefInstallError> {
             // This also sets the file's mode, which CEF's libraries and `chrome-sandbox`
             // need.
             entry.unpack(&path).map_err(unpack_error)?;
+        } else {
+            // A link could point out of `dest`. CEF's archives have none in these folders, so
+            // an install without this entry is probably broken.
+            log::warn!(
+                "egui_webview: skipped an entry of the CEF archive that is neither a file nor \
+                 a folder, but {entry_type:?}. Path: {}",
+                path.display()
+            );
         }
-        // Other kinds of entries, such as links, could point out of `dest`. CEF's
-        // archives for Linux and Windows have none.
     }
     Ok(())
 }
