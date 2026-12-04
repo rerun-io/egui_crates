@@ -673,7 +673,7 @@ fn missing_cef_ui(ui: &mut Ui, rect: egui::Rect) {
 /// - Installed: nothing.
 ///
 /// A [`WebView`] shows this by itself in place of a page that waits for CEF. Use it with a
-/// [`WebViewInstance`], or anywhere else in your app. The `cef_install` example is a whole
+/// [`WebViewInstance`], or anywhere else in your app. The `minimal_instance` example is a whole
 /// app that does this:
 ///
 /// ```ignore

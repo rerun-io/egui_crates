@@ -117,9 +117,10 @@ pub struct CefInitOptions {
     ///    layout that the `cef` crate uses for `CEF_PATH` at build time.
     /// 2. `cef_dir` itself.
     /// 3. Next to the executable, or in the app bundle on macOS.
-    /// 4. Where the `CEF_PATH` environment variable says, or where the `cef` crate put CEF at
-    ///    build time. The second only counts while the executable is in the `target` folder
-    ///    it was built in, so not in an app that you ship.
+    /// 4. Where the `CEF_PATH` environment variable says, as a help for development.
+    ///
+    /// The build's own copy of CEF in `target` isn't used, so an app finds CEF where it would
+    /// on a user's machine.
     ///
     /// `cef_install` needs this folder. With `None`, there is nowhere to install CEF.
     ///

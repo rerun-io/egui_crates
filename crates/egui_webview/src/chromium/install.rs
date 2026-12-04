@@ -1,9 +1,9 @@
 //! Where CEF's files are on this machine, and the download that puts them there.
 //!
-//! The app starts without CEF. It gives us a folder in [`CefInitOptions::cef_dir`], and CEF for
-//! this build lives in `<cef_dir>/<CEF version>/cef_<os>_<arch>`. That is the layout that the
-//! `cef` crate uses for `CEF_PATH` at build time, so we also find a CEF that the build put
-//! there.
+//! The app starts without CEF. CEF for this build lives in
+//! `<cef_dir>/<CEF version>/cef_<os>_<arch>`, where `cef_dir` is [`CefInitOptions::cef_dir`].
+//! That is the layout that the `cef` crate uses for `CEF_PATH` at build time, so we also find
+//! a CEF that the build put there.
 //!
 //! Nothing is downloaded unless the app calls [`install`].
 
@@ -88,7 +88,7 @@ pub fn find(options: &CefInitOptions, exe: &Path) -> Result<PathBuf, CefError> {
     // CEF needs absolute paths.
     let candidates: Vec<PathBuf> = from_options
         .chain(next_to_exe)
-        .chain([build_dir(exe)])
+        .chain([env_dir()])
         .flatten()
         .filter_map(|dir| std::path::absolute(dir).ok())
         .collect();
@@ -101,33 +101,13 @@ pub fn find(options: &CefInitOptions, exe: &Path) -> Result<PathBuf, CefError> {
     })
 }
 
-/// Where the `cef` crate put CEF at build time, or where `CEF_PATH` says it is. This helps
-/// during development. `exe` is this executable.
-fn build_dir(exe: &Path) -> Option<PathBuf> {
-    let dir = cef_dll_sys::get_cef_dir()?;
-    // Whoever runs the app sets these, so we take their word for it.
-    if std::env::var_os("CEF_PATH").is_some() || std::env::var_os("FLATPAK").is_some() {
-        return Some(dir);
-    }
-    // Otherwise `dir` is the build's own copy. Its path is the one it had on the machine that
-    // built the app. On a user's machine, someone else could create that path and put their
-    // own library there, and we would load it. So only use it for a build that runs where it
-    // was built.
-    let exe = exe.canonicalize().ok()?;
-    is_in_build_of(&exe, &dir).then_some(dir)
-}
-
-/// Whether `exe` is in the `target` folder of the build that put CEF in `cef_dir`.
+/// Where `CEF_PATH` says CEF is, as a help for development.
 ///
-/// `cef_dir` is `<target>/<profile>/build/cef-dll-sys-<hash>/out/cef_<os>_<arch>`, and the
-/// build's executables are in `<target>/<profile>` and its subfolders.
-fn is_in_build_of(exe: &Path, cef_dir: &Path) -> bool {
-    let build = cef_dir
-        .ancestors()
-        .find(|dir| dir.file_name().is_some_and(|name| name == "build"));
-    build
-        .and_then(Path::parent)
-        .is_some_and(|profile| exe.starts_with(profile))
+/// The build's own copy of CEF in `target` doesn't count, so that the app finds CEF where it
+/// would on a user's machine.
+fn env_dir() -> Option<PathBuf> {
+    let is_set = std::env::var_os("CEF_PATH").is_some() || std::env::var_os("FLATPAK").is_some();
+    is_set.then(cef_dll_sys::get_cef_dir).flatten()
 }
 
 cfg_select! {
@@ -141,28 +121,5 @@ cfg_select! {
         pub fn status() -> Option<CefInstallStatus> {
             None
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_builds_cef_is_only_for_executables_in_its_target_folder() {
-        let cef_dir =
-            Path::new("/code/app/target/debug/build/cef-dll-sys-1a2b/out/cef_linux_x86_64");
-        let in_build = |exe: &str| is_in_build_of(Path::new(exe), cef_dir);
-        assert!(in_build("/code/app/target/debug/app"));
-        assert!(in_build("/code/app/target/debug/examples/minimal"));
-        assert!(in_build("/code/app/target/debug/deps/app-3c4d"));
-        // Another profile has its own copy.
-        assert!(!in_build("/code/app/target/release/app"));
-        assert!(!in_build("/usr/bin/app"));
-        // A folder that isn't laid out like a build's.
-        assert!(!is_in_build_of(
-            Path::new("/opt/cef/app"),
-            Path::new("/opt/cef")
-        ));
     }
 }

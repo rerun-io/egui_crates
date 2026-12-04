@@ -73,8 +73,8 @@ impl eframe::App for MyApp {
 Natively:
 
 ```sh
-cargo run -p egui_webview --example minimal
-cargo run -p egui_webview --example minimal_instance
+cargo run -p egui_webview --features cef-download --example minimal
+cargo run -p egui_webview --features cef-download --example minimal_instance
 ```
 
 The examples run on the web with [Trunk](https://github.com/trunk-rs/trunk):
@@ -141,12 +141,12 @@ Creating the `Runtime` is cheap. It starts no engine, process, or thread. CEF it
 CEF is over 1 GB unpacked, so you may not want it in your installer.
 The app starts without CEF's files, and CEF is loaded when the first webview needs it.
 
-* `CefInitOptions::cef_dir` is the folder for CEF. By default it is `egui_webview/cef` in the platform's cache folder. CEF for this build goes in `<cef_dir>/<CEF version>/cef_<os>_<arch>`. CEF is also found next to the executable. During development, it is found where the `cef` crate put it at build time, too.
+* `CefInitOptions::cef_dir` is the folder for CEF. By default it is `egui_webview/cef` in the platform's cache folder. CEF for this build goes in `<cef_dir>/<CEF version>/cef_<os>_<arch>`. CEF is also found next to the executable.
 * `egui_webview::cef_status` says whether CEF is there.
 * With the `cef-download` feature, `egui_webview::cef_install` downloads the CEF build that the crate was built with into `cef_dir`, on its own thread. It is a few hundred MB. Nothing is downloaded unless you call it, so ask the user first. It needs `cef_dir`. With `None`, the install fails, and the webview offers no download. The download comes from CEF's build server. Set `CefInitOptions::download_url` to serve the same archive, and its `.sha1` file, from a server of your own.
 * `egui_webview::uses_cef` says whether `WebView` and `WebViewInstance::new` use CEF at all. On a platform with a system webview they don't, and `cef_status` alone would report a missing CEF that nothing needs.
 * A `WebView` whose page can't be created because CEF is missing says so in the page's place, offers the download, shows its progress, and shows the page once CEF is there. To show your own UI in its place, turn that off with `WebView::cef_install_ui(false)` and look at `WebViewResponse::error`.
-* `WebViewInstance::new` returns `Error::CefNotInstalled`. Show `egui_webview::cef_install_ui`, which is the UI that `WebView` shows, and create the page once `cef_status().is_installed()`. The `cef_install` example does this.
+* `WebViewInstance::new` returns `Error::CefNotInstalled`. Show `egui_webview::cef_install_ui`, which is the UI that `WebView` shows, and create the page once `cef_status().is_installed()`. The `minimal_instance` example does this.
 
 The helper processes look for CEF in the same places, so pass the same `cef_dir` in every run of `main`.
 
@@ -173,35 +173,21 @@ let _runtime = egui_webview::Runtime::with_cef_options(egui_webview::CefInitOpti
 They are two different things:
 
 * `CefInitOptions::cef_dir` is your app's folder, set in code, or the default one. It is searched first, and it is the only place `cef_install` writes to.
-* `CEF_PATH` is an environment variable of the `cef` crate. At build time it says where the build keeps its CEF, instead of in `target`. At run time it is searched last, as a help for development. Without it, the last place searched is the build's own copy in `target`. That copy only counts while the executable is in the same `target` folder, so an app on a user's machine never looks there. Neither does an app that `cargo install` put in `~/.cargo/bin`. It needs the download, or `CEF_PATH`. If you set Cargo's `build.build-dir`, the executable isn't in the folder of the build's copy either, so set `CEF_PATH` for development.
+* `CEF_PATH` is an environment variable of the `cef` crate. At build time it says where the build keeps its CEF, instead of in `target`. At run time it is searched last, as a help for development.
 
-When `CEF_PATH` is set, the build's copy in `target` isn't searched. That is how `CEF_PATH=/nonexistent` hides it below.
+The build's own copy of CEF in `target` is never used at run time. So during development, an app finds CEF where it would on a user's machine, and the first run offers the download.
 
 Both use the same layout. CEF is in `<folder>/<CEF version>/cef_<os>_<arch>`, or directly in the folder. So an app finds the CEF of a build if its `cef_dir` is the build's `CEF_PATH`.
 
 Don't let `cef_install` write into the build's `CEF_PATH`, though. It only unpacks the files that CEF needs at run time. A later build that finds that folder takes it for a complete CEF, and fails because the headers are missing.
 
-On Windows and macOS, a build on your machine finds CEF by itself, and nothing is downloaded during normal development. On Linux, the build has no CEF. Download it once with `cef_install`, which the examples offer, or point `CEF_PATH` at a CEF when you build and run. If you built with `CEF_PATH`, set it when you run, too. An app on a user's machine has neither, and finds CEF in `cef_dir` or next to the executable.
-
 #### Trying the download
 
-To see what a user without CEF sees, hide the build's copy. From the workspace root:
-
 ```sh
-cargo build -p egui_webview --features cef-download --example minimal
-CEF_PATH=/nonexistent target/debug/examples/minimal
+cargo run -p egui_webview --features cef-download --example minimal
 ```
 
-In PowerShell on Windows, set the variable for the session, and remove it when you are done:
-
-```powershell
-$env:CEF_PATH = "C:\nonexistent"; target\debug\examples\minimal.exe
-Remove-Item Env:CEF_PATH
-```
-
-Run the binary itself. With `cargo run`, the `CEF_PATH` would also reach the build of the `cef` crate, which would then try to download CEF to `/nonexistent`.
-
-* Click "Download Chromium".
+* The first run shows "Download Chromium". Click it.
 * The files land in the default folder, such as `~/.cache/egui_webview/cef/158.0.6/cef_linux_x86_64` on Linux, or `%LOCALAPPDATA%\egui_webview\cef\158.0.6\cef_windows_x86_64` on Windows. Delete that version's folder to try again.
 * On Linux, `XDG_CACHE_HOME=/tmp/some_folder` moves the cache folder for one run. It moves every cache of the process, so fonts and shaders are cached there again, and the first run starts a bit slower.
 
