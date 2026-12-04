@@ -827,7 +827,7 @@ dependencies = [
 [[package]]
 name = "cef"
 version = "158.0.0+158.0.6"
-source = "git+https://github.com/rerun-io/re_cef.git?branch=emilk%2Fbuild-without-cef#c85b3e12ea258b8eb56d3157500396f18d8e9a3c"
+source = "git+https://github.com/rerun-io/re_cef.git?branch=emilk%2Fbuild-without-cef#91cad00d5efa2dd7661cda8792592c0079606396"
 dependencies = [
  "cef-dll-sys",
  "libloading 0.9.0",
@@ -839,7 +839,7 @@ dependencies = [
 [[package]]
 name = "cef-dll-sys"
 version = "158.0.0+158.0.6"
-source = "git+https://github.com/rerun-io/re_cef.git?branch=emilk%2Fbuild-without-cef#c85b3e12ea258b8eb56d3157500396f18d8e9a3c"
+source = "git+https://github.com/rerun-io/re_cef.git?branch=emilk%2Fbuild-without-cef#91cad00d5efa2dd7661cda8792592c0079606396"
 dependencies = [
  "anyhow",
  "cc",
@@ -1329,7 +1329,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "download-cef"
 version = "3.0.1"
-source = "git+https://github.com/rerun-io/re_cef.git?branch=emilk%2Fbuild-without-cef#c85b3e12ea258b8eb56d3157500396f18d8e9a3c"
+source = "git+https://github.com/rerun-io/re_cef.git?branch=emilk%2Fbuild-without-cef#91cad00d5efa2dd7661cda8792592c0079606396"
 dependencies = [
  "bzip2",
  "clap",
