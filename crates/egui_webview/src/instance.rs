@@ -448,7 +448,8 @@ impl WebViewInstance {
     /// since then, because only a same-origin page lets the app call `location.reload()`.
     ///
     /// # Errors
-    /// If the page can't start to load again.
+    /// If the page can't start to load again. A load that fails later is a
+    /// [`WebViewEvent::LoadFailed`] instead.
     pub fn reload(&mut self) -> Result<(), Error> {
         self.backend.reload()
     }
@@ -459,8 +460,9 @@ impl WebViewInstance {
     /// the page has nothing to go back to, this navigates the app's own document back instead.
     ///
     /// # Errors
-    /// If the page can't be told to navigate. On the web, that is every cross-origin page,
-    /// because the app can't run scripts in it.
+    /// On the web, for a cross-origin page, because the app can't run scripts in it. With CEF,
+    /// this doesn't fail. A navigation that fails later is a [`WebViewEvent::LoadFailed`]
+    /// instead.
     pub fn back(&mut self) -> Result<(), Error> {
         self.backend.back()
     }

@@ -69,19 +69,21 @@ pub trait Backend: std::fmt::Debug {
     /// Reloads the current page. See [`crate::WebViewInstance::reload`].
     ///
     /// # Errors
-    /// If the page can't start to load again.
+    /// If the page can't start to load again. A load that fails later is a
+    /// [`crate::WebViewEvent::LoadFailed`] instead.
     fn reload(&mut self) -> Result<(), Error>;
 
     /// Navigates back in the webview's history. See [`crate::WebViewInstance::back`].
     ///
     /// # Errors
-    /// If the page can't be told to navigate.
+    /// If the page can't be told to navigate, such as on the web a cross-origin page. A
+    /// navigation that fails later is a [`crate::WebViewEvent::LoadFailed`] instead.
     fn back(&mut self) -> Result<(), Error>;
 
     /// Navigates forward in the webview's history. See [`crate::WebViewInstance::forward`].
     ///
     /// # Errors
-    /// If the page can't be told to navigate.
+    /// See [`Self::back`].
     fn forward(&mut self) -> Result<(), Error>;
 
     /// Whether [`Self::back`] has a page to go to.
