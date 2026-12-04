@@ -10,7 +10,7 @@ use cef::{
 };
 
 use crate::chromium::context::Context;
-use crate::{JavaScript, Url, WebViewEvent, reported_url};
+use crate::{JavaScript, PageLoadError, Url, WebViewEvent, reported_url};
 
 wrap_load_handler! {
     pub struct EguiLoadHandler {
@@ -90,15 +90,14 @@ wrap_load_handler! {
             let Some(url) = failed_url.and_then(|url| reported_url(&url.to_string())) else {
                 return;
             };
-            let code = format!("{:?}", error_code.as_ref());
-            let text = error_text.map(ToString::to_string).unwrap_or_default();
-            // CEF's text is often just the name of the code, such as `ERR_NAME_NOT_RESOLVED`.
-            let error = if text.contains(&code) {
-                text
-            } else if text.is_empty() {
-                code
-            } else {
-                format!("{text} ({code})")
+            // CEF's text is the name of the code, such as `ERR_NAME_NOT_RESOLVED`.
+            let name = error_text
+                .map(ToString::to_string)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| format!("{:?}", error_code.as_ref()));
+            let error = PageLoadError {
+                code: error_code.get_raw(),
+                name,
             };
             self.context.lock_state().load_failed = true;
             self.context.send(WebViewEvent::LoadFailed { url, error });
