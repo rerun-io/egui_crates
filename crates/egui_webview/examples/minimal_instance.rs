@@ -20,7 +20,7 @@
 
 mod common;
 
-use egui_webview::{Error, WebViewInstance, WebViewSource};
+use egui_webview::{Error, WebViewEvent, WebViewInstance, WebViewSource};
 
 struct App {
     /// What the page shows. Only CEF creates the page later, once it is installed.
@@ -38,7 +38,18 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some(webview) = &mut self.webview {
-                _ = webview.ui(ui, ui.available_size());
+                let response = webview.ui(ui, ui.available_size());
+                for event in response.events {
+                    match event {
+                        WebViewEvent::LoadFailed { url, error } => {
+                            log::error!("Failed to load {url}: {error}");
+                        }
+                        WebViewEvent::Crashed { reason } => {
+                            log::error!("The page crashed: {reason}");
+                        }
+                        _ => {}
+                    }
+                }
             } else if let Some(error) = &self.error {
                 ui.colored_label(ui.visuals().error_fg_color, error.to_string());
             } else {
