@@ -47,6 +47,7 @@ mod style;
 mod trust;
 #[cfg(platform_backend)]
 mod web;
+mod web_error;
 mod webviews;
 
 pub use backend::{Backend, EmbeddedWidget, PageWidget};
@@ -61,6 +62,7 @@ pub use page_error::{PageCrashError, PageCrashKind, PageLoadError};
 pub use runtime::Runtime;
 pub use style::PageStyle;
 pub use trust::PageTrust;
+pub use web_error::WebError;
 pub use webviews::{WebView, WebViews};
 
 pub use url::{self, Url};
@@ -209,7 +211,8 @@ pub enum Error {
     )]
     Unsupported,
 
-    /// The backend reported an error. For the CEF backend, it is a [`CefError`].
+    /// The backend reported an error. For the CEF backend, it is a [`CefError`]. On the web,
+    /// it is a [`WebError`].
     #[error(transparent)]
     Backend(Box<dyn std::error::Error + Send + Sync>),
 
@@ -224,7 +227,7 @@ pub enum Error {
 
 impl Error {
     /// Wraps `err` in [`Self::Backend`].
-    pub fn backend(err: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
-        Self::Backend(err.into())
+    pub fn backend(err: impl std::error::Error + Send + Sync + 'static) -> Self {
+        Self::Backend(Box::new(err))
     }
 }
