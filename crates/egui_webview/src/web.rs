@@ -27,7 +27,7 @@ use web_sys::{HtmlCanvasElement, HtmlElement, HtmlIFrameElement, KeyboardEvent, 
 
 use crate::{
     Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
-    reported_url, warn,
+    reported_url,
 };
 
 /// The URL that the browser reports for a [`WebViewSource::Html`] page.
@@ -496,13 +496,10 @@ impl Backend for IframeBackend {
         // includes it when it writes the whole style. Set it here too, so that a hidden page
         // gets it before `place` runs again.
         self.theme = theme;
-        warn(
-            "set the color scheme of the page",
-            self.iframe
-                .style()
-                .set_property("color-scheme", color_scheme(theme))
-                .map_err(js_error),
-        );
+        self.iframe
+            .style()
+            .set_property("color-scheme", color_scheme(theme))
+            .ok();
     }
 
     fn focus(&mut self, direction: FocusDirection) {
