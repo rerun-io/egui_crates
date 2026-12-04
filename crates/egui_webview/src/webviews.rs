@@ -74,7 +74,7 @@ struct Page {
     /// The page, or why there is none: it couldn't be created, or it couldn't take the source
     /// or the trust that [`WebView::show`] asked for. A failed page is tried again when the
     /// source or the trust changes, and not before.
-    instance: Result<WebViewInstance, String>,
+    instance: Result<WebViewInstance, Arc<Error>>,
 }
 
 impl std::fmt::Debug for WebViews {
@@ -195,12 +195,13 @@ impl WebViews {
                     // The page can't be what its widget asked for, so the error takes its
                     // place, as for a page that couldn't be created.
                     is_new_page = true;
-                    page.instance = Err(err.to_string());
+                    page.instance = Err(Arc::new(err));
                     page.url = None;
                 }
             } else if new_source.is_some() || page.trust != trust {
                 is_new_page = true;
-                page.instance = create_page(create, ctx, id, source.as_deref(), trust);
+                page.instance =
+                    create_page(create, ctx, id, source.as_deref(), trust).map_err(Arc::new);
             }
             if new_source.is_some() {
                 page.source = source;
@@ -211,7 +212,7 @@ impl WebViews {
             is_new_page = true;
             pages.push_mut(Page {
                 id,
-                instance: create_page(create, ctx, id, source.as_deref(), trust),
+                instance: create_page(create, ctx, id, source.as_deref(), trust).map_err(Arc::new),
                 source,
                 trust,
                 url: None,
@@ -220,7 +221,8 @@ impl WebViews {
 
         let new_widget = is_new_page.then(|| match &page.instance {
             Ok(instance) => Ok(instance.widget()),
-            Err(failed) => Err(failed.clone()),
+            // `WebView::show` shows the error in the page's rect.
+            Err(err) => Err(err.to_string()),
         });
 
         let mut pending_focus_change = None;
@@ -273,16 +275,13 @@ impl WebViews {
 
             instance.place(ctx, views);
         } else if let Err(err) = &page.instance {
-            // Let the user know that the commands couldn't be delivered:
-            let dropped = commands
+            // There is no page to run the commands, and for the same reason.
+            let asked = commands
                 .iter()
-                .filter(|command| !matches!(command, Command::ChangeFocus(_)))
-                .count();
-            if 0 < dropped {
-                log::warn!(
-                    "egui_webview: dropped {dropped} command(s) for {id:?}, which failed: {err}"
-                );
-            }
+                .filter(|command| !matches!(command, Command::ChangeFocus(_)));
+            events.extend(asked.map(|_| WebViewEvent::CommandFailed {
+                error: Arc::clone(err),
+            }));
         }
 
         let no_page = PageStatus::default();
@@ -310,18 +309,16 @@ fn create_page(
     id: Id,
     source: Option<&WebViewSource>,
     trust: PageTrust,
-) -> Result<WebViewInstance, String> {
-    // `WebView::show` shows the error in the page's rect.
-    let failed = |err: Error| err.to_string();
+) -> Result<WebViewInstance, Error> {
     let empty = WebViewSource::Html(String::new());
     if trust == PageTrust::default() {
-        return create(ctx, id, source.unwrap_or(&empty)).map_err(failed);
+        return create(ctx, id, source.unwrap_or(&empty));
     }
     // Load the source only once the page has its trust.
-    let mut instance = create(ctx, id, &empty).map_err(failed)?;
-    instance.set_trust(trust).map_err(failed)?;
+    let mut instance = create(ctx, id, &empty)?;
+    instance.set_trust(trust)?;
     if let Some(source) = source {
-        instance.load(source).map_err(failed)?;
+        instance.load(source)?;
     }
     Ok(instance)
 }
@@ -1027,7 +1024,7 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_could_not_be_created_drops_its_commands() {
+    fn a_page_that_could_not_be_created_fails_its_commands() {
         let mut harness = Harness::new(true);
         harness.frame(vec![], |ui| {
             show(ui, "a");
@@ -1040,9 +1037,9 @@ mod tests {
 
         // The page created for the next source doesn't get the failed page's commands.
         harness.fail.set(false);
-        harness.frame(vec![], |ui| {
-            show(ui, "b");
-        });
+        let mut events = Vec::new();
+        harness.frame(vec![], |ui| events = show(ui, "b").events);
+        assert!(matches!(&events[..], [WebViewEvent::CommandFailed { .. }]));
         assert_eq!(harness.log(), ["create https://b.example/", "hide"]);
     }
 
