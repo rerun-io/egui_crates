@@ -264,9 +264,7 @@ impl WebViews {
 
             instance.place(ctx, views);
         } else if let Err(err) = &page.instance {
-            // There is no page to run the commands. Say so, because the app's developer
-            // otherwise only sees that nothing happened. Focus changes come from the widget,
-            // not from the app, so they don't count.
+            // Let the user know that the commands couldn't be delivered:
             let dropped = commands
                 .iter()
                 .filter(|command| !matches!(command, Command::ChangeFocus(_)))
