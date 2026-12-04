@@ -14,6 +14,10 @@ use crate::{
 
 type Create = Box<dyn FnMut(&Context, Id, &WebViewSource) -> Result<WebViewInstance, Error>>;
 
+/// Bytes in a mebibyte, for the sizes that the CEF install UI shows.
+#[cfg(cef_backend)]
+const MIB: u64 = 1024 * 1024;
+
 /// Owns the pages of every [`WebView`] in an app.
 ///
 /// Keep one in your app, and call [`Self::update`] from [`eframe::App::output_hook`]:
@@ -710,15 +714,14 @@ pub fn cef_install_ui(ui: &mut Ui) -> crate::CefInstallStatus {
     let status = crate::cef_status();
     match &status {
         CefInstallStatus::Installing { downloaded, total } => {
-            const MB: f32 = 1_000_000.0;
-            #[expect(clippy::cast_precision_loss)] // Megabytes for a progress text.
+            #[expect(clippy::cast_precision_loss)] // Mebibytes for a progress text.
             let (downloaded, total) = (
-                *downloaded as f32 / MB,
-                total.map(|total| total as f32 / MB),
+                *downloaded as f32 / MIB as f32,
+                total.map(|total| total as f32 / MIB as f32),
             );
             ui.label("Downloading Chromium (CEF)…");
             if let Some(total) = total.filter(|total| 0.0 < *total) {
-                let text = format!("{downloaded:.0} of {total:.0} MB");
+                let text = format!("{downloaded:.0} of {total:.0} MiB");
                 ui.add(
                     egui::ProgressBar::new(downloaded / total)
                         .desired_width(240.0_f32.min(ui.available_width()))
@@ -751,9 +754,9 @@ fn install_button(ui: &mut Ui, text: &str) {
         feature = "cef-download" => {
             match crate::chromium::can_install() {
                 Ok(()) => {
-                    #[expect(clippy::cast_precision_loss)] // Megabytes for a button text.
-                    let megabytes = crate::cef_download_size() as f64 / 1_000_000.0;
-                    let text = format!("{text} ({megabytes:.0} MB)");
+                    #[expect(clippy::cast_precision_loss)] // Mebibytes for a button text.
+                    let mebibytes = crate::cef_download_size() as f64 / MIB as f64;
+                    let text = format!("{text} ({mebibytes:.0} MiB)");
 
                     // The one thing the user can do here, so make it stand out.
                     ui.add_space(8.0);
