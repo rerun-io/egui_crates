@@ -125,7 +125,7 @@ The native backends ignore the trust: there the engine keeps every page apart fr
 
 The [`cef`](https://crates.io/crates/cef) crate downloads CEF (about 1 GB) the first time it is built, on Windows and macOS. On Linux, the build needs nothing from CEF, so it downloads nothing. The app finds CEF at run time, or downloads it with `cef_install`.
 On Windows and macOS it also builds a small C++ wrapper library, which requires CMake and Ninja. On Linux it needs neither.
-Without them, the build of `cef-dll-sys` fails with a CMake error that doesn't name the missing tool. Install them with `brew install cmake ninja` on macOS. On Windows, use `winget install Kitware.CMake` and `winget install Ninja-build.Ninja`.
+If one of them is missing, the build of `cef-dll-sys` says which one, and how to install it.
 Set `CEF_PATH` to share one download between projects.
 
 CEF launches its helper processes (renderer, GPU, …) from the app's own executable, so `main` also runs in each of them. That is why `egui_webview::Runtime::new` must run at the start of `main`, before anything but logging: in a helper process, it hands the process over to CEF and exits when the helper is done. In the app's own process, it returns the `Runtime`.
@@ -143,7 +143,7 @@ The app starts without CEF's files, and CEF is loaded when the first webview nee
 
 * `CefInitOptions::cef_dir` is the folder for CEF. By default it is `egui_webview/cef` in the platform's cache folder. CEF for this build goes in `<cef_dir>/<CEF version>/cef_<os>_<arch>`. CEF is also found next to the executable.
 * `egui_webview::cef_status` says whether CEF is there.
-* With the `cef-download` feature, `egui_webview::cef_install` downloads the CEF build that the crate was built with into `cef_dir`, on its own thread. It is a few hundred MB. Nothing is downloaded unless you call it, so ask the user first. It needs `cef_dir`. With `None`, the install fails, and the webview offers no download. The download comes from CEF's build server. Set `CefInitOptions::download_url` to serve the same archive, and its `.sha1` file, from a server of your own.
+* With the `cef-download` feature, `egui_webview::cef_install` downloads the CEF build that the crate was built with into `cef_dir`, on its own thread. It is a few hundred MB. Nothing is downloaded unless you call it, so ask the user first. It needs `cef_dir`. With `None`, the install fails, and the webview offers no download. The download comes from CEF's build server, and is checked against the SHA-1 that the `cef` crate has for it. Set `CefInitOptions::download_url` to serve the same archive from a server of your own.
 * `egui_webview::uses_cef` says whether `WebView` and `WebViewInstance::new` use CEF at all. On a platform with a system webview they don't, and `cef_status` alone would report a missing CEF that nothing needs.
 * A `WebView` whose page can't be created because CEF is missing says so in the page's place, offers the download, shows its progress, and shows the page once CEF is there. To show your own UI in its place, turn that off with `WebView::cef_install_ui(false)` and look at `WebViewResponse::error`.
 * `WebViewInstance::new` returns `Error::CefNotInstalled`. Show `egui_webview::cef_install_ui`, which is the UI that `WebView` shows, and create the page once `cef_status().is_installed()`. The `minimal_instance` example does this.

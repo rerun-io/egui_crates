@@ -107,7 +107,7 @@ pub fn find(options: &CefInitOptions, exe: &Path) -> Result<PathBuf, CefError> {
 /// would on a user's machine.
 fn env_dir() -> Option<PathBuf> {
     let is_set = std::env::var_os("CEF_PATH").is_some() || std::env::var_os("FLATPAK").is_some();
-    is_set.then(cef_dll_sys::get_cef_dir).flatten()
+    is_set.then(cef::sys::get_cef_dir).flatten()
 }
 
 cfg_select! {

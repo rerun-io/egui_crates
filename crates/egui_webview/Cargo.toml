@@ -35,7 +35,6 @@ default = []
 cef = [
   "dep:base64",
   "dep:cef",
-  "dep:cef-dll-sys",
   "dep:dirs",
   "dep:tempfile",
   "dep:winit",
@@ -53,7 +52,6 @@ cef-download = ["cef", "dep:bzip2", "dep:sha1_smol", "dep:tar", "dep:ureq"]
 
 [build-dependencies]
 cfg_aliases.workspace = true
-serde_json.workspace = true
 
 [dependencies]
 eframe = { workspace = true, default-features = false }
@@ -101,8 +99,6 @@ web-sys = { workspace = true, features = [
 base64 = { workspace = true, optional = true }
 bzip2 = { workspace = true, optional = true }
 cef = { workspace = true, optional = true }
-# A direct dependency, so that the build script learns where CEF is at build time.
-cef-dll-sys = { workspace = true, optional = true }
 # Finds the platform's cache folder, the default place for CEF.
 dirs = { workspace = true, optional = true }
 sha1_smol = { workspace = true, optional = true }
