@@ -263,6 +263,19 @@ impl WebViews {
             }
 
             instance.place(ctx, views);
+        } else if let Err(err) = &page.instance {
+            // There is no page to run the commands. Say so, because the app's developer
+            // otherwise only sees that nothing happened. Focus changes come from the widget,
+            // not from the app, so they don't count.
+            let dropped = commands
+                .iter()
+                .filter(|command| !matches!(command, Command::ChangeFocus(_)))
+                .count();
+            if 0 < dropped {
+                log::warn!(
+                    "egui_webview: dropped {dropped} command(s) for {id:?}, which failed: {err}"
+                );
+            }
         }
 
         mailbox.with_view_state(id, |state| {
