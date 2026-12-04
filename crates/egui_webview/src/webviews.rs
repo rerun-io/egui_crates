@@ -70,7 +70,7 @@ struct Page {
 
     /// The page, or why it couldn't be created. A failed page is tried again when the source
     /// changes, and not before.
-    instance: Result<WebViewInstance, Arc<Error>>,
+    instance: Result<WebViewInstance, Error>,
 }
 
 impl std::fmt::Debug for WebViews {
@@ -196,8 +196,7 @@ impl WebViews {
                     }
                 } else {
                     is_new_page = true;
-                    page.instance =
-                        create_page(create, ctx, id, source.as_deref(), trust).map_err(Arc::new);
+                    page.instance = create_page(create, ctx, id, source.as_deref(), trust);
                 }
                 page.source = source;
             }
@@ -206,7 +205,7 @@ impl WebViews {
             is_new_page = true;
             pages.push_mut(Page {
                 id,
-                instance: create_page(create, ctx, id, source.as_deref(), trust).map_err(Arc::new),
+                instance: create_page(create, ctx, id, source.as_deref(), trust),
                 source,
                 url: None,
             })
@@ -214,7 +213,7 @@ impl WebViews {
 
         let new_widget = is_new_page.then(|| match &page.instance {
             Ok(instance) => Ok(instance.widget()),
-            Err(err) => Err(Arc::clone(err)),
+            Err(err) => Err(err.clone()),
         });
 
         let mut pending_focus_change = None;
