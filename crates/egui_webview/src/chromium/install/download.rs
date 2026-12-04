@@ -130,15 +130,14 @@ fn run(
         return Ok(());
     }
 
-    // The archive that the `cef` crate's bindings were made from, and its SHA-1.
-    let (archive, sha1) = (cef::sys::ARCHIVE_NAME, cef::sys::ARCHIVE_SHA1);
-    let url = archive_url(&server(download_url)?, archive);
+    // The archive that the `cef` crate's bindings were made from.
+    let url = archive_url(&server(download_url)?, cef::sys::ARCHIVE_NAME);
 
     // Unpack next to the final folder and rename at the end. So a folder with CEF's
     // library in it is always a complete install.
     let partial = dest.with_extension("partial");
     remove_dir(&partial)?;
-    let installed = download_and_unpack(&url, sha1, &partial, ctx).and_then(|()| {
+    let installed = download_and_unpack(&url, &partial, ctx).and_then(|()| {
         remove_dir(&dest)?;
         std::fs::rename(&partial, &dest).map_err(|err| io_error("rename", &partial, err))
     });
@@ -209,11 +208,10 @@ fn archive_url(server: &Url, name: &str) -> Url {
 /// Downloads the archive at `url`, and unpacks the files that CEF needs at run time into
 /// `dest`.
 ///
-/// The archive is unpacked while it downloads. Its SHA-1 is checked against `expected_sha1` at
-/// the end, before anything uses the files.
+/// The archive is unpacked while it downloads. Its SHA-1 is checked against
+/// `cef::sys::ARCHIVE_SHA1` at the end, before anything uses the files.
 fn download_and_unpack(
     url: &Url,
-    expected_sha1: &str,
     dest: &Path,
     ctx: &egui::Context,
 ) -> Result<(), CefInstallError> {
@@ -235,7 +233,7 @@ fn download_and_unpack(
         })?;
     let total = response.body().content_length();
     let body = response.into_body().into_reader();
-    unpack_body(body, total, url, expected_sha1, dest, ctx)
+    unpack_body(body, total, url, dest, ctx)
 }
 
 /// Unpacks the archive in `body`, which is the download of `url`, into `dest`. `total` is the
@@ -244,7 +242,6 @@ fn unpack_body(
     body: impl Read,
     total: Option<u64>,
     url: &Url,
-    expected_sha1: &str,
     dest: &Path,
     ctx: &egui::Context,
 ) -> Result<(), CefInstallError> {
@@ -284,11 +281,10 @@ fn unpack_body(
     }
     unpacked?;
     let sha1 = download.sha1.digest().to_string();
-    if sha1 != expected_sha1 {
+    if sha1 != cef::sys::ARCHIVE_SHA1 {
         return Err(CefInstallError::WrongSha1 {
             url: url.clone(),
             sha1,
-            expected: expected_sha1.to_owned(),
         });
     }
     Ok(())
@@ -450,7 +446,7 @@ mod tests {
         let url = Url::parse(DOWNLOAD_URL).expect("not a URL");
         let ctx = egui::Context::default();
         // Nothing is unpacked, so the folder isn't used.
-        let result = unpack_body(Broken, None, &url, "", Path::new("unused"), &ctx);
+        let result = unpack_body(Broken, None, &url, Path::new("unused"), &ctx);
         assert!(
             matches!(result, Err(CefInstallError::Download { .. })),
             "{result:?}"

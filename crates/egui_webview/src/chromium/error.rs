@@ -199,9 +199,12 @@ pub enum CefInstallError {
     },
 
     /// The archive isn't the one that this crate was built with.
+    ///
+    /// The SHA-1 of that archive is `cef::sys::ARCHIVE_SHA1`.
     #[error(
-        "The CEF download is corrupt, or another file: its SHA-1 is {sha1}, expected \
-         {expected}. URL: {url}"
+        "The CEF download is corrupt, or another file: its SHA-1 is {sha1}, expected {}. URL: \
+         {url}",
+        cef::sys::ARCHIVE_SHA1
     )]
     WrongSha1 {
         /// The URL of the archive.
@@ -209,9 +212,6 @@ pub enum CefInstallError {
 
         /// The SHA-1 of what was downloaded.
         sha1: String,
-
-        /// The SHA-1 of the archive that this crate was built with.
-        expected: String,
     },
 
     /// The archive couldn't be read or unpacked.
