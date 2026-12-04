@@ -44,25 +44,16 @@ impl CefInstallStatus {
     }
 }
 
-/// The CEF build that the `cef` crate's bindings were made for, such as
-/// `158.0.6+g23f1736+chromium-158.0.8127.89`.
-fn cef_build() -> &'static str {
-    std::ffi::CStr::from_bytes_with_nul(cef::sys::CEF_VERSION)
-        .ok()
-        .and_then(|build| build.to_str().ok())
-        .unwrap_or_default()
-}
-
-/// The CEF version of [`cef_build`], such as `158.0.6`.
-fn version() -> Option<&'static str> {
-    let version = cef_build().split('+').next()?;
-    (!version.is_empty()).then_some(version)
-}
-
-/// Where CEF for this build is, or gets installed, in the app's folder `cef_dir`.
-fn versioned_dir(cef_dir: &Path) -> Option<PathBuf> {
+/// Where CEF for this build is, or gets installed, in the app's folder `cef_dir`:
+/// `<cef_dir>/<CEF version>/cef_<os>_<arch>`.
+///
+/// The version is the one that the `cef` crate's bindings were made for, such as `158.0.6`.
+fn versioned_dir(cef_dir: &Path) -> PathBuf {
     use std::env::consts::{ARCH, OS};
-    Some(cef_dir.join(version()?).join(format!("cef_{OS}_{ARCH}")))
+    let [major, minor, patch] = cef::sys::CefVersion::EXPECTED.cef;
+    cef_dir
+        .join(format!("{major}.{minor}.{patch}"))
+        .join(format!("cef_{OS}_{ARCH}"))
 }
 
 /// Finds the folder with CEF's files. See [`CefInitOptions::cef_dir`] for where we look.
@@ -73,7 +64,8 @@ pub fn find(options: &CefInitOptions, exe: &Path) -> Result<PathBuf, CefError> {
     let from_options = options
         .cef_dir
         .iter()
-        .flat_map(|dir| [versioned_dir(dir), Some(dir.clone())]);
+        .flat_map(|dir| [versioned_dir(dir), dir.clone()])
+        .map(Some);
     // In an app bundle on macOS, the framework is in `Contents/Frameworks`. That is
     // `../Frameworks` from the main executable in `Contents/MacOS`, and `../../..` from a
     // helper's executable in `Contents/Frameworks/<App> Helper.app/Contents/MacOS`.

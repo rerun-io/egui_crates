@@ -99,7 +99,7 @@ fn run(
     let cef_dir = cef_dir.ok_or(CefInstallError::NoCefDir)?;
     // The archive that the `cef` crate's bindings were made from, and its SHA-1.
     let (archive, sha1) = (cef::sys::ARCHIVE_NAME, cef::sys::ARCHIVE_SHA1);
-    let dest = versioned_dir(cef_dir).ok_or(CefInstallError::UnknownArchive)?;
+    let dest = versioned_dir(cef_dir);
     // `dest` is `<cef_dir>/<version>/cef_<os>_<arch>`, so it always has a parent.
     let parent = dest.parent().unwrap_or(cef_dir);
     std::fs::create_dir_all(parent).map_err(|err| io_error("create", parent, err))?;
@@ -381,7 +381,7 @@ mod tests {
         let found = super::super::find(&options, &dir.path().join("app"));
         assert_eq!(
             found.ok(),
-            versioned_dir(dir.path()).and_then(|dir| std::path::absolute(dir).ok())
+            std::path::absolute(versioned_dir(dir.path())).ok()
         );
     }
 }

@@ -129,10 +129,6 @@ pub enum CefInstallError {
     #[error("Set `CefInitOptions::cef_dir` to the folder that CEF should be installed in")]
     NoCefDir,
 
-    /// CEF's build server has no CEF for this platform.
-    #[error("There is no CEF to download for this platform")]
-    UnknownArchive,
-
     /// The thread that installs CEF couldn't be started.
     #[error("Failed to start the thread that installs CEF: {0}")]
     Spawn(Arc<std::io::Error>),
