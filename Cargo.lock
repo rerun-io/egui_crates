@@ -826,27 +826,29 @@ dependencies = [
 
 [[package]]
 name = "cef"
-version = "156.7.0+156.0.31"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "292ba28510070fe38679adb866cb0dc2f8b5ccced8fd29e56e561ccda98b8cfb"
+version = "158.0.0+158.0.6"
+source = "git+https://github.com/rerun-io/re_cef.git?branch=emilk%2Fbuild-without-cef#91cad00d5efa2dd7661cda8792592c0079606396"
 dependencies = [
  "cef-dll-sys",
  "libloading 0.9.0",
  "objc2 0.6.5",
+ "thiserror 2.0.21",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "cef-dll-sys"
-version = "156.7.0+156.0.31"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdb47aa0db7e12990e90e37f5295ca7ec54446b35142ee8399442b53b9014f56"
+version = "158.0.0+158.0.6"
+source = "git+https://github.com/rerun-io/re_cef.git?branch=emilk%2Fbuild-without-cef#91cad00d5efa2dd7661cda8792592c0079606396"
 dependencies = [
  "anyhow",
  "cc",
+ "cfg_aliases",
  "cmake",
  "download-cef",
+ "libloading 0.9.0",
  "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1253,6 +1255,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "dirs"
+version = "7.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d57d423b3c82e89b9a24ca3091fee61f456a26edbd28d26c65906f4bc1dcd8f"
+dependencies = [
+ "dirs-sys",
+]
+
+[[package]]
+name = "dirs-sys"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e01a3366d27ee9890022452ee61b2b63a67e6f13f58900b651ff5665f0bb1fab"
+dependencies = [
+ "libc",
+ "option-ext",
+ "redox_users",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1306,8 +1329,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "download-cef"
 version = "3.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "734444ee6a26f89cc9f883e9de0ced6b2afef7d4c561d7c949aeb13119f8f98d"
+source = "git+https://github.com/rerun-io/re_cef.git?branch=emilk%2Fbuild-without-cef#91cad00d5efa2dd7661cda8792592c0079606396"
 dependencies = [
  "bzip2",
  "clap",
@@ -1752,16 +1774,21 @@ name = "egui_webview"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "bzip2",
  "cef",
  "cfg_aliases",
+ "dirs",
  "eframe 0.38.0",
  "egui 0.38.0",
  "env_logger",
  "js-sys",
  "log",
  "profiling",
+ "sha1_smol",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
+ "ureq",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -3734,6 +3761,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "option-ext"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+
+[[package]]
 name = "orbclient"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4340,6 +4373,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
 dependencies = [
  "bitflags 2.13.2",
+]
+
+[[package]]
+name = "redox_users"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60dc65c0ff1a7ae1294b0c67b9f14baf70b644404010370171787bfac1038fc0"
+dependencies = [
+ "libredox",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -5099,7 +5142,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",

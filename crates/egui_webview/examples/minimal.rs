@@ -6,7 +6,7 @@
 //! Native:
 //!
 //! ```sh
-//! cargo run -p egui_webview --example minimal
+//! cargo run -p egui_webview --features cef-download --example minimal
 //! ```
 //!
 //! Web:

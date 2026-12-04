@@ -109,6 +109,13 @@ pub struct WebViewResponse {
     /// The response for the page's rect. [`Response::has_focus`] is `true` while the page has
     /// the keyboard focus.
     pub response: Response,
+
+    /// Why there is no page, if [`crate::WebView::show`] couldn't create it. The page's rect
+    /// then shows the error, or the CEF install UI.
+    ///
+    /// [`Error::CefNotInstalled`] means CEF's files are missing. Always `None` from
+    /// [`WebViewInstance::ui`], because a [`WebViewInstance`] has its page.
+    pub error: Option<Arc<Error>>,
 }
 
 /// The backends that [`WebViewInstance::new`] chooses from.
@@ -170,8 +177,9 @@ impl WebViewInstance {
     /// `id` must be unique in `ctx`: it is the id of both the widget and its embedded view.
     ///
     /// # Errors
-    /// [`Error::NoRuntime`] natively without a running [`crate::Runtime`], [`Error::Unsupported`] if no
-    /// backend supports this platform or the window of `embedded_views`, and
+    /// [`Error::NoRuntime`] natively without a running [`crate::Runtime`],
+    /// [`Error::Unsupported`] if no backend supports this platform or the window of
+    /// `embedded_views`, [`Error::CefNotInstalled`] as with `Self::new_cef`, and
     /// [`Error::Backend`] if the backend fails to create the page.
     pub fn new(
         ctx: &Context,
@@ -228,8 +236,13 @@ impl WebViewInstance {
     /// `id` must be unique in `ctx`.
     ///
     /// # Errors
-    /// [`Error::NoRuntime`] without a running [`crate::Runtime`], and [`Error::Backend`] if CEF
-    /// fails to initialize or to create the browser.
+    /// [`Error::NoRuntime`] without a running [`crate::Runtime`].
+    ///
+    /// [`Error::CefNotInstalled`] if CEF's files aren't on this machine. Show
+    /// `egui_webview::cef_install_ui` or a UI of your own, and call this again once
+    /// `egui_webview::cef_status().is_installed()`.
+    ///
+    /// [`Error::Backend`] if CEF fails to initialize or to create the browser.
     #[cfg(cef_backend)]
     pub fn new_cef(
         ctx: &Context,
@@ -458,6 +471,7 @@ impl WebViewInstance {
         WebViewResponse {
             events,
             response: shown.response,
+            error: None,
         }
     }
 

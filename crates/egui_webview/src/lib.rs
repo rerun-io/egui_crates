@@ -27,6 +27,10 @@
 //!
 //! - Process-wide options, such as a persistent profile directory, go in `CefInitOptions`, passed
 //!   to `Runtime::with_cef_options`. By default, nothing persists.
+//! - CEF is loaded when the first webview needs it. The app starts without CEF's files, which
+//!   are over 1 GiB. `cef_status` says whether they are on the machine, and
+//!   `CefInitOptions::cef_dir` says where they go. With the `cef-download` feature,
+//!   `cef_install` downloads them there. Ask the user first.
 //! - CEF's helper processes run without Chromium's sandbox, unless `CefInitOptions::sandbox` is
 //!   `true`, which needs the `cef-sandbox` feature. Without the sandbox, only show pages you
 //!   trust.
@@ -51,14 +55,18 @@ mod webviews;
 pub use backend::{Backend, EmbeddedWidget, PageWidget};
 #[cfg(cef_backend)]
 pub use chromium::{
-    CefError, CefInitOptions, CefLogSeverity, CefOptions, CefProcess,
-    run_subprocess as run_cef_subprocess,
+    CefError, CefInitOptions, CefInstallError, CefInstallStatus, CefLogSeverity, CefOptions,
+    CefProcess, run_subprocess as run_cef_subprocess, status as cef_status,
 };
+#[cfg(all(feature = "cef-download", cef_backend))]
+pub use chromium::{download_size as cef_download_size, install as cef_install};
 pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse};
 pub use runtime::Runtime;
 pub use style::PageStyle;
 pub use trust::PageTrust;
+#[cfg(cef_backend)]
+pub use webviews::cef_install_ui;
 pub use webviews::{WebView, WebViews};
 
 pub use url::{self, Url};
@@ -206,6 +214,19 @@ pub enum Error {
         if is_supported() { "" } else { ". Enable its `cef` feature" }
     )]
     Unsupported,
+
+    /// CEF's files aren't on this machine. See `CefInitOptions::cef_dir` for where they go,
+    /// and `cef_status`.
+    ///
+    /// Only the CEF backend returns this.
+    #[error(
+        "CEF (Chromium) isn't installed. Install it with `egui_webview::cef_install`, or put \
+         it where `CefInitOptions::cef_dir` says. Searched: {searched:?}"
+    )]
+    CefNotInstalled {
+        /// The folders that were searched for CEF's files, in that order.
+        searched: Vec<std::path::PathBuf>,
+    },
 
     /// The backend reported an error. For the CEF backend, it is a [`CefError`].
     #[error(transparent)]

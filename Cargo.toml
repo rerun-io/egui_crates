@@ -41,8 +41,10 @@ accesskit_consumer = "0.39.2" # Must match the accesskit version egui uses
 ahash = { version = "0.8.12", default-features = false }
 arboard = { version = "3.7", default-features = false }
 base64 = "0.23.1"
-cef = { version = "156.7", default-features = false }
+bzip2 = "0.6.1"
+cef = { version = "158.0", default-features = false }
 cfg_aliases = "0.2.2"
+dirs = "7.0.0"
 document-features = "0.2.12"
 env_logger = { version = "0.11.11", default-features = false, features = [
   "auto-color",
@@ -60,6 +62,8 @@ rmcp = { version = "3.11", features = ["server", "macros", "transport-io", "sche
 schemars = "1.2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+sha1_smol = "1.0.1"
+tar = { version = "0.4.46", default-features = false }
 tempfile = "3.27"
 thiserror = "2.0"
 tokio = { version = "1.54", features = [
@@ -73,6 +77,7 @@ tokio = { version = "1.54", features = [
   "signal",
 ] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+ureq = "3.5.1"
 url = "2.5"
 vec1 = { version = "1.12", default-features = false }
 wasm-bindgen = "0.2.130"
@@ -92,6 +97,11 @@ opt-level = 2
 
 
 [patch.crates-io]
+# TODO(tauri-apps/cef-rs#532): remove this patch once that PR is in a release of `cef`. The
+# branch is that PR with https://github.com/rerun-io/re_cef/pull/2 on top.
+cef = { git = "https://github.com/rerun-io/re_cef.git", branch = "emilk/build-without-cef" }
+cef-dll-sys = { git = "https://github.com/rerun-io/re_cef.git", branch = "emilk/build-without-cef" }
+
 # Useful while developing:
 
 # While this is uncommented every egui crate the workspace uses must be listed here, or
