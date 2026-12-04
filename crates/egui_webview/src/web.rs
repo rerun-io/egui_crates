@@ -235,9 +235,9 @@ impl IframeBackend {
                 loaded.set(true);
                 for script in pending_scripts.take() {
                     if let Err(err) = run_script(&iframe, &script) {
-                        events.borrow_mut().push(WebViewEvent::CommandFailed {
-                            error: Arc::new(err),
-                        });
+                        events
+                            .borrow_mut()
+                            .push(WebViewEvent::CommandFailed { error: err });
                     }
                 }
                 if let Some(url) = reported_url(&url(&iframe)) {

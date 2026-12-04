@@ -182,7 +182,7 @@ pub enum WebViewEvent {
     /// button of the error page. On the web, a script waits until its page has loaded.
     CommandFailed {
         /// Why it failed.
-        error: std::sync::Arc<Error>,
+        error: Error,
     },
 }
 

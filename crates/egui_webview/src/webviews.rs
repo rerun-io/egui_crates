@@ -267,9 +267,11 @@ impl WebViews {
                 }
             }
             // The widget hears of the commands that failed with the page's other events.
-            events.extend(failed.into_iter().map(|err| WebViewEvent::CommandFailed {
-                error: Arc::new(err),
-            }));
+            events.extend(
+                failed
+                    .into_iter()
+                    .map(|error| WebViewEvent::CommandFailed { error }),
+            );
 
             instance.place(ctx, views);
         } else if let Err(err) = &page.instance {
@@ -277,9 +279,7 @@ impl WebViews {
             let asked = commands
                 .iter()
                 .filter(|command| !matches!(command, Command::ChangeFocus(_)));
-            events.extend(asked.map(|_| WebViewEvent::CommandFailed {
-                error: Arc::new(err.clone()),
-            }));
+            events.extend(asked.map(|_| WebViewEvent::CommandFailed { error: err.clone() }));
         }
 
         let no_page = PageStatus::default();

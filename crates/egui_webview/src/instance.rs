@@ -516,9 +516,7 @@ impl WebViewInstance {
             if let Some(recovery) = shown.recovery
                 && let Err(err) = self.recover(recovery)
             {
-                events.push(WebViewEvent::CommandFailed {
-                    error: Arc::new(err),
-                });
+                events.push(WebViewEvent::CommandFailed { error: err });
             }
             shown.response
         } else {
