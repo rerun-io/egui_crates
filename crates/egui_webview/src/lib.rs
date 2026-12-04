@@ -35,6 +35,8 @@
 //! - On Linux and Windows, CEF runs its message loop on a thread of its own. On macOS it runs in
 //!   egui's passes, so egui repaints at least every 100 ms there while a CEF webview exists.
 
+use std::sync::Arc;
+
 mod backend;
 #[cfg(cef_backend)]
 mod chromium;
@@ -224,7 +226,7 @@ pub enum Error {
     /// The backend reported an error. For the CEF backend, it is a [`CefError`]. On the web,
     /// it is a [`WebError`].
     #[error(transparent)]
-    Backend(std::sync::Arc<dyn std::error::Error + Send + Sync>),
+    Backend(Arc<dyn std::error::Error + Send + Sync>),
 
     /// On the web, only a page with [`PageTrust::Full`] can be loaded from a URL that is
     /// neither `http` nor `https`.
@@ -238,6 +240,6 @@ pub enum Error {
 impl Error {
     /// Wraps `err` in [`Self::Backend`].
     pub fn backend(err: impl std::error::Error + Send + Sync + 'static) -> Self {
-        Self::Backend(std::sync::Arc::new(err))
+        Self::Backend(Arc::new(err))
     }
 }
