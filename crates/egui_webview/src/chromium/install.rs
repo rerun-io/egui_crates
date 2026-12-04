@@ -13,7 +13,7 @@ use super::error::{CefError, CefInstallError};
 use super::runtime::CefInitOptions;
 
 /// The archive with the CEF build that the `cef` crate's bindings were made for, such as
-/// `cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_linux64_minimal.tar.bz2`.
+/// `cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_linux64_minimal.tar.bz2`.
 ///
 /// Empty if the build didn't know the archive.
 const ARCHIVE: &str = env!("EGUI_WEBVIEW_CEF_ARCHIVE");
@@ -61,7 +61,7 @@ impl CefInstallStatus {
     }
 }
 
-/// The CEF version in [`ARCHIVE`], such as `156.0.26`.
+/// The CEF version in [`ARCHIVE`], such as `158.0.6`.
 fn version() -> Option<&'static str> {
     let version = ARCHIVE.strip_prefix("cef_binary_")?.split('+').next()?;
     (!version.is_empty()).then_some(version)

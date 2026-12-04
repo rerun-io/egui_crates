@@ -202,7 +202,7 @@ Remove-Item Env:CEF_PATH
 Run the binary itself. With `cargo run`, the `CEF_PATH` would also reach the build of the `cef` crate, which would then try to download CEF to `/nonexistent`.
 
 * Click "Download Chromium".
-* The files land in the examples' cache folder, such as `~/.cache/egui_webview_examples/cef/156.0.26/cef_linux_x86_64` on Linux, or `%LOCALAPPDATA%\egui_webview_examples\cef\156.0.26\cef_windows_x86_64` on Windows. Delete `egui_webview_examples` to try again.
+* The files land in the examples' cache folder, such as `~/.cache/egui_webview_examples/cef/158.0.6/cef_linux_x86_64` on Linux, or `%LOCALAPPDATA%\egui_webview_examples\cef\158.0.6\cef_windows_x86_64` on Windows. Delete `egui_webview_examples` to try again.
 * On Linux, `XDG_CACHE_HOME=/tmp/some_folder` moves the cache folder for one run. It moves every cache of the process, so fonts and shaders are cached there again, and the first run starts a bit slower.
 
 ### Sandbox

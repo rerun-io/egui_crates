@@ -108,7 +108,7 @@ pub struct CefInitOptions {
     /// for it in these places:
     ///
     /// 1. `<cef_dir>/<CEF version>/cef_<os>_<arch>`, such as
-    ///    `<cef_dir>/156.0.26/cef_linux_x86_64`. `cef_install` puts CEF there. It is also the
+    ///    `<cef_dir>/158.0.6/cef_linux_x86_64`. `cef_install` puts CEF there. It is also the
     ///    layout that the `cef` crate uses for `CEF_PATH` at build time.
     /// 2. `cef_dir` itself.
     /// 3. Next to the executable, or in the app bundle on macOS.
@@ -129,7 +129,7 @@ pub struct CefInitOptions {
     /// depend on how long CEF's build server keeps a build.
     ///
     /// The archive is downloaded from `<download_url>/<archive name>`. The name is the one
-    /// on CEF's build server, such as `cef_binary_156.0.31+…_linux64_minimal.tar.bz2`. You
+    /// on CEF's build server, such as `cef_binary_158.0.6+…_linux64_minimal.tar.bz2`. You
     /// find it in the `archive.json` of the CEF that the build downloaded.
     ///
     /// Copy the file from CEF's build server as it is. Its SHA-1 is checked, so a file that
