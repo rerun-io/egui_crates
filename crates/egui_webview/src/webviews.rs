@@ -294,10 +294,8 @@ fn create_page(
     source: Option<&WebViewSource>,
     trust: PageTrust,
 ) -> Result<WebViewInstance, String> {
-    let failed = |err: Error| {
-        log::warn!("egui_webview: failed to create the page of {id:?}: {err}");
-        err.to_string()
-    };
+    // `WebView::show` shows the error in the page's rect.
+    let failed = |err: Error| err.to_string();
     let empty = WebViewSource::Html(String::new());
     if trust == PageTrust::default() {
         return create(ctx, id, source.unwrap_or(&empty)).map_err(failed);
