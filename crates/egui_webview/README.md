@@ -179,7 +179,7 @@ The build's own copy of CEF in `target` is never used at run time. So during dev
 
 Both use the same layout. CEF is in `<folder>/<CEF version>/cef_<os>_<arch>`, or directly in the folder. So an app finds the CEF of a build if its `cef_dir` is the build's `CEF_PATH`.
 
-Don't let `cef_install` write into the build's `CEF_PATH`, though. It only unpacks the files that CEF needs at run time. A later build that finds that folder takes it for a complete CEF, and fails because the headers are missing.
+Don't let `cef_install` write into the build's `CEF_PATH`, though. It only unpacks the files that CEF needs at run time. A later build that finds that folder fails, because it is not the complete CEF that a build needs.
 
 #### Trying the download
 

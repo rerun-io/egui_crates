@@ -119,25 +119,16 @@ fn run(
     // Unpack next to the final folder and rename at the end. So a folder with CEF's
     // library in it is always a complete install.
     let partial = dest.with_extension("partial");
-    let archive_json = format!(
-        "{{\n  \"type\": \"minimal\",\n  \"name\": \"{archive}\",\n  \"sha1\": \"{sha1}\"\n}}"
-    );
-    let archive_json_path = partial.join("archive.json");
-    // `archive.json` is written last. If it is there, an earlier install got as far as the
-    // rename and failed there. The files are complete and checked, so don't download again.
-    let is_unpacked = std::fs::read_to_string(&archive_json_path).is_ok_and(|json| json == archive_json);
-    if !is_unpacked {
-        remove_dir(&partial)?;
-        if let Err(err) = download_and_unpack(&server, archive, sha1, &partial, ctx) {
-            // Don't leave up to 1.5 GB of a failed download behind.
-            _ = remove_dir(&partial);
-            return Err(err);
-        }
-        std::fs::write(&archive_json_path, &archive_json)
-            .map_err(|err| io_error("write", &archive_json_path, err))?;
+    remove_dir(&partial)?;
+    let installed = download_and_unpack(&server, archive, sha1, &partial, ctx).and_then(|()| {
+        remove_dir(&dest)?;
+        std::fs::rename(&partial, &dest).map_err(|err| io_error("rename", &partial, err))
+    });
+    if installed.is_err() {
+        // Don't leave up to 1.5 GB of a failed install behind.
+        remove_dir(&partial).ok();
     }
-    remove_dir(&dest)?;
-    std::fs::rename(&partial, &dest).map_err(|err| io_error("rename", &partial, err))
+    installed
 }
 
 /// Removes `dir` and what is in it, if it exists.
