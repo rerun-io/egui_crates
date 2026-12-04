@@ -126,7 +126,7 @@ pub enum WebViewEvent {
     /// such as 404, still counts as loaded.
     ///
     /// The webview shows an error page in the page's place, with a button that loads the URL
-    /// again. See [`WebViewInstance::set_error_page`].
+    /// again. See [`WebViewInstance::set_error_page_on_failure`].
     ///
     /// Only the CEF backend sends this. On the web, the browser doesn't tell the app whether an
     /// `<iframe>` loaded its page, so a failed load is reported as [`Self::Loaded`]. That includes
@@ -144,7 +144,7 @@ pub enum WebViewEvent {
     ///
     /// The page is gone until something loads a page again, such as
     /// [`WebViewInstance::reload`]. The webview shows an error page in the page's place, with
-    /// a button that reloads it. See [`WebViewInstance::set_error_page`].
+    /// a button that reloads it. See [`WebViewInstance::set_error_page_on_failure`].
     ///
     /// Only the CEF backend sends this.
     Crashed {
