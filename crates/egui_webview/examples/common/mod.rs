@@ -11,19 +11,10 @@ pub fn run(title: &str, create: eframe::AppCreator<'static>) -> eframe::Result {
     // Start the webview runtime right after logging, before anything else. With CEF, Chromium
     // runs its helper processes (renderer, GPU, …) from this same executable. In such a
     // process, this call runs the helper and then exits, so nothing below runs there.
-    let _runtime = cfg_select! {
-        feature = "cef" => {
-            // CEF is loaded when the first page needs it. If it isn't on this machine, the
-            // webview offers to download it into `cef_dir`. That needs the `cef-download`
-            // feature. CEF can be downloaded again, so it belongs in the cache folder, in a
-            // subfolder of the app's own.
-            egui_webview::Runtime::with_cef_options(egui_webview::CefInitOptions {
-                cef_dir: dirs::cache_dir().map(|dir| dir.join("egui_webview_examples").join("cef")),
-                ..Default::default()
-            })
-        }
-        _ => { egui_webview::Runtime::new() }
-    };
+    // With CEF, it is loaded when the first page needs it. If it isn't on this machine, the
+    // webview offers to download it into the platform's cache folder. That needs the
+    // `cef-download` feature.
+    let _runtime = egui_webview::Runtime::new();
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([800.0, 600.0]),

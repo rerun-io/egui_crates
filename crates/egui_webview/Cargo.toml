@@ -36,6 +36,7 @@ cef = [
   "dep:base64",
   "dep:cef",
   "dep:cef-dll-sys",
+  "dep:dirs",
   "dep:tempfile",
   "dep:winit",
   "cef/runtime-linking",
@@ -70,8 +71,6 @@ eframe = { workspace = true, default-features = true, features = [
 ] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-# The examples put CEF in the platform's cache folder.
-dirs.workspace = true
 env_logger.workspace = true
 
 # The examples start eframe on the web with these.
@@ -104,6 +103,8 @@ bzip2 = { workspace = true, optional = true }
 cef = { workspace = true, optional = true }
 # A direct dependency, so that the build script learns where CEF is at build time.
 cef-dll-sys = { workspace = true, optional = true }
+# Finds the platform's cache folder, the default place for CEF.
+dirs = { workspace = true, optional = true }
 sha1_smol = { workspace = true, optional = true }
 tar = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }

@@ -81,7 +81,7 @@ static OPEN_BROWSERS: AtomicUsize = AtomicUsize::new(0);
 static PAGES: std::sync::Mutex<Vec<Weak<Context>>> = std::sync::Mutex::new(Vec::new());
 
 /// Options for CEF that apply to the whole process. Pass them to [`Runtime::with_cef_options`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CefInitOptions {
     /// The directory of the browser profile: cookies, `localStorage`, the HTTP cache, and so on.
     ///
@@ -102,7 +102,12 @@ pub struct CefInitOptions {
     /// fails to start.
     pub sandbox: bool,
 
-    /// A folder of the app's choice for CEF's files, such as a cache folder of the app.
+    /// The folder for CEF's files.
+    ///
+    /// The default is `egui_webview/cef` in the platform's cache folder: `~/.cache` on Linux,
+    /// `~/Library/Caches` on macOS, and `%LOCALAPPDATA%` on Windows. Every app that keeps the
+    /// default shares it, so CEF is only downloaded once for all of them. Each CEF version has
+    /// its own subfolder, so apps with different versions don't get in each other's way.
     ///
     /// CEF is loaded when the first webview needs it, so the app starts without it. We look
     /// for it in these places:
@@ -116,7 +121,7 @@ pub struct CefInitOptions {
     ///    build time. The second only counts while the executable is in the `target` folder
     ///    it was built in, so not in an app that you ship.
     ///
-    /// `cef_install` needs this folder. Without it, there is nowhere to install CEF.
+    /// `cef_install` needs this folder. With `None`, there is nowhere to install CEF.
     ///
     /// If CEF is in none of them, creating a webview fails with
     /// [`Error::CefNotInstalled`], and [`crate::cef_status`] is [`CefInstallStatus::NotInstalled`].
@@ -138,6 +143,17 @@ pub struct CefInitOptions {
     /// The `CEF_DOWNLOAD_URL` environment variable wins over this, so that whoever runs the
     /// app can still pick a mirror.
     pub download_url: Option<String>,
+}
+
+impl Default for CefInitOptions {
+    fn default() -> Self {
+        Self {
+            cache_dir: None,
+            sandbox: false,
+            cef_dir: dirs::cache_dir().map(|dir| dir.join("egui_webview").join("cef")),
+            download_url: None,
+        }
+    }
 }
 
 /// What [`crate::run_cef_subprocess`] found this process to be.
@@ -399,8 +415,8 @@ pub fn status() -> CefInstallStatus {
 /// Downloads CEF and installs it into [`CefInitOptions::cef_dir`], on a new thread. It does
 /// nothing if CEF is already installed, or while an install is running.
 ///
-/// The app must have set `cef_dir`. Without it the install fails, and
-/// [`crate::cef_install_ui`] shows no download button.
+/// It needs [`CefInitOptions::cef_dir`], which is set by default. Without it the install
+/// fails, and [`crate::cef_install_ui`] shows no download button.
 ///
 /// The download is the archive of the CEF build that this crate was built with. It comes from
 /// CEF's build server, or from [`CefInitOptions::download_url`]. Its SHA-1 is checked before
@@ -423,7 +439,7 @@ pub fn install(ctx: &egui::Context) {
     install::install(ctx, cef_dir, download_url);
 }
 
-/// Whether [`install`] has a folder to install CEF in: the app created its [`Runtime`] with a
+/// Whether [`install`] has a folder to install CEF in: the [`Runtime`] has a
 /// [`CefInitOptions::cef_dir`].
 #[cfg(feature = "cef-download")]
 pub fn can_install() -> bool {
