@@ -69,7 +69,7 @@ struct Page {
 
     /// The page, or why it couldn't be created. A failed page is tried again when the source
     /// changes, and not before.
-    instance: Result<WebViewInstance, String>,
+    instance: Result<WebViewInstance, Error>,
 }
 
 impl std::fmt::Debug for WebViews {
@@ -212,7 +212,7 @@ impl WebViews {
 
         let new_widget = is_new_page.then(|| match &page.instance {
             Ok(instance) => Ok(instance.widget()),
-            Err(failed) => Err(failed.clone()),
+            Err(err) => Err(err.clone()),
         });
 
         let mut pending_focus_change = None;
@@ -293,20 +293,16 @@ fn create_page(
     id: Id,
     source: Option<&WebViewSource>,
     trust: PageTrust,
-) -> Result<WebViewInstance, String> {
-    let failed = |err: Error| {
-        log::warn!("egui_webview: failed to create the page of {id:?}: {err}");
-        err.to_string()
-    };
+) -> Result<WebViewInstance, Error> {
     let empty = WebViewSource::Html(String::new());
     if trust == PageTrust::default() {
-        return create(ctx, id, source.unwrap_or(&empty)).map_err(failed);
+        return create(ctx, id, source.unwrap_or(&empty));
     }
     // Load the source only once the page has its trust.
-    let mut instance = create(ctx, id, &empty).map_err(failed)?;
+    let mut instance = create(ctx, id, &empty)?;
     instance.set_trust(trust);
     if let Some(source) = source {
-        instance.load(source).map_err(failed)?;
+        instance.load(source)?;
     }
     Ok(instance)
 }
@@ -489,7 +485,7 @@ impl<'a> WebView<'a> {
 
         let widget = match page {
             Some(Ok(widget)) => widget,
-            Some(Err(failed)) => return placeholder(ui, id, size, Some(&failed), events),
+            Some(Err(err)) => return placeholder(ui, id, size, Some(&err.to_string()), events),
             // The page doesn't exist yet. `WebViews::update` creates it after this pass.
             None => return placeholder(ui, id, size, None, events),
         };

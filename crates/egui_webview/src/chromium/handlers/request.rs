@@ -9,8 +9,8 @@ use cef::{
     wrap_request_handler,
 };
 
-use crate::WebViewEvent;
 use crate::chromium::context::Context;
+use crate::{PageCrashError, PageCrashKind, WebViewEvent};
 
 wrap_request_handler! {
     pub struct EguiRequestHandler {
@@ -27,15 +27,21 @@ wrap_request_handler! {
             error_code: ::std::os::raw::c_int,
             error_string: Option<&CefString>,
         ) {
-            let status = status.as_ref();
-            let detail = error_string.map(ToString::to_string).unwrap_or_default();
-            let reason = if detail.is_empty() {
-                format!("{status:?} (code {error_code})")
-            } else {
-                format!("{status:?}: {detail} (code {error_code})")
+            let kind = match status {
+                TerminationStatus::ABNORMAL_TERMINATION => PageCrashKind::AbnormalExit,
+                TerminationStatus::PROCESS_CRASHED => PageCrashKind::Crashed,
+                TerminationStatus::INTEGRITY_FAILURE => PageCrashKind::IntegrityFailure,
+                TerminationStatus::PROCESS_WAS_KILLED => PageCrashKind::Killed,
+                TerminationStatus::LAUNCH_FAILED => PageCrashKind::LaunchFailed,
+                TerminationStatus::PROCESS_OOM => PageCrashKind::OutOfMemory,
+                _ => PageCrashKind::Other,
             };
-            log::warn!("egui_webview: the render process of a CEF page ended: {reason}");
-            self.context.send(WebViewEvent::Crashed { reason });
+            let error = PageCrashError {
+                kind,
+                code: error_code,
+                name: error_string.map(ToString::to_string).unwrap_or_default(),
+            };
+            self.context.send(WebViewEvent::Crashed { error });
         }
     }
 }

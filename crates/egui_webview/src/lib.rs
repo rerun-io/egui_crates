@@ -35,17 +35,21 @@
 //! - On Linux and Windows, CEF runs its message loop on a thread of its own. On macOS it runs in
 //!   egui's passes, so egui repaints at least every 100 ms there while a CEF webview exists.
 
+use std::sync::Arc;
+
 mod backend;
 #[cfg(cef_backend)]
 mod chromium;
 mod code;
 mod instance;
 mod mailbox;
+mod page_error;
 mod runtime;
 mod style;
 mod trust;
 #[cfg(platform_backend)]
 mod web;
+mod web_error;
 mod webviews;
 
 pub use backend::{Backend, EmbeddedWidget, PageWidget};
@@ -56,9 +60,11 @@ pub use chromium::{
 };
 pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse};
+pub use page_error::{PageCrashError, PageCrashKind, PageLoadError};
 pub use runtime::Runtime;
 pub use style::PageStyle;
 pub use trust::PageTrust;
+pub use web_error::WebError;
 pub use webviews::{WebView, WebViews};
 
 pub use url::{self, Url};
@@ -127,8 +133,8 @@ pub enum WebViewEvent {
         /// The URL that failed to load.
         url: Url,
 
-        /// The engine's description of the failure, such as `ERR_NAME_NOT_RESOLVED`.
-        error: String,
+        /// Why it failed.
+        error: PageLoadError,
     },
 
     /// The process that runs the page ended, for example because it crashed or ran out of
@@ -139,8 +145,8 @@ pub enum WebViewEvent {
     ///
     /// Only the CEF backend sends this.
     Crashed {
-        /// The engine's description of why the process ended.
-        reason: String,
+        /// Why the process ended.
+        error: PageCrashError,
     },
 
     /// The page asked for a new window, with `window.open` or a link with `target="_blank"`.
@@ -187,7 +193,9 @@ pub(crate) fn reported_url(url: &str) -> Option<Url> {
 }
 
 /// An error from creating or using a [`WebViewInstance`].
-#[derive(Debug, thiserror::Error)]
+///
+/// It is cheap to clone.
+#[derive(Clone, Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
     /// No [`Runtime`] is running on this thread. Never happens on the web.
@@ -207,9 +215,10 @@ pub enum Error {
     )]
     Unsupported,
 
-    /// The backend reported an error. For the CEF backend, it is a [`CefError`].
+    /// The backend reported an error. For the CEF backend, it is a [`CefError`]. On the web,
+    /// it is a [`WebError`].
     #[error(transparent)]
-    Backend(Box<dyn std::error::Error + Send + Sync>),
+    Backend(Arc<dyn std::error::Error + Send + Sync>),
 
     /// On the web, only a page with [`PageTrust::Full`] can be loaded from a URL that is
     /// neither `http` nor `https`.
@@ -222,7 +231,7 @@ pub enum Error {
 
 impl Error {
     /// Wraps `err` in [`Self::Backend`].
-    pub fn backend(err: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
-        Self::Backend(err.into())
+    pub fn backend(err: impl std::error::Error + Send + Sync + 'static) -> Self {
+        Self::Backend(Arc::new(err))
     }
 }
