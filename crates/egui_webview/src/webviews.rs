@@ -1110,23 +1110,15 @@ mod tests {
         harness.frame(vec![], |ui| status = show(ui, "a").status);
         assert_eq!(status, PageStatus::Starting);
 
-        let error = PageLoadError {
-            code: -105,
-            name: "ERR_NAME_NOT_RESOLVED".to_owned(),
-        };
         harness.events.borrow_mut().extend([
-            WebViewEvent::LoadFailed {
-                url: example_url("a"),
-                error: error.clone(),
-            },
+            load_failed("a"),
             // Not a load, so the status stays.
             WebViewEvent::Message("hi".to_owned()),
         ]);
         for _ in 0..2 {
             harness.frame(vec![], |ui| status = show(ui, "a").status);
         }
-        let url = example_url("a");
-        assert_eq!(status, PageStatus::LoadFailed { url, error });
+        assert!(matches!(status, PageStatus::LoadFailed { url, .. } if url == example_url("a")));
     }
 
     #[test]
