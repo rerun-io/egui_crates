@@ -486,16 +486,19 @@ impl Backend for CefBackend {
         Ok(())
     }
 
-    fn reload(&mut self) {
+    fn reload(&mut self) -> Result<(), Error> {
         self.browser.reload();
+        Ok(())
     }
 
-    fn back(&mut self) {
+    fn back(&mut self) -> Result<(), Error> {
         self.browser.go_back();
+        Ok(())
     }
 
-    fn forward(&mut self) {
+    fn forward(&mut self) -> Result<(), Error> {
         self.browser.go_forward();
+        Ok(())
     }
 
     fn can_go_back(&self) -> bool {
@@ -514,8 +517,9 @@ impl Backend for CefBackend {
         self.context.lock_state().document_start_script = script.cloned();
     }
 
-    fn set_trust(&mut self, _trust: PageTrust) {
+    fn set_trust(&mut self, _trust: PageTrust) -> Result<(), Error> {
         // CEF keeps every page in a process apart from the app.
+        Ok(())
     }
 
     fn set_theme(&mut self, theme: Theme) {

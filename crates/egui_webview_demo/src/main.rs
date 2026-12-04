@@ -138,7 +138,7 @@ impl Browser {
     /// The bar of a browser window: everything in one row.
     fn toolbar(&mut self, ui: &mut egui::Ui, log: &mut Vec<String>) {
         ui.horizontal(|ui| {
-            self.nav_buttons(ui);
+            self.nav_buttons(ui, log);
             ui.menu_button("☰", |ui| self.page_menu(ui, log));
             self.url_field(ui, log);
         });
@@ -146,7 +146,7 @@ impl Browser {
 
     /// Back, forward and reload: square, and framed only on hover like the menu buttons next
     /// to them.
-    fn nav_buttons(&mut self, ui: &mut egui::Ui) {
+    fn nav_buttons(&mut self, ui: &mut egui::Ui, log: &mut Vec<String>) {
         let webview = &mut self.webview;
         let side = ui.spacing().interact_size.y;
         let nav = |ui: &mut egui::Ui, enabled: bool, glyph: &str, hover: &str| {
@@ -158,13 +158,13 @@ impl Browser {
                 .clicked()
         };
         if nav(ui, webview.can_go_back(), "⏴", "Back") {
-            webview.back();
+            report(log, webview.back());
         }
         if nav(ui, webview.can_go_forward(), "⏵", "Forward") {
-            webview.forward();
+            report(log, webview.forward());
         }
         if nav(ui, true, "⟳", "Reload") {
-            webview.reload();
+            report(log, webview.reload());
         }
     }
 
@@ -187,7 +187,7 @@ impl Browser {
         }
         let reload = egui::Button::new("Reload").shortcut_text(ui.ctx().format_shortcut(&RELOAD));
         if ui.add(reload).clicked() {
-            webview.reload();
+            report(log, webview.reload());
         }
     }
 
@@ -325,7 +325,7 @@ impl eframe::App for DemoApp {
 
         let mut open_window = ui.input_mut(|input| input.consume_shortcut(&NEW_WINDOW));
         if ui.input_mut(|input| input.consume_shortcut(&RELOAD)) {
-            main.webview.reload();
+            report(log, main.webview.reload());
         }
 
         egui::Panel::top("toolbar").show(ui, |ui| {
@@ -383,7 +383,7 @@ impl eframe::App for DemoApp {
                         }
                     }
                     ui.separator();
-                    main.nav_buttons(ui);
+                    main.nav_buttons(ui, log);
                     main.url_field(ui, log);
                 });
             });

@@ -67,13 +67,22 @@ pub trait Backend: std::fmt::Debug {
     fn evaluate_script(&mut self, script: &str) -> Result<(), Error>;
 
     /// Reloads the current page. See [`crate::WebViewInstance::reload`].
-    fn reload(&mut self);
+    ///
+    /// # Errors
+    /// If the page can't start to load again.
+    fn reload(&mut self) -> Result<(), Error>;
 
     /// Navigates back in the webview's history. See [`crate::WebViewInstance::back`].
-    fn back(&mut self);
+    ///
+    /// # Errors
+    /// If the page can't be told to navigate.
+    fn back(&mut self) -> Result<(), Error>;
 
     /// Navigates forward in the webview's history. See [`crate::WebViewInstance::forward`].
-    fn forward(&mut self);
+    ///
+    /// # Errors
+    /// If the page can't be told to navigate.
+    fn forward(&mut self) -> Result<(), Error>;
 
     /// Whether [`Self::back`] has a page to go to.
     ///
@@ -123,7 +132,11 @@ pub trait Backend: std::fmt::Debug {
     ///
     /// A backend that uses the trust loads the current source again with the new trust, and
     /// every later source with it too.
-    fn set_trust(&mut self, trust: PageTrust);
+    ///
+    /// # Errors
+    /// If the page can't load its source again with the new trust. The page then keeps the
+    /// trust it had.
+    fn set_trust(&mut self, trust: PageTrust) -> Result<(), Error>;
 
     /// Gives the page the keyboard focus, because egui's focus moved to the webview.
     ///

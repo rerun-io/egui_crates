@@ -177,7 +177,10 @@ impl WebViews {
 
         let page = if let Some(page) = pages.iter_mut().find(|page| page.id == id) {
             if let Ok(instance) = &mut page.instance {
-                instance.set_trust(trust);
+                warn(
+                    format_args!("set the trust of {id:?}"),
+                    instance.set_trust(trust),
+                );
             }
             if let Some(new) = &source
                 && page.source.as_ref() != Some(new)
@@ -237,9 +240,11 @@ impl WebViews {
                         format_args!("run a script in {id:?}"),
                         instance.evaluate_script(&script),
                     ),
-                    Command::Reload => instance.reload(),
-                    Command::Back => instance.back(),
-                    Command::Forward => instance.forward(),
+                    Command::Reload => warn(format_args!("reload {id:?}"), instance.reload()),
+                    Command::Back => warn(format_args!("go back in {id:?}"), instance.back()),
+                    Command::Forward => {
+                        warn(format_args!("go forward in {id:?}"), instance.forward());
+                    }
                     Command::ChangeFocus(change) => focus_change = Some(change),
                 }
             }
@@ -308,7 +313,7 @@ fn create_page(
     }
     // Load the source only once the page has its trust.
     let mut instance = create(ctx, id, &empty).map_err(failed)?;
-    instance.set_trust(trust);
+    instance.set_trust(trust).map_err(failed)?;
     if let Some(source) = source {
         instance.load(source).map_err(failed)?;
     }
@@ -665,16 +670,19 @@ mod tests {
             Ok(())
         }
 
-        fn reload(&mut self) {
+        fn reload(&mut self) -> Result<(), Error> {
             self.log.borrow_mut().push("reload".to_owned());
+            Ok(())
         }
 
-        fn back(&mut self) {
+        fn back(&mut self) -> Result<(), Error> {
             self.log.borrow_mut().push("back".to_owned());
+            Ok(())
         }
 
-        fn forward(&mut self) {
+        fn forward(&mut self) -> Result<(), Error> {
             self.log.borrow_mut().push("forward".to_owned());
+            Ok(())
         }
 
         fn can_go_back(&self) -> bool {
@@ -708,8 +716,9 @@ mod tests {
 
         fn set_document_start_script(&mut self, _script: Option<&JavaScript>) {}
 
-        fn set_trust(&mut self, trust: PageTrust) {
+        fn set_trust(&mut self, trust: PageTrust) -> Result<(), Error> {
             self.log.borrow_mut().push(format!("trust {trust:?}"));
+            Ok(())
         }
 
         fn has_focus(&self) -> bool {

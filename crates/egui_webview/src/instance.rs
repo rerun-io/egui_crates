@@ -324,11 +324,16 @@ impl WebViewInstance {
     /// On the web, the page loads its current source again, with the new trust. To load a
     /// source only with the new trust, create the webview with an empty
     /// [`WebViewSource::Html`], set the trust, and then [`Self::load`] the source.
-    pub fn set_trust(&mut self, trust: PageTrust) {
+    ///
+    /// # Errors
+    /// If the page can't load its source again with the new trust, such as on the web a URL
+    /// that only [`PageTrust::Full`] can load. The page then keeps the trust it had.
+    pub fn set_trust(&mut self, trust: PageTrust) -> Result<(), Error> {
         if self.settings.trust != trust {
+            self.backend.set_trust(trust)?;
             self.settings.trust = trust;
-            self.backend.set_trust(trust);
         }
+        Ok(())
     }
 
     /// See [`Self::set_trust`].
@@ -441,22 +446,31 @@ impl WebViewInstance {
     ///
     /// On the web, this loads the last [`WebViewSource`] again and so discards any navigation
     /// since then, because only a same-origin page lets the app call `location.reload()`.
-    pub fn reload(&mut self) {
-        self.backend.reload();
+    ///
+    /// # Errors
+    /// If the page can't start to load again.
+    pub fn reload(&mut self) -> Result<(), Error> {
+        self.backend.reload()
     }
 
     /// Navigates back in the webview's session history.
     ///
     /// On the web, the `<iframe>` shares the joint session history of the browser tab, so when
     /// the page has nothing to go back to, this navigates the app's own document back instead.
-    /// For a cross-origin page it does nothing, because the app can't run scripts in it.
-    pub fn back(&mut self) {
-        self.backend.back();
+    ///
+    /// # Errors
+    /// If the page can't be told to navigate. On the web, that is every cross-origin page,
+    /// because the app can't run scripts in it.
+    pub fn back(&mut self) -> Result<(), Error> {
+        self.backend.back()
     }
 
     /// Navigates forward in the webview's session history. See [`Self::back`] for the web.
-    pub fn forward(&mut self) {
-        self.backend.forward();
+    ///
+    /// # Errors
+    /// See [`Self::back`].
+    pub fn forward(&mut self) -> Result<(), Error> {
+        self.backend.forward()
     }
 
     /// Whether [`Self::back`] has a page to go to.
@@ -521,7 +535,7 @@ impl WebViewInstance {
     fn recover(&mut self, recovery: Recovery) {
         match recovery {
             Recovery::Load(url) => warn("load the page again", self.load_url(url)),
-            Recovery::Reload => self.reload(),
+            Recovery::Reload => warn("reload the page", self.reload()),
         }
     }
 

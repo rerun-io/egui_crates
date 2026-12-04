@@ -420,24 +420,18 @@ impl Backend for IframeBackend {
         }
     }
 
-    fn reload(&mut self) {
+    fn reload(&mut self) -> Result<(), Error> {
         // A cross-origin page doesn't let the app call `location.reload()`, so load the source
         // again. This discards any navigation within the page since the last `load`.
-        warn("reload the page", self.load(&self.source.clone()));
+        self.load(&self.source.clone())
     }
 
-    fn back(&mut self) {
-        warn(
-            "go back in the page's history",
-            self.evaluate_script("history.back()"),
-        );
+    fn back(&mut self) -> Result<(), Error> {
+        self.evaluate_script("history.back()")
     }
 
-    fn forward(&mut self) {
-        warn(
-            "go forward in the page's history",
-            self.evaluate_script("history.forward()"),
-        );
+    fn forward(&mut self) -> Result<(), Error> {
+        self.evaluate_script("history.forward()")
     }
 
     fn can_go_back(&self) -> bool {
@@ -486,14 +480,14 @@ impl Backend for IframeBackend {
         }
     }
 
-    fn set_trust(&mut self, trust: PageTrust) {
-        if self.trust != trust {
-            self.trust = trust;
-            warn(
-                "load the page again with its new trust",
-                self.load(&self.source.clone()),
-            );
+    fn set_trust(&mut self, trust: PageTrust) -> Result<(), Error> {
+        if self.trust == trust {
+            return Ok(());
         }
+        let old_trust = std::mem::replace(&mut self.trust, trust);
+        // A page that can't load with the new trust keeps its document, and so its old trust.
+        self.load(&self.source.clone())
+            .inspect_err(|_| self.trust = old_trust)
     }
 
     fn set_theme(&mut self, theme: Theme) {
