@@ -143,14 +143,26 @@ impl WebViews {
         // Dropping a page closes it.
         self.pages.retain(|page| alive.contains(&page.id));
 
+        // CEF is there for every page that waits for it, or for none. Finding out takes a look
+        // at the file system, so ask once.
+        let waits_for_cef = |page: &Page| matches!(&page.instance, Err(err) if is_cef_missing(err));
+        let cef_arrived = self.pages.iter().any(waits_for_cef) && cef_is_installed();
+
         for id in alive {
-            self.update_page(ctx, id, pass, views);
+            self.update_page(ctx, id, pass, views, cef_arrived);
         }
     }
 
     /// Does one page's work for this frame. `pass` is the number of the root viewport's next
-    /// pass.
-    fn update_page(&mut self, ctx: &Context, id: Id, pass: u64, views: &[EmbeddedViewOutput]) {
+    /// pass. `cef_arrived` is whether CEF is now there for the pages that wait for it.
+    fn update_page(
+        &mut self,
+        ctx: &Context,
+        id: Id,
+        pass: u64,
+        views: &[EmbeddedViewOutput],
+        cef_arrived: bool,
+    ) {
         let Self {
             mailbox,
             create,
@@ -175,9 +187,7 @@ impl WebViews {
         let mut is_new_page = false;
 
         let page = if let Some(page) = pages.iter_mut().find(|page| page.id == id) {
-            let cef_arrived =
-                matches!(&page.instance, Err(err) if is_cef_missing(err)) && cef_is_installed();
-            if cef_arrived {
+            if cef_arrived && matches!(&page.instance, Err(err) if is_cef_missing(err)) {
                 is_new_page = true;
                 page.instance = create_page(create, ctx, id, page.source.as_deref(), trust);
             }

@@ -453,22 +453,26 @@ pub fn initialize(ctx: &egui::Context) -> Result<Engine, Error> {
 /// CEF isn't loaded before the first webview needs it, and the app starts without it. Use
 /// this to ask the user before you call `cef_install`, or to show its progress.
 pub fn status() -> CefInstallStatus {
-    // A running or failed install says more than whether the files are there.
-    if let Some(status) = install::status()
-        && !status.is_installed()
-    {
-        return status;
-    }
     let state = lock_state();
-    let default_options = CefInitOptions::default();
+    let default_options;
     let options = match &*state {
-        State::Unchecked => &default_options,
+        // Without a `Runtime`, look where one with the default options would.
+        State::Unchecked => {
+            default_options = CefInitOptions::default();
+            &default_options
+        }
         State::Ready { options, .. } => options,
         // CEF was found. If it failed to start, the webview shows why.
         State::Running { .. } | State::Failed(_) | State::ShutDown => {
             return CefInstallStatus::Installed;
         }
     };
+    // A running or failed install says more than whether the files are there.
+    if let Some(status) = install::status()
+        && !status.is_installed()
+    {
+        return status;
+    }
     let found = std::env::current_exe().is_ok_and(|exe| install::find(options, &exe).is_ok());
     if found {
         CefInstallStatus::Installed
