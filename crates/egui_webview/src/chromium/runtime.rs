@@ -27,6 +27,8 @@ use tempfile::TempDir;
 
 use super::context::Context;
 use super::error::CefError;
+#[cfg(feature = "cef-download")]
+use super::error::CefInstallError;
 use super::install::{self, CefInstallStatus};
 use crate::{Error, Runtime, Url, runtime::Engine};
 
@@ -478,8 +480,9 @@ pub fn status() -> CefInstallStatus {
 /// Downloads CEF and installs it into [`CefInitOptions::cef_dir`], on a new thread. It does
 /// nothing if CEF is already installed, or while an install is running.
 ///
-/// It needs [`CefInitOptions::cef_dir`], which is set by default. Without it the install
-/// fails, and [`crate::cef_install_ui`] shows no download button.
+/// It needs the [`Runtime`], and its [`CefInitOptions::cef_dir`], which is set by default.
+/// Without them the install fails, and [`crate::cef_install_ui`] says why in place of its
+/// download button.
 ///
 /// The download is the archive of the CEF build that this crate was built with. It comes from
 /// CEF's build server, or from [`CefInitOptions::download_url`]. Its SHA-1 is checked before
@@ -495,18 +498,33 @@ pub fn install(ctx: &egui::Context) {
     if status().is_installed() {
         return;
     }
-    let (cef_dir, download_url) = match &*lock_state() {
-        State::Ready { options, .. } => (options.cef_dir.clone(), options.download_url.clone()),
-        _ => (None, None),
-    };
-    install::install(ctx, cef_dir, download_url);
+    match install_target() {
+        Ok(Some((cef_dir, download_url))) => install::install(ctx, cef_dir, download_url),
+        Ok(None) => {}
+        Err(err) => install::fail(ctx, err),
+    }
 }
 
-/// Whether [`install()`] has a folder to install CEF in: the [`Runtime`] has a
-/// [`CefInitOptions::cef_dir`].
+/// Why [`install()`] can't install CEF, if it can't.
 #[cfg(feature = "cef-download")]
-pub fn can_install() -> bool {
-    matches!(&*lock_state(), State::Ready { options, .. } if options.cef_dir.is_some())
+pub fn can_install() -> Result<(), CefInstallError> {
+    install_target().map(|_| ())
+}
+
+/// The folder that [`install()`] installs CEF in, and the URL that it downloads CEF from. Both
+/// are from the options of the [`Runtime`].
+///
+/// `None` if CEF was found, so that there is nothing to install.
+#[cfg(feature = "cef-download")]
+fn install_target() -> Result<Option<(PathBuf, Option<Url>)>, CefInstallError> {
+    match &*lock_state() {
+        State::Unchecked => Err(CefInstallError::NoRuntime),
+        State::Ready { options, .. } => {
+            let cef_dir = options.cef_dir.clone().ok_or(CefInstallError::NoCefDir)?;
+            Ok(Some((cef_dir, options.download_url.clone())))
+        }
+        State::Running { .. } | State::Failed(_) | State::ShutDown => Ok(None),
+    }
 }
 
 /// Initializes CEF with `options`. Returns the cache directory to delete at shutdown, if any.

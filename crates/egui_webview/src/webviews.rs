@@ -742,25 +742,28 @@ pub fn cef_install_ui(ui: &mut Ui) -> crate::CefInstallStatus {
 fn install_button(ui: &mut Ui, text: &str) {
     cfg_select! {
         feature = "cef-download" => {
-            if crate::chromium::can_install() {
-                // The one thing the user can do here, so make it stand out.
-                ui.add_space(8.0);
-                let visuals = ui.visuals();
-                let text = egui::RichText::new(text)
-                    .size(1.5 * egui::TextStyle::Button.resolve(ui.style()).size)
-                    .color(visuals.selection.stroke.color)
-                    .strong();
-                let button = egui::Button::new(text)
-                    .fill(visuals.selection.bg_fill)
-                    .corner_radius(8.0)
-                    .min_size(egui::vec2(240.0, 48.0));
-                if ui.add(button).clicked() {
-                    crate::cef_install(ui.ctx());
+            match crate::chromium::can_install() {
+                Ok(()) => {
+                    // The one thing the user can do here, so make it stand out.
+                    ui.add_space(8.0);
+                    let visuals = ui.visuals();
+                    let text = egui::RichText::new(text)
+                        .size(1.5 * egui::TextStyle::Button.resolve(ui.style()).size)
+                        .color(visuals.selection.stroke.color)
+                        .strong();
+                    let button = egui::Button::new(text)
+                        .fill(visuals.selection.bg_fill)
+                        .corner_radius(8.0)
+                        .min_size(egui::vec2(240.0, 48.0));
+                    if ui.add(button).clicked() {
+                        crate::cef_install(ui.ctx());
+                    }
                 }
-            } else {
-                // The download has nowhere to go, so a button could only fail. Only the
-                // app's developer can change that, so the text is for them.
-                ui.weak("Set CefInitOptions::cef_dir to offer the download here.");
+                // A button could only fail. Only the app's developer can change that, so the
+                // text is for them.
+                Err(err) => {
+                    ui.weak(err.to_string());
+                }
             }
         }
         _ => {

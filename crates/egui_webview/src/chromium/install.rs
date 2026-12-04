@@ -122,7 +122,7 @@ fn env_dir() -> Option<PathBuf> {
 cfg_select! {
     feature = "cef-download" => {
         mod download;
-        pub use download::{install, status};
+        pub use download::{fail, install, status};
     }
     _ => {
         /// No install can run without the `cef-download` feature, so there is never one to

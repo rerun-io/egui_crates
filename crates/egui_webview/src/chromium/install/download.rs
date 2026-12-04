@@ -41,7 +41,7 @@ pub fn status() -> Option<CefInstallStatus> {
 /// `ctx` is repainted while it runs, and when it is done.
 ///
 /// `download_url` is [`crate::CefInitOptions::download_url`].
-pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>, download_url: Option<Url>) {
+pub fn install(ctx: &egui::Context, cef_dir: PathBuf, download_url: Option<Url>) {
     {
         let mut install = lock_install();
         // An earlier install that finished doesn't stop a new one. The files may be gone
@@ -60,7 +60,7 @@ pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>, download_url: Opti
             let ctx = ctx.clone();
             move || {
                 let mut finish = Finish { ctx, result: None };
-                let result = run(cef_dir.as_deref(), download_url, &finish.ctx);
+                let result = run(&cef_dir, download_url, &finish.ctx);
                 if let Err(err) = &result {
                     log::warn!("egui_webview: failed to install CEF: {err}");
                 }
@@ -68,10 +68,15 @@ pub fn install(ctx: &egui::Context, cef_dir: Option<PathBuf>, download_url: Opti
             }
         });
     if let Err(err) = spawned {
-        let err = CefInstallError::Spawn(Arc::new(err));
-        *lock_install() = Some(CefInstallStatus::InstallFailed(err));
-        ctx.request_repaint();
+        fail(ctx, CefInstallError::Spawn(Arc::new(err)));
     }
+}
+
+/// Stores `err` as the result of an install that couldn't start, and repaints `ctx`, so that
+/// the app shows it.
+pub fn fail(ctx: &egui::Context, err: CefInstallError) {
+    *lock_install() = Some(CefInstallStatus::InstallFailed(err));
+    ctx.request_repaint();
 }
 
 /// Stores the result of the install when the install thread ends, and repaints, so that the
@@ -100,11 +105,10 @@ impl Drop for Finish {
 
 /// Installs CEF into its folder in `cef_dir`, unless it is already there.
 fn run(
-    cef_dir: Option<&Path>,
+    cef_dir: &Path,
     download_url: Option<Url>,
     ctx: &egui::Context,
 ) -> Result<(), CefInstallError> {
-    let cef_dir = cef_dir.ok_or(CefInstallError::NoCefDir)?;
     let dest = versioned_dir(cef_dir);
     // `find` knows the folders by their absolute paths.
     let dest = std::path::absolute(&dest).unwrap_or(dest);
@@ -459,7 +463,7 @@ mod tests {
     #[ignore = "downloads CEF"]
     fn install_puts_cef_where_find_looks() {
         let dir = tempfile::tempdir().expect("no temporary folder");
-        run(Some(dir.path()), None, &egui::Context::default()).expect("the install failed");
+        run(dir.path(), None, &egui::Context::default()).expect("the install failed");
 
         let options = crate::CefInitOptions {
             cef_dir: Some(dir.path().to_owned()),

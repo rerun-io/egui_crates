@@ -129,6 +129,13 @@ pub enum CefError {
 #[derive(Clone, Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum CefInstallError {
+    /// There is no [`crate::Runtime`], whose options say where to install CEF.
+    #[error(
+        "CEF can't be installed without an `egui_webview::Runtime`. Create it with \
+         `Runtime::new` first in `main`"
+    )]
+    NoRuntime,
+
     /// The app set no folder to install CEF in.
     #[error("Set `CefInitOptions::cef_dir` to the folder that CEF should be installed in")]
     NoCefDir,
