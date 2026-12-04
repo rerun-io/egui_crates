@@ -101,6 +101,7 @@ pub(crate) struct Shown {
 }
 
 /// The result of [`WebViewInstance::ui`] and [`crate::WebView::show`].
+#[must_use]
 #[derive(Debug)]
 pub struct WebViewResponse {
     /// The events from the page since the previous call.
