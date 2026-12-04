@@ -18,7 +18,7 @@ pub fn table_snapshot() {
 /// A table that uses every field of [`egui::style::TableStyle`].
 #[test]
 pub fn table_style_snapshot() {
-    use egui::Color32;
+    use egui::{Color32, Margin};
 
     struct Delegate;
 
@@ -48,12 +48,13 @@ pub fn table_style_snapshot() {
             let table = &mut ui.visuals_mut().table;
             table.header_fill = Color32::from_rgb(40, 40, 80);
             table.selected_row_fill = Some(Color32::from_rgb(0, 80, 0));
+            table.cell_margin = Margin::symmetric(6, 2);
 
             egui::Frame::new().inner_margin(8).show(ui, |ui| {
                 egui_table::Table::new()
                     .num_rows(4)
-                    .columns(vec![egui_table::Column::new(49.0).resizable(false); 3])
-                    .headers([egui_table::HeaderRow::new(20.0)])
+                    .columns(vec![egui_table::Column::new(37.0).resizable(false); 3])
+                    .headers([egui_table::HeaderRow::new(16.0)])
                     .show(ui, &mut Delegate);
             });
         });
@@ -86,8 +87,9 @@ pub fn pressed_resize_line_is_active() {
                 // 2 wide, so that it covers whole pixels:
                 ui.visuals_mut().widgets.active.fg_stroke = egui::Stroke::new(2.0, ACTIVE);
 
-                // On the resize line after the first column:
-                line_pos.set(ui.cursor().min + egui::vec2(50.0, 30.0));
+                // On the resize line after the first column, which is after its margins:
+                let line_x = 50.0 + ui.visuals().table.cell_margin.sum().x;
+                line_pos.set(ui.cursor().min + egui::vec2(line_x, 30.0));
 
                 egui_table::Table::new()
                     .num_rows(3)
@@ -113,4 +115,201 @@ pub fn pressed_resize_line_is_active() {
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let pixel = image.get_pixel(pixel_pos.x as u32, pixel_pos.y as u32);
     assert_eq!(pixel.0, ACTIVE.to_array());
+}
+
+/// Double-clicking the resize line of a column sizes the column to fit its contents.
+#[test]
+pub fn double_click_resize_line_auto_sizes_column() {
+    use std::{cell::Cell, rc::Rc};
+
+    struct Delegate {
+        wide_cell: bool,
+    }
+
+    impl egui_table::TableDelegate for Delegate {
+        fn header_cell_ui(&mut self, _ui: &mut egui::Ui, _cell: &egui_table::HeaderCellInfo) {}
+
+        fn cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::CellInfo) {
+            let width = if self.wide_cell && cell.col_nr == 0 && cell.row_nr == 1 {
+                200.0
+            } else {
+                30.0
+            };
+            ui.allocate_exact_size(egui::vec2(width, 10.0), egui::Sense::hover());
+        }
+    }
+
+    let wide_cell = Rc::new(Cell::new(true));
+    let width = Rc::new(Cell::new(0.0));
+    let line_pos = Rc::new(Cell::new(egui::Pos2::ZERO));
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(600.0, 200.0))
+        .with_step_dt(1.0 / 60.0) // Fast enough for a double-click
+        .build_ui({
+            let wide_cell = Rc::clone(&wide_cell);
+            let width = Rc::clone(&width);
+            let line_pos = Rc::clone(&line_pos);
+            move |ui| {
+                let table = egui_table::Table::new()
+                    .num_rows(3)
+                    .columns(vec![egui_table::Column::new(60.0).range(10.0..=500.0); 2])
+                    .headers([egui_table::HeaderRow::new(20.0)]);
+                let id = table.get_id(ui);
+                let top_left = ui.cursor().min;
+                table.show(
+                    ui,
+                    &mut Delegate {
+                        wide_cell: wide_cell.get(),
+                    },
+                );
+
+                let state = egui_table::TableState::load(ui.ctx(), id).expect("table state");
+                let column_width = state
+                    .columns
+                    .get(&egui_table::Column::default().id_for(0))
+                    .map(|column| column.width)
+                    .unwrap_or_default();
+                width.set(column_width);
+                // The resize line is after the margins:
+                let line_x = column_width + ui.visuals().table.cell_margin.sum().x;
+                line_pos.set(top_left + egui::vec2(line_x, 30.0));
+            }
+        });
+    harness.run();
+
+    // Columns don't shrink by themselves when their contents get narrower:
+    wide_cell.set(false);
+    harness.run();
+    assert_eq!(width.get(), 200.0);
+
+    harness.hover_at(line_pos.get());
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: line_pos.get(),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            harness.step();
+        }
+    }
+    harness.run();
+
+    assert_eq!(
+        width.get(),
+        30.0,
+        "double-click should shrink the column to fit"
+    );
+}
+
+/// The sizes are inner sizes.
+#[test]
+pub fn sizes_are_inner_sizes() {
+    /// Records the inner rects of the cells of the last row.
+    struct Delegate {
+        last_row: [egui::Rect; 2],
+    }
+
+    impl egui_table::TableDelegate for Delegate {
+        fn header_cell_ui(&mut self, _ui: &mut egui::Ui, _cell: &egui_table::HeaderCellInfo) {}
+
+        fn cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::CellInfo) {
+            if cell.row_nr == 2 {
+                self.last_row[cell.col_nr] = ui.max_rect();
+            }
+        }
+    }
+
+    let ctx = egui::Context::default();
+    let mut delegate = Delegate {
+        last_row: [egui::Rect::NOTHING; 2],
+    };
+    let mut row_height = 0.0;
+    // The first frame is a sizing pass:
+    for _ in 0..2 {
+        let output = ctx.run_ui(Default::default(), |ui| {
+            row_height = ui.text_style_height(&egui::TextStyle::Body);
+            egui_table::Table::new()
+                .num_rows(3)
+                .columns(vec![egui_table::Column::new(100.0).resizable(false); 2])
+                .headers([egui_table::HeaderRow::new(20.0)])
+                .show(ui, &mut delegate);
+        });
+        output.drop_without_applying_deltas();
+    }
+
+    let size = egui::vec2(100.0, row_height); // The column width and the default row height
+    for rect in delegate.last_row {
+        assert_eq!(rect.size(), size);
+    }
+}
+
+/// Scrolling to a cell puts it next to the header and the sticky column, and not behind them.
+///
+/// [`egui::ScrollArea`] keeps `item_spacing` between the edge and an aligned target.
+#[test]
+pub fn scroll_to_stops_at_sticky_parts() {
+    use std::{cell::Cell, rc::Rc};
+
+    const TARGET_ROW: u64 = 50;
+    const TARGET_COL: usize = 10;
+
+    /// Records the inner rect of the target cell.
+    struct Delegate {
+        target_rect: Rc<Cell<egui::Rect>>,
+    }
+
+    impl egui_table::TableDelegate for Delegate {
+        fn header_cell_ui(&mut self, _ui: &mut egui::Ui, _cell: &egui_table::HeaderCellInfo) {}
+
+        fn cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::CellInfo) {
+            if cell.row_nr == TARGET_ROW && cell.col_nr == TARGET_COL {
+                self.target_rect.set(ui.max_rect());
+            }
+        }
+    }
+
+    let do_scroll = Rc::new(Cell::new(false));
+    let target_rect = Rc::new(Cell::new(egui::Rect::NOTHING));
+    let expected_min = Rc::new(Cell::new(egui::Pos2::ZERO));
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(400.0, 300.0))
+        .build_ui({
+            let do_scroll = Rc::clone(&do_scroll);
+            let target_rect = Rc::clone(&target_rect);
+            let expected_min = Rc::clone(&expected_min);
+            move |ui| {
+                let margin = ui.visuals().table.cell_margin;
+                // One sticky column and one header row, plus their margins:
+                let sticky_max = ui.cursor().min + egui::vec2(60.0, 20.0) + margin.sum();
+                expected_min.set(sticky_max + ui.spacing().item_spacing);
+
+                let mut table = egui_table::Table::new()
+                    .num_rows(100)
+                    .columns(vec![egui_table::Column::new(60.0).resizable(false); 20])
+                    .num_sticky_cols(1)
+                    .headers([egui_table::HeaderRow::new(20.0)]);
+                if do_scroll.get() {
+                    table = table
+                        .scroll_to_row(TARGET_ROW, Some(egui::Align::TOP))
+                        .scroll_to_column(TARGET_COL, Some(egui::Align::LEFT));
+                }
+                table.show(
+                    ui,
+                    &mut Delegate {
+                        target_rect: Rc::clone(&target_rect),
+                    },
+                );
+
+                // The outer rect of the target cell:
+                target_rect.set(target_rect.get() + margin);
+            }
+        });
+    do_scroll.set(true);
+    harness.step();
+    do_scroll.set(false);
+    harness.run();
+
+    assert_eq!(target_rect.get().min, expected_min.get());
 }
