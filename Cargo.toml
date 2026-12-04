@@ -98,9 +98,10 @@ opt-level = 2
 
 
 [patch.crates-io]
-# TODO(tauri-apps/cef-rs#532): remove this patch once that PR is in a release of `cef`.
-cef = { git = "https://github.com/rerun-io/re_cef.git", branch = "emilk/load-library" }
-cef-dll-sys = { git = "https://github.com/rerun-io/re_cef.git", branch = "emilk/load-library" }
+# TODO(tauri-apps/cef-rs#532): remove this patch once that PR is in a release of `cef`. The
+# branch is that PR with https://github.com/rerun-io/re_cef/pull/2 on top.
+cef = { git = "https://github.com/rerun-io/re_cef.git", branch = "emilk/build-without-cef" }
+cef-dll-sys = { git = "https://github.com/rerun-io/re_cef.git", branch = "emilk/build-without-cef" }
 
 # Useful while developing:
 
