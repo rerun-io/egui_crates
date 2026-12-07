@@ -91,18 +91,20 @@ trunk serve --example minimal_instance
 
 * Web: an `<iframe>` below egui's canvas.
 * macOS: a `WKWebView`, created through [wry](https://github.com/tauri-apps/wry), below egui's surface.
-  It needs eframe's wgpu renderer.
+  It needs eframe's wgpu renderer, and the `system-webview` feature, which is on by default.
 * Windows: a `WebView2`, created through wry, below egui's surface.
-  It needs eframe's wgpu renderer, set up with `egui_webview::platform::win32::apply_wgpu_configuration`, and a transparent window (`ViewportBuilder::with_transparent(true)`).
-* Other native platforms, such as Linux: Chromium, through [CEF](https://github.com/chromiumembedded/cef), renders the page off screen into an egui texture, so it works with every egui renderer.
-  On macOS and Windows, the `cef` feature builds it too, and `WebViewInstance::new` uses it when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`.
+  It needs eframe's wgpu renderer, set up with `egui_webview::platform::win32::apply_wgpu_configuration`, a transparent window (`ViewportBuilder::with_transparent(true)`), and the `system-webview` feature, which is on by default.
+* Other native platforms, such as Linux, and macOS and Windows without `system-webview`: Chromium, through [CEF](https://github.com/chromiumembedded/cef), renders the page off screen into an egui texture, so it works with every egui renderer.
+  It needs the `cef` feature.
+  On macOS and Windows with `system-webview`, the `cef` feature builds it too, and `WebViewInstance::new` uses it when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`.
+  For a CEF-only build on macOS or Windows, turn off the default features and enable `cef`.
   `WebViewInstance::new_cef` uses it on any platform, for example to render with Vulkan on Windows.
   `WebViewInstance::new_cef_with_options` also takes `CefOptions`: the page's frame rate, and the background color of pages that set none, which is white by default.
 
 The embedded views (web, macOS, Windows) lie below egui's surface, and egui clears their rects to transparent so the pages show through.
 egui windows and popups above a page paint over it and receive the pointer input there.
 
-When a page asks for a new window (`window.open`, or a link with `target="_blank"`), the CEF backend opens nothing and sends `WebViewEvent::NewWindowRequested` instead. The app decides what to do with the URL, for example load it with `load_url` or open it in the system browser. On the web, the browser handles new windows itself.
+When a page asks for a new window (`window.open`, or a link with `target="_blank"`), the CEF and macOS backends open nothing and send `WebViewEvent::NewWindowRequested` instead. The app decides what to do with the URL, for example load it with `load_url` or open it in the system browser. On the web, the browser handles new windows itself.
 
 Every backend gives the page egui's theme as its `prefers-color-scheme`, and updates it when the theme changes.
 So pages that follow the OS theme, such as ones built with Pico CSS or Tailwind's `dark:`, follow the app's theme instead.

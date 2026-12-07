@@ -45,8 +45,8 @@ use wry::WebViewExtWindows as _;
 
 use crate::wry_page::{WryError, WryPage};
 use crate::{
-    Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
-    warn,
+    Backend, CommandKind, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent,
+    WebViewSource,
 };
 
 /// Whether the app called [`apply_wgpu_configuration`].
@@ -241,6 +241,15 @@ impl WryBackend {
         })
     }
 
+    /// Reports the error of a call to wry or `WebView2` for the webview's own work, if any, as a
+    /// [`WebViewEvent::CommandFailed`].
+    fn report_internal(&self, result: Result<(), impl Into<WryError>>) {
+        self.page.report(
+            CommandKind::Internal,
+            result.map_err(|err| err.into().into()),
+        );
+    }
+
     /// Notifies `WebView2` when egui's window has moved, so that the page's popups, such as
     /// `<select>` dropdowns, open at the right screen position.
     fn track_window(&mut self, ctx: &Context) {
@@ -248,7 +257,7 @@ impl WryBackend {
         if window_rect != self.last_window_rect {
             self.last_window_rect = window_rect;
             // SAFETY: A COM call without arguments on a live controller.
-            warn("tell WebView2 that the window moved", unsafe {
+            self.report_internal(unsafe {
                 self.page
                     .webview
                     .controller()
@@ -286,13 +295,10 @@ impl WryBackend {
 
     fn show(&self, placed: &Placed) {
         let [left, top, right, bottom] = placed.rect;
-        warn(
-            "place the page",
-            self.page.webview.set_bounds(wry::Rect {
-                position: wry::dpi::PhysicalPosition::new(left, top).into(),
-                size: wry::dpi::PhysicalSize::new(right - left, bottom - top).into(),
-            }),
-        );
+        self.report_internal(self.page.webview.set_bounds(wry::Rect {
+            position: wry::dpi::PhysicalPosition::new(left, top).into(),
+            size: wry::dpi::PhysicalSize::new(right - left, bottom - top).into(),
+        }));
 
         let hwnd = self.page.webview.hwnd();
         // SAFETY: GDI calls on regions that this block creates. `SetWindowRgn` takes ownership
@@ -312,7 +318,7 @@ impl WryBackend {
             _ = EnableWindow(hwnd, placed.takes_input);
         }
 
-        warn("show the page", self.page.webview.set_visible(true));
+        self.report_internal(self.page.webview.set_visible(true));
     }
 }
 
@@ -336,12 +342,15 @@ impl Backend for WryBackend {
         "wry (WebView2)"
     }
 
-    fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-        self.page.load(source)
+    fn load(&mut self, source: &WebViewSource) {
+        self.page.report(CommandKind::Load, self.page.load(source));
     }
 
-    fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-        self.page.evaluate_script(script)
+    fn evaluate_script(&mut self, script: &str) {
+        self.page.report(
+            CommandKind::EvaluateScript,
+            self.page.evaluate_script(script),
+        );
     }
 
     fn reload(&mut self) {
@@ -375,7 +384,7 @@ impl Backend for WryBackend {
             state.generation += 1;
             if let Some(id) = state.id.take() {
                 // SAFETY: A COM call with a valid string on a live webview.
-                warn("remove the document start script", unsafe {
+                self.report_internal(unsafe {
                     webview.RemoveScriptToExecuteOnDocumentCreated(&id)
                 });
             }
@@ -403,9 +412,14 @@ impl Backend for WryBackend {
             }
         }));
         // SAFETY: A COM call with a valid string and handler on a live webview.
-        warn("add the document start script", unsafe {
+        self.report_internal(unsafe {
             webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(source.as_str()), &handler)
         });
+    }
+
+    fn apply_style(&mut self, script: &JavaScript) {
+        self.page
+            .report(CommandKind::Internal, self.page.evaluate_script(&script.0));
     }
 
     fn set_trust(&mut self, _trust: PageTrust) {
@@ -415,13 +429,10 @@ impl Backend for WryBackend {
     fn set_theme(&mut self, theme: Theme) {
         // This sets `PreferredColorScheme` of the `WebView2` profile, which the page sees as its
         // `prefers-color-scheme`. Pages that share the profile all get the theme.
-        warn(
-            "set the color scheme of the page",
-            self.page.webview.set_theme(match theme {
-                Theme::Dark => wry::Theme::Dark,
-                Theme::Light => wry::Theme::Light,
-            }),
-        );
+        self.report_internal(self.page.webview.set_theme(match theme {
+            Theme::Dark => wry::Theme::Dark,
+            Theme::Light => wry::Theme::Light,
+        }));
     }
 
     fn place(&mut self, ctx: &Context, output: Option<&EmbeddedViewOutput>) {
@@ -443,7 +454,7 @@ impl Backend for WryBackend {
                 self.blur();
                 self.pending_focus = Some(FocusDirection::None);
             }
-            warn("hide the page", self.page.webview.set_visible(false));
+            self.report_internal(self.page.webview.set_visible(false));
         }
         self.last = placed;
         if self.last.is_some()
@@ -464,15 +475,13 @@ impl Backend for WryBackend {
             _ => COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
         };
         // SAFETY: A COM call with a valid enum value on a live controller.
-        warn("focus the page", unsafe {
-            self.page.webview.controller().MoveFocus(reason)
-        });
+        self.report_internal(unsafe { self.page.webview.controller().MoveFocus(reason) });
     }
 
     fn blur(&mut self) {
         self.pending_focus = None;
         if self.focused.get() {
-            warn("give the focus to egui", self.page.webview.focus_parent());
+            self.report_internal(self.page.webview.focus_parent());
             // Clear the flag now: `LostFocus` arrives later, and until then the webview would
             // read the stale `true` as the page taking the focus back.
             self.focused.set(false);

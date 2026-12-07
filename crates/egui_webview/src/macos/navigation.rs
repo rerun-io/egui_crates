@@ -9,8 +9,8 @@ use objc2::{DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, m
 use objc2_foundation::{NSError, NSInteger, NSString, NSURL, ns_string};
 use objc2_web_kit::{WKNavigation, WKNavigationDelegate, WKWebView};
 
-use crate::WebViewEvent;
 use crate::wry_page::SendEvent;
+use crate::{PageCrashError, PageCrashKind, PageLoadError, PageLoadErrorKind, WebViewEvent};
 
 /// `NSURLErrorCancelled`: a load stopped because another one replaced it.
 const NS_URL_ERROR_CANCELLED: NSInteger = -999;
@@ -19,10 +19,12 @@ const NS_URL_ERROR_CANCELLED: NSInteger = -999;
 /// download, or because a delegate decided not to load it.
 const WEB_KIT_ERROR_FRAME_LOAD_INTERRUPTED: NSInteger = 102;
 
+/// The state of a [`NavigationDelegate`].
 pub struct Ivars {
     /// wry's delegate, which also gets every message.
     wry: Option<Retained<ProtocolObject<dyn WKNavigationDelegate>>>,
 
+    /// Reports the failed loads and crashes as [`WebViewEvent`]s.
     send_event: SendEvent,
 }
 
@@ -101,9 +103,12 @@ define_class!(
                 // SAFETY: wry's delegate has the method, and gets WebKit's own argument.
                 unsafe { wry.webViewWebContentProcessDidTerminate(web_view) };
             }
-            let reason = "The WebKit process of the page ended".to_owned();
-            log::warn!("egui_webview: {reason}");
-            (self.ivars().send_event)(WebViewEvent::Crashed { reason });
+            // `WebKit` doesn't say why the process ended.
+            let error = PageCrashError {
+                kind: PageCrashKind::Other,
+                message: String::new(),
+            };
+            (self.ivars().send_event)(WebViewEvent::Crashed { error });
         }
     }
 );
@@ -156,8 +161,36 @@ impl NavigationDelegate {
         else {
             return;
         };
-        let error = format!("{} ({domain} {code})", error.localizedDescription());
+        let kind = if *domain == *ns_string!("NSURLErrorDomain") {
+            load_error_kind(code)
+        } else {
+            PageLoadErrorKind::Other
+        };
+        let error = PageLoadError {
+            kind,
+            message: format!("{domain} {code}: {}", error.localizedDescription()),
+        };
         (self.ivars().send_event)(WebViewEvent::LoadFailed { url, error });
+    }
+}
+
+/// What went wrong, from the code of an `NSError` in `NSURLErrorDomain`.
+///
+/// See `NSURLError.h` in Apple's Foundation.
+fn load_error_kind(code: NSInteger) -> PageLoadErrorKind {
+    match code {
+        // `NSURLErrorTimedOut`
+        -1001 => PageLoadErrorKind::TimedOut,
+        // `NSURLErrorCannotFindHost`, `NSURLErrorDNSLookupFailed`
+        -1003 | -1006 => PageLoadErrorKind::NameNotResolved,
+        // `NSURLErrorCannotConnectToHost`, `NSURLErrorNetworkConnectionLost`,
+        // `NSURLErrorSecureConnectionFailed`
+        -1004 | -1005 | -1200 => PageLoadErrorKind::ConnectionFailed,
+        // `NSURLErrorNotConnectedToInternet`, `NSURLErrorDataNotAllowed`
+        -1009 | -1020 => PageLoadErrorKind::Offline,
+        // `NSURLErrorServerCertificateHasBadDate` to `NSURLErrorServerCertificateNotYetValid`
+        -1204..=-1201 => PageLoadErrorKind::Certificate,
+        _ => PageLoadErrorKind::Other,
     }
 }
 

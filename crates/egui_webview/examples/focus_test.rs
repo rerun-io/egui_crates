@@ -145,14 +145,31 @@ impl eframe::App for Test {
         let (action, expected_page, expected_egui) = STEPS[*step];
         match *step_started {
             None => {
-                match action {
-                    Action::FocusBefore => before.request_focus(),
-                    Action::EguiTab { shift } => queue.lock().extend(tab(shift)),
-                    Action::PageTab { shift } if cef => queue.lock().extend(tab(shift)),
-                    Action::PageTab { shift } => native::press_tab(frame, shift),
-                    Action::ClickPage if cef => queue.lock().extend(click(page.rect.min + FIELD_B)),
-                    Action::ClickPage => native::click(frame, &ctx, page.rect.min + FIELD_B),
-                    Action::ClickAfter => queue.lock().extend(click(after.rect.center())),
+                let sent = match action {
+                    Action::PageTab { shift } if !cef => native::press_tab(frame, shift),
+                    Action::ClickPage if !cef => {
+                        native::click(frame, &ctx, page.rect.min + FIELD_B)
+                    }
+                    Action::FocusBefore => {
+                        before.request_focus();
+                        Ok(())
+                    }
+                    Action::EguiTab { shift } | Action::PageTab { shift } => {
+                        queue.lock().extend(tab(shift));
+                        Ok(())
+                    }
+                    Action::ClickPage => {
+                        queue.lock().extend(click(page.rect.min + FIELD_B));
+                        Ok(())
+                    }
+                    Action::ClickAfter => {
+                        queue.lock().extend(click(after.rect.center()));
+                        Ok(())
+                    }
+                };
+                if let Err(err) = sent {
+                    println!("FAIL: step {step} {action:?}: {err}");
+                    std::process::exit(1);
                 }
                 *step_started = Some(now);
             }
@@ -208,17 +225,17 @@ cfg_select! {
 
             let viewport = egui::ViewportBuilder::default().with_inner_size([400.0, 300.0]);
             // On Windows, a page only shows through egui's surface in a transparent window.
-            #[cfg(target_os = "windows")]
+            #[cfg(all(wry_backend, target_os = "windows"))]
             let viewport = viewport.with_transparent(true);
 
-            #[cfg_attr(not(target_os = "windows"), expect(unused_mut))]
+            #[cfg_attr(not(all(wry_backend, target_os = "windows")), expect(unused_mut))]
             let mut options = eframe::NativeOptions {
                 viewport,
                 renderer: eframe::Renderer::Wgpu,
                 ..Default::default()
             };
             // On Windows, egui has to draw above the page's child window.
-            #[cfg(target_os = "windows")]
+            #[cfg(all(wry_backend, target_os = "windows"))]
             egui_webview::platform::win32::apply_wgpu_configuration(&mut options.wgpu_options);
 
             eframe::run_native(
@@ -248,158 +265,227 @@ cfg_select! {
     }
 }
 
-/// Key presses and clicks sent through `AppKit`, for a page in an embedded view.
-#[cfg(target_os = "macos")]
-mod native {
-    #![expect(unsafe_code, clippy::unwrap_used)]
+cfg_select! {
+    all(wry_backend, target_os = "macos") => {
+        /// Key presses and clicks sent through `AppKit`, for a page in an embedded view.
+        mod native {
+            #![expect(unsafe_code)]
 
-    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView};
-    use objc2_foundation::{NSPoint, NSString};
-    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+            use objc2::rc::Retained;
+            use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
+            use objc2_foundation::{NSPoint, NSString};
+            use raw_window_handle::{HandleError, HasWindowHandle as _, RawWindowHandle};
 
-    fn window(frame: &eframe::Frame) -> objc2::rc::Retained<objc2_app_kit::NSWindow> {
-        let RawWindowHandle::AppKit(handle) = frame.window_handle().unwrap().as_raw() else {
-            panic!("Not an AppKit window");
-        };
-        // SAFETY: the handle points to winit's `NSView`, which lives as long as the window.
-        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
-        let window = view.window().unwrap();
-        window.makeKeyAndOrderFront(None);
-        window
-    }
+            /// Why an event couldn't be sent.
+            #[derive(Debug, thiserror::Error)]
+            pub enum Error {
+                #[error("The window has no handle: {0}")]
+                NoHandle(#[from] HandleError),
 
-    pub fn press_tab(frame: &eframe::Frame, shift: bool) {
-        let window = window(frame);
-        let (flags, characters) = if shift {
-            (NSEventModifierFlags::Shift, "\u{19}")
-        } else {
-            (NSEventModifierFlags::empty(), "\t")
-        };
-        let characters = NSString::from_str(characters);
-        for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
-            let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-                kind,
-                NSPoint::ZERO,
-                flags,
-                0.0,
-                window.windowNumber(),
-                None,
-                &characters,
-                &characters,
-                false,
-                48, // `kVK_Tab`
-            )
-            .unwrap();
-            window.sendEvent(&event);
+                #[error("Not an AppKit window")]
+                NotAppKit,
+
+                #[error("winit's view has no window")]
+                NoWindow,
+
+                #[error("AppKit made no event")]
+                NoEvent,
+            }
+
+            /// The window of `frame`, brought to the front so that it gets the events.
+            fn window(frame: &eframe::Frame) -> Result<Retained<NSWindow>, Error> {
+                let RawWindowHandle::AppKit(handle) = frame.window_handle()?.as_raw() else {
+                    return Err(Error::NotAppKit);
+                };
+                // SAFETY: the handle points to winit's `NSView`, which lives as long as the window.
+                let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+                let window = view.window().ok_or(Error::NoWindow)?;
+                window.makeKeyAndOrderFront(None);
+                Ok(window)
+            }
+
+            pub fn press_tab(frame: &eframe::Frame, shift: bool) -> Result<(), Error> {
+                let window = window(frame)?;
+                let (flags, characters) = if shift {
+                    (NSEventModifierFlags::Shift, "\u{19}")
+                } else {
+                    (NSEventModifierFlags::empty(), "\t")
+                };
+                let characters = NSString::from_str(characters);
+                for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+                    let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                        kind,
+                        NSPoint::ZERO,
+                        flags,
+                        0.0,
+                        window.windowNumber(),
+                        None,
+                        &characters,
+                        &characters,
+                        false,
+                        48, // `kVK_Tab`
+                    )
+                    .ok_or(Error::NoEvent)?;
+                    window.sendEvent(&event);
+                }
+                Ok(())
+            }
+
+            pub fn click(
+                frame: &eframe::Frame,
+                _ctx: &egui::Context,
+                pos: egui::Pos2,
+            ) -> Result<(), Error> {
+                let window = window(frame)?;
+                // `AppKit` window coordinates have their origin at the bottom left, egui's at the top left.
+                let height = window.contentLayoutRect().size.height;
+                let location = NSPoint::new(f64::from(pos.x), height - f64::from(pos.y));
+                for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+                    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                        kind,
+                        location,
+                        NSEventModifierFlags::empty(),
+                        0.0,
+                        window.windowNumber(),
+                        None,
+                        0,
+                        1,
+                        1.0,
+                    )
+                    .ok_or(Error::NoEvent)?;
+                    window.sendEvent(&event);
+                }
+                Ok(())
+            }
         }
     }
+    all(wry_backend, target_os = "windows") => {
+        /// Key presses and clicks sent through the OS input queue, for a page in an embedded view.
+        mod native {
+            #![expect(unsafe_code)]
+            #![expect(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // Win32 takes `i32` coordinates and sizes.
 
-    pub fn click(frame: &eframe::Frame, _ctx: &egui::Context, pos: egui::Pos2) {
-        let window = window(frame);
-        // `AppKit` window coordinates have their origin at the bottom left, egui's at the top left.
-        let height = window.contentLayoutRect().size.height;
-        let location = NSPoint::new(f64::from(pos.x), height - f64::from(pos.y));
-        for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
-            let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-                kind,
-                location,
-                NSEventModifierFlags::empty(),
-                0.0,
-                window.windowNumber(),
-                None,
-                0,
-                1,
-                1.0,
-            )
-            .unwrap();
-            window.sendEvent(&event);
+            use raw_window_handle::{HandleError, HasWindowHandle as _, RawWindowHandle};
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::Input::KeyboardAndMouse::{
+                INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+                KEYEVENTF_KEYUP, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+                MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_SHIFT, VK_TAB,
+            };
+            use windows::Win32::UI::WindowsAndMessaging::{SetCursorPos, SetForegroundWindow};
+
+            /// Why an event couldn't be sent.
+            #[derive(Debug, thiserror::Error)]
+            pub enum Error {
+                #[error("The window has no handle: {0}")]
+                NoHandle(#[from] HandleError),
+
+                #[error("Not a Win32 window")]
+                NotWin32,
+
+                #[error("egui doesn't know where the window is")]
+                NoWindowRect,
+
+                #[error(transparent)]
+                Windows(#[from] windows::core::Error),
+
+                #[error("Windows took {sent} of {count} input events")]
+                InputBlocked { sent: u32, count: usize },
+            }
+
+            /// Brings the window of `frame` to the front, so that it gets the input.
+            fn to_front(frame: &eframe::Frame) -> Result<(), Error> {
+                let RawWindowHandle::Win32(handle) = frame.window_handle()?.as_raw() else {
+                    return Err(Error::NotWin32);
+                };
+                // SAFETY: the handle is eframe's live window.
+                let in_front = unsafe { SetForegroundWindow(HWND(handle.hwnd.get() as _)) };
+                // Windows may refuse to bring the window to the front, but the window usually has
+                // the focus already. If it doesn't, the step fails its check, which says more.
+                in_front.ok().ok();
+                Ok(())
+            }
+
+            fn key(key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: key,
+                            dwFlags: flags,
+                            ..Default::default()
+                        },
+                    },
+                }
+            }
+
+            fn mouse(flags: MOUSE_EVENT_FLAGS) -> INPUT {
+                INPUT {
+                    r#type: INPUT_MOUSE,
+                    Anonymous: INPUT_0 {
+                        mi: MOUSEINPUT {
+                            dwFlags: flags,
+                            ..Default::default()
+                        },
+                    },
+                }
+            }
+
+            fn send(inputs: &[INPUT]) -> Result<(), Error> {
+                // SAFETY: `inputs` is a valid slice, and the size passed is that of `INPUT`.
+                let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
+                if sent == inputs.len() as u32 {
+                    Ok(())
+                } else {
+                    Err(Error::InputBlocked {
+                        sent,
+                        count: inputs.len(),
+                    })
+                }
+            }
+
+            pub fn press_tab(frame: &eframe::Frame, shift: bool) -> Result<(), Error> {
+                to_front(frame)?;
+                let none = KEYBD_EVENT_FLAGS(0);
+                let mut inputs = vec![key(VK_TAB, none), key(VK_TAB, KEYEVENTF_KEYUP)];
+                if shift {
+                    inputs.insert(0, key(VK_SHIFT, none));
+                    inputs.push(key(VK_SHIFT, KEYEVENTF_KEYUP));
+                }
+                send(&inputs)
+            }
+
+            pub fn click(
+                frame: &eframe::Frame,
+                ctx: &egui::Context,
+                pos: egui::Pos2,
+            ) -> Result<(), Error> {
+                to_front(frame)?;
+                let (inner, ppp) = ctx.input(|i| (i.viewport().inner_rect, i.pixels_per_point));
+                let screen = (inner.ok_or(Error::NoWindowRect)?.min + pos.to_vec2()) * ppp;
+                // SAFETY: `SetCursorPos` only takes screen coordinates.
+                unsafe { SetCursorPos(screen.x as i32, screen.y as i32) }?;
+                send(&[mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)])
+            }
         }
     }
-}
+    _ => {
+        /// With CEF, every event goes through egui's input.
+        mod native {
+            /// No event is sent here, so none can fail.
+            pub type Error = std::convert::Infallible;
 
-/// Key presses and clicks sent through the OS input queue, for a page in an embedded view.
-#[cfg(target_os = "windows")]
-mod native {
-    #![expect(unsafe_code, clippy::unwrap_used)]
-    #![expect(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // Win32 takes `i32` coordinates and sizes.
+            pub fn press_tab(_frame: &eframe::Frame, _shift: bool) -> Result<(), Error> {
+                unreachable!("Only CEF here");
+            }
 
-    use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-        KEYEVENTF_KEYUP, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
-        SendInput, VIRTUAL_KEY, VK_SHIFT, VK_TAB,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::{SetCursorPos, SetForegroundWindow};
-
-    fn to_front(frame: &eframe::Frame) {
-        let RawWindowHandle::Win32(handle) = frame.window_handle().unwrap().as_raw() else {
-            panic!("Not a Win32 window");
-        };
-        // SAFETY: the handle is eframe's live window.
-        unsafe { SetForegroundWindow(HWND(handle.hwnd.get() as _)) }
-            .ok()
-            .ok();
-    }
-
-    fn key(key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: key,
-                    dwFlags: flags,
-                    ..Default::default()
-                },
-            },
+            pub fn click(
+                _frame: &eframe::Frame,
+                _ctx: &egui::Context,
+                _pos: egui::Pos2,
+            ) -> Result<(), Error> {
+                unreachable!("Only CEF here");
+            }
         }
-    }
-
-    fn mouse(flags: MOUSE_EVENT_FLAGS) -> INPUT {
-        INPUT {
-            r#type: INPUT_MOUSE,
-            Anonymous: INPUT_0 {
-                mi: MOUSEINPUT {
-                    dwFlags: flags,
-                    ..Default::default()
-                },
-            },
-        }
-    }
-
-    fn send(inputs: &[INPUT]) {
-        // SAFETY: `inputs` is a valid slice, and the size passed is that of `INPUT`.
-        unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
-    }
-
-    pub fn press_tab(frame: &eframe::Frame, shift: bool) {
-        to_front(frame);
-        let none = KEYBD_EVENT_FLAGS(0);
-        let mut inputs = vec![key(VK_TAB, none), key(VK_TAB, KEYEVENTF_KEYUP)];
-        if shift {
-            inputs.insert(0, key(VK_SHIFT, none));
-            inputs.push(key(VK_SHIFT, KEYEVENTF_KEYUP));
-        }
-        send(&inputs);
-    }
-
-    pub fn click(frame: &eframe::Frame, ctx: &egui::Context, pos: egui::Pos2) {
-        to_front(frame);
-        let (inner, ppp) = ctx.input(|i| (i.viewport().inner_rect, i.pixels_per_point));
-        let screen = (inner.unwrap().min + pos.to_vec2()) * ppp;
-        // SAFETY: `SetCursorPos` only takes screen coordinates.
-        unsafe { SetCursorPos(screen.x as i32, screen.y as i32) }.unwrap();
-        send(&[mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)]);
-    }
-}
-
-#[cfg(not(wry_backend))]
-mod native {
-    pub fn press_tab(_frame: &eframe::Frame, _shift: bool) {
-        unreachable!("Only CEF here");
-    }
-
-    pub fn click(_frame: &eframe::Frame, _ctx: &egui::Context, _pos: egui::Pos2) {
-        unreachable!("Only CEF here");
     }
 }

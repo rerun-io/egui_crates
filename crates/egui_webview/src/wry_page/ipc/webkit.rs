@@ -21,7 +21,9 @@ Object.defineProperty(window, "ipc", {
 });
 "#;
 
+/// The state of a [`Handler`].
 struct HandlerIvars {
+    /// Called with the text of each message from the main frame.
     on_message: OnMessage,
 }
 

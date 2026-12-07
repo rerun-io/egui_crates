@@ -5,11 +5,12 @@ use std::sync::Arc;
 use eframe::EmbeddedViews;
 use egui::{Context, EmbeddedViewOutput, Id, Sense, Ui, Vec2, ViewportId};
 
+use crate::error_page;
 use crate::instance::show_widget;
 use crate::mailbox::{Command, Mailbox};
 use crate::{
-    Error, PageStyle, PageTrust, PageWidget, Url, WebViewEvent, WebViewInstance, WebViewResponse,
-    WebViewSource, warn,
+    Error, PageStatus, PageStyle, PageTrust, PageWidget, Url, WebViewEvent, WebViewInstance,
+    WebViewResponse, WebViewSource,
 };
 
 type Create = Box<dyn FnMut(&Context, Id, &WebViewSource) -> Result<WebViewInstance, Error>>;
@@ -63,9 +64,13 @@ struct Page {
     /// The source that [`WebView::show`] last asked for.
     source: Option<Arc<WebViewSource>>,
 
+    /// The URL of the document in the page, from its latest load. It differs from `source`
+    /// once the user follows a link.
+    url: Option<Url>,
+
     /// The page, or why it couldn't be created. A failed page is tried again when the source
     /// changes, and not before.
-    instance: Result<WebViewInstance, String>,
+    instance: Result<WebViewInstance, Error>,
 }
 
 impl std::fmt::Debug for WebViews {
@@ -179,10 +184,11 @@ impl WebViews {
             {
                 // The builder was told to show something else.
                 if let Ok(instance) = &mut page.instance {
-                    warn(
-                        format_args!("load the new source of {id:?}"),
-                        instance.load(new),
-                    );
+                    // An app that follows the page, such as by showing the URL of a link that
+                    // the user clicked, asks for where the page already is.
+                    if !is_at(page.url.as_ref(), new) {
+                        instance.load(new);
+                    }
                 } else {
                     is_new_page = true;
                     page.instance = create_page(create, ctx, id, source.as_deref(), trust);
@@ -196,12 +202,13 @@ impl WebViews {
                 id,
                 instance: create_page(create, ctx, id, source.as_deref(), trust),
                 source,
+                url: None,
             })
         };
 
         let new_widget = is_new_page.then(|| match &page.instance {
             Ok(instance) => Ok(instance.widget()),
-            Err(failed) => Err(failed.clone()),
+            Err(err) => Err(err.clone()),
         });
 
         let mut pending_focus_change = None;
@@ -215,16 +222,8 @@ impl WebViews {
             let mut focus_change = None;
             for command in commands {
                 match command {
-                    Command::Load(source) => {
-                        warn(
-                            format_args!("load a page in {id:?}"),
-                            instance.load(&source),
-                        );
-                    }
-                    Command::EvaluateScript(script) => warn(
-                        format_args!("run a script in {id:?}"),
-                        instance.evaluate_script(&script),
-                    ),
+                    Command::Load(source) => instance.load(&source),
+                    Command::EvaluateScript(script) => instance.evaluate_script(&script),
                     Command::Reload => instance.reload(),
                     Command::Back => instance.back(),
                     Command::Forward => instance.forward(),
@@ -245,16 +244,37 @@ impl WebViews {
             }
             pending_focus_change = instance.poll_focus();
             events = instance.take_events();
+            for event in &events {
+                if let WebViewEvent::Loading { url } | WebViewEvent::Loaded { url } = event {
+                    page.url = Some(url.clone());
+                }
+            }
 
             instance.place(ctx, views);
+        } else if let Err(err) = &page.instance {
+            // There is no page to run the commands, and for the same reason.
+            events.extend(commands.iter().filter_map(Command::kind).map(|command| {
+                WebViewEvent::CommandFailed {
+                    command,
+                    error: err.clone(),
+                }
+            }));
         }
 
+        let no_page = PageStatus::default();
+        let status = page
+            .instance
+            .as_ref()
+            .map_or(&no_page, WebViewInstance::status);
         mailbox.with_view_state(id, |state| {
             if let Some(widget) = new_widget {
                 state.set_page_widget(ctx, widget);
             }
             state.set_pending_focus_change(ctx, pending_focus_change);
             state.extend_events(ctx, events);
+            if state.status != *status {
+                state.status = status.clone();
+            }
         });
     }
 }
@@ -266,22 +286,23 @@ fn create_page(
     id: Id,
     source: Option<&WebViewSource>,
     trust: PageTrust,
-) -> Result<WebViewInstance, String> {
-    let failed = |err: Error| {
-        log::warn!("egui_webview: failed to create the page of {id:?}: {err}");
-        err.to_string()
-    };
+) -> Result<WebViewInstance, Error> {
     let empty = WebViewSource::Html(String::new());
     if trust == PageTrust::default() {
-        return create(ctx, id, source.unwrap_or(&empty)).map_err(failed);
+        return create(ctx, id, source.unwrap_or(&empty));
     }
     // Load the source only once the page has its trust.
-    let mut instance = create(ctx, id, &empty).map_err(failed)?;
+    let mut instance = create(ctx, id, &empty)?;
     instance.set_trust(trust);
     if let Some(source) = source {
-        instance.load(source).map_err(failed)?;
+        instance.load(source);
     }
     Ok(instance)
+}
+
+/// Is the document at `url` the one that `source` asks for?
+fn is_at(url: Option<&Url>, source: &WebViewSource) -> bool {
+    matches!(source, WebViewSource::Url(wanted) if Some(wanted) == url)
 }
 
 /// A web page, shown with one call:
@@ -313,6 +334,7 @@ pub struct WebView<'a> {
     source: Option<SourceRef<'a>>,
     style: &'a PageStyle,
     trust: PageTrust,
+    error_page_on_failure: bool,
     size: Option<Vec2>,
 }
 
@@ -351,6 +373,7 @@ impl<'a> WebView<'a> {
             source: None,
             style: &PageStyle::EngineDefault,
             trust: PageTrust::Isolated,
+            error_page_on_failure: true,
             size: None,
         }
     }
@@ -359,6 +382,9 @@ impl<'a> WebView<'a> {
     ///
     /// The page is loaded when the value you pass changes. It isn't loaded again when the user
     /// navigates somewhere else in the page. Use [`Self::load_url`] for that.
+    ///
+    /// To follow the page, pass the URL of its latest [`WebViewEvent::Loading`]. The page is
+    /// already there, so that doesn't load it again.
     #[inline]
     pub fn url(mut self, url: &'a Url) -> Self {
         self.source = Some(SourceRef::Url(url));
@@ -399,6 +425,16 @@ impl<'a> WebView<'a> {
         self
     }
 
+    /// Whether to show an error page in place of a page that failed to load, or that crashed.
+    /// Default: `true`.
+    ///
+    /// See [`WebViewInstance::set_error_page_on_failure`].
+    #[inline]
+    pub fn error_page_on_failure(mut self, error_page_on_failure: bool) -> Self {
+        self.error_page_on_failure = error_page_on_failure;
+        self
+    }
+
     /// The size of the page's rect. Default: all of the available space.
     #[inline]
     pub fn size(mut self, size: Vec2) -> Self {
@@ -410,13 +446,16 @@ impl<'a> WebView<'a> {
     ///
     /// The page takes part in egui's keyboard focus, as with [`WebViewInstance::ui`].
     ///
-    /// If the page can't be created, this shows the error as text in the page's rect.
+    /// If the page can't be created, this shows the error as text in the page's rect. If the
+    /// page failed to load, or crashed, this shows an error page in its place. See
+    /// [`Self::error_page_on_failure`].
     pub fn show(self, ui: &mut Ui) -> WebViewResponse {
         let Self {
             id,
             source: new_source,
             style,
             trust,
+            error_page_on_failure,
             size,
         } = self;
         let size = size.unwrap_or_else(|| ui.available_size());
@@ -434,7 +473,7 @@ impl<'a> WebView<'a> {
             return placeholder(ui, id, size, Some(text), Vec::new());
         }
 
-        let (page, events, pending_focus_change) = mailbox.with(|inner| {
+        let (page, events, status, pending_focus_change) = mailbox.with(|inner| {
             let fallback = inner.fallback.clone();
             let state = inner.webviews.entry(id).or_default();
 
@@ -453,16 +492,28 @@ impl<'a> WebView<'a> {
             (
                 state.ui.widget.clone().or_else(|| fallback.map(Ok)),
                 std::mem::take(&mut state.events),
+                state.status.clone(),
                 state.ui.pending_focus_change.take(),
             )
         });
 
         let widget = match page {
             Some(Ok(widget)) => widget,
-            Some(Err(failed)) => return placeholder(ui, id, size, Some(&failed), events),
+            Some(Err(err)) => return placeholder(ui, id, size, Some(&err.to_string()), events),
             // The page doesn't exist yet. `WebViews::update` creates it after this pass.
             None => return placeholder(ui, id, size, None, events),
         };
+
+        if error_page_on_failure && let Some(shown) = error_page::show(ui, id, size, &status) {
+            if let Some(recovery) = shown.recovery {
+                mailbox.with_view_state(id, |state| state.push_command(recovery.into()));
+            }
+            return WebViewResponse {
+                events,
+                status,
+                response: shown.response,
+            };
+        }
 
         let shown = show_widget(ui, id, size, &*widget, pending_focus_change);
 
@@ -476,6 +527,7 @@ impl<'a> WebView<'a> {
 
         WebViewResponse {
             events,
+            status,
             response: shown.response,
         }
     }
@@ -484,6 +536,9 @@ impl<'a> WebView<'a> {
 /// These work on a page by its id, so you don't need the [`WebViewResponse`] for them.
 ///
 /// They do nothing until [`Self::show`] has run for that id, and after the page is closed.
+///
+/// They run after the pass. If one fails, the page's next [`WebViewResponse::events`] have a
+/// [`WebViewEvent::CommandFailed`].
 impl WebView<'_> {
     /// Keeps the page of `id` for this frame without showing it.
     ///
@@ -559,7 +614,11 @@ fn placeholder(
             ui.visuals().error_fg_color,
         );
     }
-    WebViewResponse { events, response }
+    WebViewResponse {
+        events,
+        status: PageStatus::default(),
+        response,
+    }
 }
 
 #[cfg(test)]
@@ -570,7 +629,10 @@ mod tests {
     use egui::{FocusDirection, vec2};
 
     use super::*;
-    use crate::{Backend, EmbeddedWidget, JavaScript};
+    use crate::{
+        Backend, CommandKind, EmbeddedWidget, JavaScript, PageCrashError, PageCrashKind,
+        PageLoadError, PageLoadErrorKind,
+    };
 
     type Log = Rc<RefCell<Vec<String>>>;
 
@@ -582,6 +644,22 @@ mod tests {
 
         /// Whether the page has the keyboard focus.
         focused: Rc<Cell<bool>>,
+
+        /// Makes the page fail at everything it is told to do while it is set.
+        refuse: Rc<Cell<bool>>,
+    }
+
+    impl FakeBackend {
+        /// Writes down `what` the page was told to do, and reports a failure if it refuses.
+        fn told(&self, command: CommandKind, what: String) {
+            self.log.borrow_mut().push(what);
+            if self.refuse.get() {
+                self.events.borrow_mut().push(WebViewEvent::CommandFailed {
+                    command,
+                    error: Error::Unsupported,
+                });
+            }
+        }
     }
 
     impl Backend for FakeBackend {
@@ -589,28 +667,24 @@ mod tests {
             "fake"
         }
 
-        fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-            self.log
-                .borrow_mut()
-                .push(format!("load {}", describe(source)));
-            Ok(())
+        fn load(&mut self, source: &WebViewSource) {
+            self.told(CommandKind::Load, format!("load {}", describe(source)));
         }
 
-        fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-            self.log.borrow_mut().push(format!("script {script}"));
-            Ok(())
+        fn evaluate_script(&mut self, script: &str) {
+            self.told(CommandKind::EvaluateScript, format!("script {script}"));
         }
 
         fn reload(&mut self) {
-            self.log.borrow_mut().push("reload".to_owned());
+            self.told(CommandKind::Reload, "reload".to_owned());
         }
 
         fn back(&mut self) {
-            self.log.borrow_mut().push("back".to_owned());
+            self.told(CommandKind::Back, "back".to_owned());
         }
 
         fn forward(&mut self) {
-            self.log.borrow_mut().push("forward".to_owned());
+            self.told(CommandKind::Forward, "forward".to_owned());
         }
 
         fn can_go_back(&self) -> bool {
@@ -644,8 +718,10 @@ mod tests {
 
         fn set_document_start_script(&mut self, _script: Option<&JavaScript>) {}
 
+        fn apply_style(&mut self, _script: &JavaScript) {}
+
         fn set_trust(&mut self, trust: PageTrust) {
-            self.log.borrow_mut().push(format!("trust {trust:?}"));
+            self.told(CommandKind::SetTrust, format!("trust {trust:?}"));
         }
 
         fn has_focus(&self) -> bool {
@@ -678,6 +754,9 @@ mod tests {
 
         /// Whether the page has the keyboard focus.
         focused: Rc<Cell<bool>>,
+
+        /// Makes the page fail at everything it is told to do while it is set.
+        refuse: Rc<Cell<bool>>,
     }
 
     impl Harness {
@@ -688,9 +767,11 @@ mod tests {
             let events = Rc::<RefCell<Vec<WebViewEvent>>>::default();
             let fail = Rc::new(Cell::new(fail));
             let focused = Rc::<Cell<bool>>::default();
+            let refuse = Rc::<Cell<bool>>::default();
             let create: Create = {
                 let (log, events) = (Rc::clone(&log), Rc::clone(&events));
                 let (fail, focused) = (Rc::clone(&fail), Rc::clone(&focused));
+                let refuse = Rc::clone(&refuse);
                 Box::new(move |_ctx, id, source| {
                     log.borrow_mut()
                         .push(format!("create {}", describe(source)));
@@ -701,6 +782,7 @@ mod tests {
                         log: Rc::clone(&log),
                         events: Rc::clone(&events),
                         focused: Rc::clone(&focused),
+                        refuse: Rc::clone(&refuse),
                     };
                     Ok(WebViewInstance::with_backend(id, backend))
                 })
@@ -713,6 +795,7 @@ mod tests {
                 events,
                 fail,
                 focused,
+                refuse,
             }
         }
 
@@ -746,6 +829,12 @@ mod tests {
         }
     }
 
+    /// `https://{name}.example/`.
+    fn example_url(name: &str) -> Url {
+        let url = format!("https://{name}.example/");
+        Url::parse(&url).unwrap_or_else(|err| panic!("Invalid URL {url:?}: {err}"))
+    }
+
     /// Shows the page at `https://{name}.example/`.
     fn show(ui: &mut Ui, name: &str) -> WebViewResponse {
         show_with_trust(ui, name, PageTrust::default())
@@ -753,8 +842,7 @@ mod tests {
 
     /// Shows the page at `https://{name}.example/`, with `trust`.
     fn show_with_trust(ui: &mut Ui, name: &str, trust: PageTrust) -> WebViewResponse {
-        let url = format!("https://{name}.example/");
-        let url = Url::parse(&url).unwrap_or_else(|err| panic!("Invalid URL {url:?}: {err}"));
+        let url = example_url(name);
         WebView::new(id())
             .url(&url)
             .trust(trust)
@@ -763,12 +851,28 @@ mod tests {
     }
 
     fn tab() -> egui::Event {
+        key(egui::Key::Tab)
+    }
+
+    /// A press of `key`.
+    fn key(key: egui::Key) -> egui::Event {
         egui::Event::Key {
-            key: egui::Key::Tab,
+            key,
             physical_key: None,
             pressed: true,
             repeat: false,
             modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// The page at `https://{name}.example/` failed to load.
+    fn load_failed(name: &str) -> WebViewEvent {
+        WebViewEvent::LoadFailed {
+            url: example_url(name),
+            error: PageLoadError {
+                kind: PageLoadErrorKind::NameNotResolved,
+                message: "ERR_NAME_NOT_RESOLVED (-105)".to_owned(),
+            },
         }
     }
 
@@ -824,6 +928,7 @@ mod tests {
                     log: Rc::clone(&log),
                     events: Rc::clone(&events),
                     focused: Rc::default(),
+                    refuse: Rc::default(),
                 };
                 Ok(WebViewInstance::with_backend(id, backend))
             })
@@ -904,22 +1009,35 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_could_not_be_created_drops_its_commands() {
+    fn a_page_that_could_not_be_created_fails_its_commands() {
         let mut harness = Harness::new(true);
         harness.frame(vec![], |ui| {
             show(ui, "a");
         });
         harness.frame(vec![], |ui| {
             WebView::reload(ui.ctx(), id());
+            WebView::back(ui.ctx(), id());
             show(ui, "a");
         });
         harness.log();
 
-        // The page created for the next source doesn't get the failed page's commands.
+        // Each command fails on its own. The page created for the next source doesn't get them.
         harness.fail.set(false);
-        harness.frame(vec![], |ui| {
-            show(ui, "b");
-        });
+        let mut events = Vec::new();
+        harness.frame(vec![], |ui| events = show(ui, "b").events);
+        assert!(matches!(
+            &events[..],
+            [
+                WebViewEvent::CommandFailed {
+                    command: CommandKind::Reload,
+                    ..
+                },
+                WebViewEvent::CommandFailed {
+                    command: CommandKind::Back,
+                    ..
+                },
+            ]
+        ));
         assert_eq!(harness.log(), ["create https://b.example/", "hide"]);
     }
 
@@ -938,6 +1056,54 @@ mod tests {
             show(ui, "a");
         });
         assert_eq!(harness.log(), ["reload", "script 1 + 1", "place"]);
+    }
+
+    #[test]
+    fn a_new_source_that_the_page_refuses_is_sent_as_an_event() {
+        let mut harness = Harness::new(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+        harness.log();
+
+        harness.refuse.set(true);
+        harness.frame(vec![], |ui| {
+            show(ui, "b");
+        });
+        let mut events = Vec::new();
+        harness.frame(vec![], |ui| events = show(ui, "b").events);
+        assert!(matches!(
+            &events[..],
+            [WebViewEvent::CommandFailed {
+                command: CommandKind::Load,
+                ..
+            }]
+        ));
+        // The page stays, and isn't told the same source again.
+        assert_eq!(harness.log(), ["load https://b.example/", "place", "place"]);
+    }
+
+    #[test]
+    fn a_command_that_fails_is_sent_as_an_event() {
+        let mut harness = Harness::new(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+
+        harness.refuse.set(true);
+        harness.frame(vec![], |ui| {
+            WebView::reload(ui.ctx(), id());
+            show(ui, "a");
+        });
+        let mut events = Vec::new();
+        harness.frame(vec![], |ui| events = show(ui, "a").events);
+        assert!(matches!(
+            &events[..],
+            [WebViewEvent::CommandFailed {
+                command: CommandKind::Reload,
+                ..
+            }]
+        ));
     }
 
     #[test]
@@ -970,6 +1136,33 @@ mod tests {
     }
 
     #[test]
+    fn asking_for_where_the_page_already_is_does_not_load_it_again() {
+        let mut harness = Harness::new(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+
+        // The user follows a link to b.
+        harness.events.borrow_mut().push(WebViewEvent::Loading {
+            url: example_url("b"),
+        });
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+        harness.log();
+
+        harness.frame(vec![], |ui| {
+            show(ui, "b");
+        });
+        assert_eq!(harness.log(), ["place"]);
+
+        harness.frame(vec![], |ui| {
+            show(ui, "c");
+        });
+        assert_eq!(harness.log(), ["load https://c.example/", "place"]);
+    }
+
+    #[test]
     fn events_arrive_in_the_next_pass() {
         let mut harness = Harness::new(false);
         harness.frame(vec![], |ui| {
@@ -985,8 +1178,136 @@ mod tests {
         for _ in 0..2 {
             harness.frame(vec![], |ui| seen.push(show(ui, "a").events));
         }
-        assert_eq!(seen[0], []);
-        assert_eq!(seen[1], [WebViewEvent::Message("hi".to_owned())]);
+        assert!(seen[0].is_empty());
+        assert!(matches!(&seen[1][..], [WebViewEvent::Message(text)] if text == "hi"));
+    }
+
+    #[test]
+    fn the_status_follows_the_loads_of_the_page() {
+        let mut harness = Harness::new(false);
+        let mut status = PageStatus::default();
+        harness.frame(vec![], |ui| status = show(ui, "a").status);
+        assert_eq!(status, PageStatus::Starting);
+
+        harness.events.borrow_mut().extend([
+            load_failed("a"),
+            // Not a load, so the status stays.
+            WebViewEvent::Message("hi".to_owned()),
+        ]);
+        for _ in 0..2 {
+            harness.frame(vec![], |ui| status = show(ui, "a").status);
+        }
+        assert!(matches!(status, PageStatus::LoadFailed { url, .. } if url == example_url("a")));
+    }
+
+    #[test]
+    fn a_failed_load_shows_the_error_page_until_the_page_loads_again() {
+        let mut harness = Harness::new(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+        // The user follows a link to b, which fails to load.
+        harness.events.borrow_mut().push(load_failed("b"));
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+        harness.log();
+
+        // The error page takes the place of the page.
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+        assert_eq!(harness.log(), ["hide"]);
+
+        // Tab goes to the button of the error page, and Enter clicks it.
+        harness.frame(vec![tab()], |ui| {
+            show(ui, "a");
+        });
+        harness.frame(vec![key(egui::Key::Enter)], |ui| {
+            show(ui, "a");
+        });
+        assert_eq!(harness.log(), ["hide", "load https://b.example/", "hide"]);
+
+        let url = example_url("b");
+        harness
+            .events
+            .borrow_mut()
+            .push(WebViewEvent::Loading { url });
+        for _ in 0..2 {
+            harness.frame(vec![], |ui| {
+                show(ui, "a");
+            });
+        }
+        assert_eq!(harness.log(), ["hide", "place"]);
+    }
+
+    #[test]
+    fn a_failed_load_keeps_the_page_of_an_app_that_shows_its_own_error() {
+        let mut harness = Harness::new(false);
+        let mut show = |ui: &mut Ui| {
+            let url = example_url("a");
+            WebView::new(id())
+                .url(&url)
+                .error_page_on_failure(false)
+                .show(ui);
+        };
+        harness.frame(vec![], &mut show);
+        harness.events.borrow_mut().push(load_failed("a"));
+        harness.frame(vec![], &mut show);
+        harness.log();
+
+        harness.frame(vec![], &mut show);
+        assert_eq!(harness.log(), ["place"]);
+    }
+
+    #[test]
+    fn the_error_page_of_a_crashed_instance_reloads_it() {
+        let ctx = Context::default();
+        let log = Log::default();
+        let events = Rc::<RefCell<Vec<WebViewEvent>>>::default();
+        let refuse = Rc::<Cell<bool>>::default();
+        let backend = FakeBackend {
+            log: Rc::clone(&log),
+            events: Rc::clone(&events),
+            focused: Rc::default(),
+            refuse: Rc::clone(&refuse),
+        };
+        let mut webview = WebViewInstance::with_backend(id(), backend);
+        // Runs a pass, and returns the events of the page.
+        let mut pass = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut page_events = Vec::new();
+            let mut output = ctx.run_ui(input, |ui| {
+                page_events = webview.ui(ui, vec2(100.0, 100.0)).events;
+            });
+            output.textures_delta.clear();
+            page_events
+        };
+
+        events.borrow_mut().push(WebViewEvent::Crashed {
+            error: PageCrashError {
+                kind: PageCrashKind::Crashed,
+                message: "SIGSEGV (code 11)".to_owned(),
+            },
+        });
+        pass(vec![]);
+        pass(vec![tab()]);
+        assert!(pass(vec![key(egui::Key::Enter)]).is_empty());
+        assert_eq!(*log.borrow(), ["reload"]);
+
+        // The page hears of a reload that fails, in the next pass.
+        refuse.set(true);
+        pass(vec![key(egui::Key::Enter)]);
+        assert!(matches!(
+            &pass(vec![])[..],
+            [WebViewEvent::CommandFailed {
+                command: CommandKind::Reload,
+                ..
+            }]
+        ));
     }
 
     #[test]

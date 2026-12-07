@@ -12,7 +12,9 @@ use egui::mutex::Mutex;
 use egui::{Context, Id, IdMap, ViewportId};
 
 use crate::instance::FocusChange;
-use crate::{PageStyle, PageTrust, PageWidget, WebViewEvent, WebViewSource};
+use crate::{
+    CommandKind, Error, PageStatus, PageStyle, PageTrust, PageWidget, WebViewEvent, WebViewSource,
+};
 
 /// How many passes of the root viewport may go by without [`crate::WebViews::update`], before
 /// the widgets tell the user that it is missing.
@@ -101,6 +103,9 @@ pub(crate) struct WebViewState {
     pub page_command_queue: Vec<Command>,
     pub events: Vec<WebViewEvent>,
 
+    /// What the page is doing, as of its latest events.
+    pub status: PageStatus,
+
     pub ui: UiState,
 }
 
@@ -111,7 +116,8 @@ pub struct UiState {
     pub pending_focus_change: Option<FocusChange>,
 }
 
-type WidgetResult = Result<Arc<dyn PageWidget>, String>;
+/// The widget of a page, or why there is no page.
+type WidgetResult = Result<Arc<dyn PageWidget>, Error>;
 
 impl WebViewState {
     pub fn mark_shown(&mut self, pass: u64) {
@@ -171,4 +177,18 @@ pub(crate) enum Command {
     Forward,
     EvaluateScript(String),
     ChangeFocus(FocusChange),
+}
+
+impl Command {
+    /// What the command asks the page to do. `None` for a change of focus, which can't fail.
+    pub fn kind(&self) -> Option<CommandKind> {
+        match self {
+            Self::Load(_) => Some(CommandKind::Load),
+            Self::Reload => Some(CommandKind::Reload),
+            Self::Back => Some(CommandKind::Back),
+            Self::Forward => Some(CommandKind::Forward),
+            Self::EvaluateScript(_) => Some(CommandKind::EvaluateScript),
+            Self::ChangeFocus(_) => None,
+        }
+    }
 }

@@ -10,7 +10,7 @@ use cef::{
 };
 
 use crate::chromium::context::Context;
-use crate::{JavaScript, Url, WebViewEvent, reported_url};
+use crate::{JavaScript, PageLoadError, PageLoadErrorKind, Url, WebViewEvent, reported_url};
 
 wrap_load_handler! {
     pub struct EguiLoadHandler {
@@ -90,16 +90,39 @@ wrap_load_handler! {
             let Some(url) = failed_url.and_then(|url| reported_url(&url.to_string())) else {
                 return;
             };
-            let code = error_code.as_ref();
-            let text = error_text.map(ToString::to_string).unwrap_or_default();
-            let error = if text.is_empty() {
-                format!("{code:?}")
-            } else {
-                format!("{text} ({code:?})")
+            // CEF's text is the name of the code, such as `ERR_NAME_NOT_RESOLVED`.
+            let name = error_text
+                .map(ToString::to_string)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| format!("{:?}", error_code.as_ref()));
+            let error = PageLoadError {
+                kind: load_error_kind(error_code),
+                message: format!("{name} ({})", error_code.get_raw()),
             };
             self.context.lock_state().load_failed = true;
             self.context.send(WebViewEvent::LoadFailed { url, error });
         }
+    }
+}
+
+/// What went wrong, from one of Chromium's network error codes.
+///
+/// Chromium groups its codes in ranges, such as -100 to -199 for connection errors.
+/// See `include/base/internal/cef_net_error_list.h` in CEF.
+fn load_error_kind(code: cef::Errorcode) -> PageLoadErrorKind {
+    use cef::Errorcode;
+    match code {
+        Errorcode::INTERNET_DISCONNECTED => PageLoadErrorKind::Offline,
+        Errorcode::NAME_NOT_RESOLVED | Errorcode::NAME_RESOLUTION_FAILED => {
+            PageLoadErrorKind::NameNotResolved
+        }
+        Errorcode::CONNECTION_TIMED_OUT | Errorcode::TIMED_OUT => PageLoadErrorKind::TimedOut,
+        _ => match code.get_raw() {
+            -199..=-100 => PageLoadErrorKind::ConnectionFailed,
+            -299..=-200 => PageLoadErrorKind::Certificate,
+            -899..=-800 => PageLoadErrorKind::NameNotResolved, // DNS errors
+            _ => PageLoadErrorKind::Other,
+        },
     }
 }
 

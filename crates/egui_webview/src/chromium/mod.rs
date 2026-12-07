@@ -37,12 +37,14 @@ use egui::{
     Vec2, ViewportId, pos2,
 };
 
-use crate::{Backend, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource};
+use crate::{
+    Backend, CommandKind, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
+};
 use context::Context;
 use handlers::MenuItem;
 
 pub use error::CefError;
-pub use runtime::{CefInitOptions, CefProcess, init, run_subprocess, shutdown};
+pub use runtime::{CefInitOptions, CefLogSeverity, CefProcess, init, run_subprocess, shutdown};
 
 /// How CEF renders a page. Pass it to [`crate::WebViewInstance::new_cef_with_options`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,6 +257,21 @@ impl CefBackend {
             .main_frame()
             .ok_or_else(|| CefError::NoMainFrame.into())
     }
+
+    /// Runs `script` in the main frame.
+    fn run_script(&self, script: &str) -> Result<(), Error> {
+        self.main_frame()?
+            .execute_java_script(Some(&script.into()), None, 0);
+        Ok(())
+    }
+
+    /// Reports the error of a call to the page, if any, as a [`WebViewEvent::CommandFailed`].
+    fn report(&self, command: CommandKind, result: Result<(), Error>) {
+        if let Err(error) = result {
+            self.context
+                .send(WebViewEvent::CommandFailed { command, error });
+        }
+    }
 }
 
 /// The half of a CEF page that runs in egui's pass.
@@ -436,6 +453,9 @@ impl Context {
         let ctx = ui.ctx();
         let painter = ui.painter_at(rect);
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+        // The textures are sampled with `NEAREST`. Off by a fraction of a pixel, the page would
+        // lose some columns and rows of pixels and show others twice, which breaks up its text.
+        let origin = egui::emath::GuiRounding::round_to_pixels(rect.min, ctx.pixels_per_point());
 
         let mut state = self.lock_state();
         if let Some(texture) = state.view.upload(ctx, "egui_webview") {
@@ -452,7 +472,7 @@ impl Context {
             );
             painter.image(
                 texture.id(),
-                Rect::from_min_size(rect.min, size),
+                Rect::from_min_size(origin, size),
                 uv,
                 Color32::WHITE,
             );
@@ -462,7 +482,7 @@ impl Context {
         {
             painter.image(
                 texture.id(),
-                popup.rect.translate(rect.min.to_vec2()),
+                popup.rect.translate(origin.to_vec2()),
                 uv,
                 Color32::WHITE,
             );
@@ -475,16 +495,15 @@ impl Backend for CefBackend {
         "CEF (Chromium)"
     }
 
-    fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-        self.main_frame()?
-            .load_url(Some(&source_url(source).as_str().into()));
-        Ok(())
+    fn load(&mut self, source: &WebViewSource) {
+        let result = self
+            .main_frame()
+            .map(|frame| frame.load_url(Some(&source_url(source).as_str().into())));
+        self.report(CommandKind::Load, result);
     }
 
-    fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-        self.main_frame()?
-            .execute_java_script(Some(&script.into()), None, 0);
-        Ok(())
+    fn evaluate_script(&mut self, script: &str) {
+        self.report(CommandKind::EvaluateScript, self.run_script(script));
     }
 
     fn reload(&mut self) {
@@ -513,6 +532,10 @@ impl Backend for CefBackend {
 
     fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
         self.context.lock_state().document_start_script = script.cloned();
+    }
+
+    fn apply_style(&mut self, script: &JavaScript) {
+        self.report(CommandKind::Internal, self.run_script(&script.0));
     }
 
     fn set_trust(&mut self, _trust: PageTrust) {
@@ -616,7 +639,7 @@ impl Backend for CefBackend {
             host.set_focus(1);
         }
         if let Some(script) = crate::backend::focus_script(direction) {
-            self.evaluate_script(&script).ok();
+            self.evaluate_script(&script);
         }
     }
 

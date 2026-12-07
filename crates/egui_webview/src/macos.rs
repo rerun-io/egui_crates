@@ -4,7 +4,9 @@
 //! the page shows through while egui windows and popups can still draw over it.
 //!
 //! The webview is a subview of winit's view. `ClipView` clips both drawing and hit-testing to
-//! the visible area, and passes clicks in egui's input areas through to winit.
+//! the visible area, and passes clicks in egui's input areas through to winit. It also lets
+//! the page set the cursor outside those areas, and runs the edit shortcuts, such as Cmd-C, of
+//! the focused page.
 //! `FocusEdge` views on either side of the webview handle Tab navigation into and out of it.
 
 #![expect(unsafe_code)] // AppKit
@@ -39,7 +41,8 @@ use self::focus_observer::FocusObserver;
 use self::navigation::NavigationDelegate;
 use crate::wry_page::{WryError, WryPage};
 use crate::{
-    Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
+    Backend, CommandKind, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent,
+    WebViewSource,
 };
 
 /// The output last applied to the views.
@@ -126,6 +129,11 @@ pub struct WryBackend {
 }
 
 impl WryBackend {
+    /// Creates a hidden page that loads `source`, in the view of `window`.
+    ///
+    /// # Errors
+    /// If called on another thread than the main thread, if `window` can't show the page below
+    /// egui, or if the webview can't be created.
     pub fn new(
         ctx: &Context,
         source: &WebViewSource,
@@ -156,6 +164,15 @@ impl WryBackend {
         // wry sets an autoresizing mask that pins a child webview to the top of its parent.
         // Clear it, because `place` sets the frame.
         view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewNotSizable);
+        // `WebKit` then blocks the new windows that no user action asked for, so every
+        // `WebViewEvent::NewWindowRequested` has a user gesture.
+        // SAFETY: The preferences are private to this webview, and we are on the main thread,
+        // as `mtm` proves.
+        unsafe {
+            view.configuration()
+                .preferences()
+                .setJavaScriptCanOpenWindowsAutomatically(false);
+        }
 
         let focus_left = Rc::new(Cell::new(None));
         let focus_edges = [FocusDirection::Previous, FocusDirection::Next]
@@ -215,12 +232,15 @@ impl Backend for WryBackend {
         "wry (WKWebView)"
     }
 
-    fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-        self.page.load(source)
+    fn load(&mut self, source: &WebViewSource) {
+        self.page.report(CommandKind::Load, self.page.load(source));
     }
 
-    fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-        self.page.evaluate_script(script)
+    fn evaluate_script(&mut self, script: &str) {
+        self.page.report(
+            CommandKind::EvaluateScript,
+            self.page.evaluate_script(script),
+        );
     }
 
     fn reload(&mut self) {
@@ -278,6 +298,11 @@ impl Backend for WryBackend {
         }
     }
 
+    fn apply_style(&mut self, script: &JavaScript) {
+        self.page
+            .report(CommandKind::Internal, self.page.evaluate_script(&script.0));
+    }
+
     fn set_trust(&mut self, _trust: PageTrust) {
         // `WebKit` keeps every page in a process apart from the app.
     }
@@ -319,6 +344,7 @@ impl Backend for WryBackend {
                 self.blur();
                 self.pending_focus = Some(FocusDirection::None);
             }
+            self.clip.release_cursor();
             self.clip.setHidden(true);
             return;
         };
@@ -411,10 +437,12 @@ impl Drop for WryBackend {
         // itself first responder, and winit's view then gets no key events. Give the focus to
         // winit's view first.
         self.blur();
+        self.clip.release_cursor();
         self.clip.removeFromSuperview();
     }
 }
 
+/// Converts an egui rect to a Core Graphics rect with the same origin and size.
 fn cg_rect(rect: Rect) -> CGRect {
     CGRect::new(
         CGPoint::new(f64::from(rect.min.x), f64::from(rect.min.y)),

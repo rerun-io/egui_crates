@@ -15,10 +15,10 @@ pub fn run(title: &str, create: eframe::AppCreator<'static>) -> eframe::Result {
 
     let viewport = egui::ViewportBuilder::default().with_inner_size([800.0, 600.0]);
     // On Windows, a page only shows through egui's surface in a transparent window.
-    #[cfg(target_os = "windows")]
+    #[cfg(all(wry_backend, target_os = "windows"))]
     let viewport = viewport.with_transparent(true);
 
-    #[cfg_attr(not(target_os = "windows"), expect(unused_mut))]
+    #[cfg_attr(not(all(wry_backend, target_os = "windows")), expect(unused_mut))]
     let mut options = eframe::NativeOptions {
         viewport,
         // The pages on macOS and Windows need the wgpu renderer.
@@ -26,7 +26,7 @@ pub fn run(title: &str, create: eframe::AppCreator<'static>) -> eframe::Result {
         ..Default::default()
     };
     // On Windows, egui has to draw above the page's child window.
-    #[cfg(target_os = "windows")]
+    #[cfg(all(wry_backend, target_os = "windows"))]
     egui_webview::platform::win32::apply_wgpu_configuration(&mut options.wgpu_options);
 
     eframe::run_native(title, options, create)
@@ -38,7 +38,9 @@ pub fn run(title: &str, create: eframe::AppCreator<'static>) -> eframe::Result {
 pub fn run(_title: &str, create: eframe::AppCreator<'static>) -> eframe::Result {
     use eframe::wasm_bindgen::JsCast as _;
 
-    eframe::WebLogger::init(log::LevelFilter::Debug).ok();
+    if let Err(err) = eframe::WebLogger::init(log::LevelFilter::Debug) {
+        log::warn!("Another logger was set, so `log` doesn't go to the console: {err}");
+    }
     let _runtime = egui_webview::Runtime::new();
 
     wasm_bindgen_futures::spawn_local(async move {

@@ -1,5 +1,15 @@
 # `egui_tiles` Changelog
 
+## 0.19.0 - 2026-12-02
+Full diff at https://github.com/rerun-io/egui_crates/compare/egui_tiles-v0.18.0..egui_tiles-v0.19.0
+
+* Update egui to 0.38 [#244](https://github.com/rerun-io/egui_crates/pull/244) by [@emilk](https://github.com/emilk)
+* Delay and fade in the hover highlight of resize lines [#207](https://github.com/rerun-io/egui_crates/pull/207) by [@emilk](https://github.com/emilk)
+* Add `Copy` to many types [#193](https://github.com/rerun-io/egui_crates/pull/193) by [@emilk](https://github.com/emilk)
+* Document feature flags with `document-features` [#214](https://github.com/rerun-io/egui_crates/pull/214) by [@emilk](https://github.com/emilk)
+* Update dependencies [#221](https://github.com/rerun-io/egui_crates/pull/221) by [@emilk](https://github.com/emilk)
+
+
 ## 0.18.0 - 2026-10-19
 Full diff at https://github.com/rerun-io/egui_crates/compare/0.17.0..egui_tiles-v0.18.0
 

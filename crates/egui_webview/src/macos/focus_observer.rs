@@ -13,10 +13,16 @@ use objc2_foundation::{
     NSString, ns_string,
 };
 
+/// The state of a [`FocusObserver`].
 #[derive(Debug)]
 pub(super) struct FocusObserverIvars {
+    /// Repainted when the page gets the keyboard focus.
     ctx: Context,
+
+    /// The `WKWebView` of the page.
     view: Retained<NSView>,
+
+    /// The window whose first responder is observed.
     window: Retained<NSWindow>,
 }
 
@@ -50,6 +56,7 @@ define_class!(
 );
 
 impl FocusObserver {
+    /// Observes the first responder of `window` until the returned observer is dropped.
     pub(super) fn new(ctx: &Context, window: Retained<NSWindow>, view: &NSView) -> Retained<Self> {
         let this = Self::alloc(window.mtm()).set_ivars(FocusObserverIvars {
             ctx: ctx.clone(),
