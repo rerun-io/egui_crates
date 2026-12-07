@@ -26,8 +26,8 @@ use wasm_bindgen::closure::Closure;
 use web_sys::{HtmlCanvasElement, HtmlElement, HtmlIFrameElement, KeyboardEvent, MessageEvent};
 
 use crate::{
-    Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
-    reported_url, warn,
+    Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebError, WebViewEvent,
+    WebViewSource, reported_url, warn,
 };
 
 /// The URL that the browser reports for a [`WebViewSource::Html`] page.
@@ -195,14 +195,9 @@ impl IframeBackend {
         source: &WebViewSource,
         embedded_views: &eframe::EmbeddedViews,
     ) -> Result<Self, Error> {
-        let canvas = embedded_views
-            .canvas()
-            .ok_or_else(|| Error::backend("The embedded views aren't attached to a canvas"))?
-            .clone();
-        let window = web_sys::window().ok_or_else(|| Error::backend("No window"))?;
-        let document = window
-            .document()
-            .ok_or_else(|| Error::backend("No document"))?;
+        let canvas = embedded_views.canvas().ok_or(WebError::NoCanvas)?.clone();
+        let window = web_sys::window().ok_or(WebError::NoWindow)?;
+        let document = window.document().ok_or(WebError::NoDocument)?;
         let parent = embedded_views.container().map_err(js_error)?;
 
         let container: HtmlElement = document
@@ -611,9 +606,7 @@ fn css_pixels_per_point(ctx: &Context, canvas: &web_sys::DomRect) -> f32 {
 /// same-origin page.
 fn run_script(iframe: &HtmlIFrameElement, script: &JavaScript) -> Result<(), Error> {
     let JavaScript(script) = script;
-    let page = iframe
-        .content_window()
-        .ok_or_else(|| Error::backend("The iframe has no page"))?;
+    let page = iframe.content_window().ok_or(WebError::NoPage)?;
     if iframe.has_attribute("srcdoc") {
         // A `srcdoc` page has an opaque origin, so post the script to the prelude, which
         // evaluates it.
@@ -678,8 +671,9 @@ fn color_scheme(theme: Theme) -> &'static str {
 
 fn js_error(err: impl Into<JsValue>) -> Error {
     let err = err.into();
-    let message = err
-        .dyn_ref::<js_sys::Error>()
-        .map_or_else(|| format!("{err:?}"), |err| String::from(err.message()));
-    Error::backend(message)
+    let (name, message) = match err.dyn_ref::<js_sys::Error>() {
+        Some(err) => (err.name().into(), err.message().into()),
+        None => (String::new(), format!("{err:?}")),
+    };
+    WebError::Exception { name, message }.into()
 }

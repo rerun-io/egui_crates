@@ -131,10 +131,9 @@ impl Browser {
         source: &WebViewSource,
         style: PageStyle,
         embedded_views: &eframe::EmbeddedViews,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, egui_webview::Error> {
         let mut webview =
-            WebViewInstance::new(ctx, egui::Id::unique(&name), source, embedded_views)
-                .map_err(|err| format!("No webview: {err}"))?;
+            WebViewInstance::new(ctx, egui::Id::unique(&name), source, embedded_views)?;
         webview.set_page_style(ctx, style);
         let url = match source {
             WebViewSource::Url(url) => url.to_string(),
@@ -235,7 +234,7 @@ impl Browser {
                 WebViewEvent::LoadFailed { url, error } => {
                     format!("Failed to load {}: {error}", short_url(&url))
                 }
-                WebViewEvent::Crashed { reason } => format!("The page crashed: {reason}"),
+                WebViewEvent::Crashed { error } => error.to_string(),
                 WebViewEvent::NewWindowRequested { url, user_gesture } => {
                     // Open the page here, unless it is a popup that no click asked for.
                     if user_gesture {
@@ -252,7 +251,7 @@ impl Browser {
 }
 
 struct DemoApp {
-    main: Result<Browser, String>,
+    main: Result<Browser, egui_webview::Error>,
     windows: Vec<(egui::Id, Browser)>,
     opened: usize,
 
@@ -305,7 +304,7 @@ impl DemoApp {
             Ok(browser) => self
                 .windows
                 .push((egui::Id::unique(("browser window", self.opened)), browser)),
-            Err(err) => self.log.push(err),
+            Err(err) => self.log.push(format!("No webview: {err}")),
         }
     }
 }
@@ -326,7 +325,7 @@ impl eframe::App for DemoApp {
         let main = match main {
             Ok(main) => main,
             Err(err) => {
-                egui::CentralPanel::default().show(ui, |ui| ui.label(err.as_str()));
+                egui::CentralPanel::default().show(ui, |ui| ui.label(format!("No webview: {err}")));
                 return;
             }
         };
