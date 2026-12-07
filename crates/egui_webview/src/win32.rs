@@ -160,6 +160,11 @@ pub struct WryBackend {
 }
 
 impl WryBackend {
+    /// Creates a hidden page that loads `source`, in a child window of `window`.
+    ///
+    /// # Errors
+    /// If `window` has no Win32 window handle, or if the webview can't be created, for example
+    /// because the `WebView2` Runtime isn't installed.
     pub fn new(
         ctx: &Context,
         source: &WebViewSource,
