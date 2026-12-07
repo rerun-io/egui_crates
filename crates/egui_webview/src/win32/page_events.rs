@@ -288,17 +288,18 @@ fn crash_error(
     let mut process = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
     // SAFETY: `process` is a valid out-pointer.
     unsafe { args.ProcessFailedKind(&raw mut process)? };
-    let is_browser_process = if process == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
-        true
-    } else if process == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
-        false
-    } else if process == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE {
-        log::warn!("egui_webview: the WebView2 process of the page doesn't respond");
-        return Ok(None);
-    } else {
-        // `WebView2` starts these again, or only a frame of the page is gone.
-        log::warn!("egui_webview: a WebView2 helper process ended ({process:?})");
-        return Ok(None);
+    let is_browser_process = match process {
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => true,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => false,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE => {
+            log::warn!("egui_webview: the WebView2 process of the page doesn't respond");
+            return Ok(None);
+        }
+        _ => {
+            // `WebView2` starts these again, or only a frame of the page is gone.
+            log::warn!("egui_webview: a WebView2 helper process ended ({process:?})");
+            return Ok(None);
+        }
     };
 
     // An older `WebView2` Runtime doesn't tell why the process ended.
@@ -331,15 +332,11 @@ fn crash_error(
 
 /// How the process ended, from the reason that `WebView2` gives.
 fn crash_kind(reason: COREWEBVIEW2_PROCESS_FAILED_REASON) -> PageCrashKind {
-    if reason == COREWEBVIEW2_PROCESS_FAILED_REASON_CRASHED {
-        PageCrashKind::Crashed
-    } else if reason == COREWEBVIEW2_PROCESS_FAILED_REASON_LAUNCH_FAILED {
-        PageCrashKind::LaunchFailed
-    } else if reason == COREWEBVIEW2_PROCESS_FAILED_REASON_OUT_OF_MEMORY {
-        PageCrashKind::OutOfMemory
-    } else if reason == COREWEBVIEW2_PROCESS_FAILED_REASON_TERMINATED {
-        PageCrashKind::Killed
-    } else {
-        PageCrashKind::Other
+    match reason {
+        COREWEBVIEW2_PROCESS_FAILED_REASON_CRASHED => PageCrashKind::Crashed,
+        COREWEBVIEW2_PROCESS_FAILED_REASON_LAUNCH_FAILED => PageCrashKind::LaunchFailed,
+        COREWEBVIEW2_PROCESS_FAILED_REASON_OUT_OF_MEMORY => PageCrashKind::OutOfMemory,
+        COREWEBVIEW2_PROCESS_FAILED_REASON_TERMINATED => PageCrashKind::Killed,
+        _ => PageCrashKind::Other,
     }
 }
