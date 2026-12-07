@@ -429,6 +429,8 @@ impl Backend for WryBackend {
         let Some(JavaScript(source)) = script else {
             return;
         };
+        // `WebView2` runs the script in every frame, also in the `<iframe>`s of other sites.
+        let source = format!("if (window === window.top) {{\n{source}\n}}");
 
         // `WebView2` adds the script asynchronously, and only then tells its ID.
         let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new({
@@ -460,7 +462,7 @@ impl Backend for WryBackend {
         }));
         // SAFETY: A COM call with a valid string and handler on a live webview.
         self.report_internal(unsafe {
-            webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(source.as_str()), &handler)
+            webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(source), &handler)
         });
     }
 

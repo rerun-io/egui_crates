@@ -124,7 +124,7 @@ pub trait Backend: std::fmt::Debug {
     /// the document's own scripts. It replaces the script of the previous call, and `None`
     /// only removes that one. The script doesn't run in the current document.
     ///
-    /// The script only needs to run in the main frame.
+    /// Run it only in the main frame, since [`crate::PageStyle`] only applies there.
     fn set_document_start_script(&mut self, script: Option<&JavaScript>);
 
     /// Runs `script` in the current document, to give it the webview's [`crate::PageStyle`].
