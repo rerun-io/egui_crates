@@ -366,6 +366,10 @@ impl IframeBackend {
 }
 
 impl Backend for IframeBackend {
+    fn name(&self) -> &'static str {
+        "iframe"
+    }
+
     fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
         if let WebViewSource::Url(url) = source {
             self.trust.check(url)?;

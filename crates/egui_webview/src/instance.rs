@@ -11,6 +11,16 @@ use crate::{
     WebViewEvent, WebViewSource, warn,
 };
 
+cfg_select! {
+    wry_backend => {
+        use crate::macos::WryBackend as PlatformBackend;
+    }
+    target_arch = "wasm32" => {
+        use crate::web::IframeBackend as PlatformBackend;
+    }
+    _ => {}
+}
+
 /// A web page shown as an egui widget.
 ///
 /// The instance owns the page, including its history and state, so create it once and keep it.
@@ -43,8 +53,7 @@ pub struct WebViewInstance {
 /// The settings of a [`WebViewInstance`], and what its page was last given of them.
 #[derive(Debug)]
 struct Settings {
-    /// The theme last given to [`Backend::set_theme`], or `None` before the first
-    /// [`WebViewInstance::place`].
+    /// The egui theme that the page was last given with [`Backend::set_theme`].
     theme: Option<Theme>,
 
     /// See [`WebViewInstance::set_page_style`].
@@ -142,10 +151,11 @@ pub struct WebViewResponse {
 /// The backends that [`WebViewInstance::new`] chooses from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DefaultBackend {
-    /// The platform's own webview in an embedded view: an `<iframe>` on the web.
-    Embedded,
+    /// The platform's own webview in an embedded view: an `<iframe>` on the web, and a
+    /// `WKWebView` on macOS.
+    Platform,
 
-    /// CEF, which renders the page off screen. Requires the `cef` feature.
+    /// CEF, which renders the page off screen. On macOS, it requires the `cef` feature.
     Cef,
 }
 
@@ -153,10 +163,10 @@ impl DefaultBackend {
     /// The environment variable that overrides [`Self::FOR_TARGET`] at run time.
     const ENV_VAR: &str = "EGUI_WEBVIEW_BACKEND";
 
-    /// The backend of the target platform, chosen at compile time: the `<iframe>` on the web,
-    /// and CEF natively.
-    const FOR_TARGET: Self = if cfg!(target_arch = "wasm32") {
-        Self::Embedded
+    /// The backend of the target platform and features, chosen at compile time: CEF where the
+    /// build has no system webview.
+    const FOR_TARGET: Self = if cfg!(platform_backend) {
+        Self::Platform
     } else {
         Self::Cef
     };
@@ -187,10 +197,11 @@ impl WebViewInstance {
     ///
     /// The target platform decides the backend at compile time:
     /// - On the web: an `<iframe>` below egui's canvas.
-    /// - Natively: CEF, as with `Self::new_cef`. This requires the `cef` feature.
-    ///
-    /// Setting the `EGUI_WEBVIEW_BACKEND` environment variable to `cef` overrides that choice
-    /// at run time.
+    /// - On macOS with the `system-webview` feature: a `WKWebView` below egui's surface. It
+    ///   needs eframe's wgpu renderer.
+    /// - Elsewhere: CEF, as with `Self::new_cef`. That is on Linux and Windows, on macOS without
+    ///   the `system-webview` feature, and on macOS with the `cef` feature when the
+    ///   `EGUI_WEBVIEW_BACKEND` environment variable is `cef`.
     ///
     /// The page lives in the root window. Only call [`Self::ui`] in the root viewport, and call
     /// [`Self::place`] from [`eframe::App::output_hook`].
@@ -198,8 +209,9 @@ impl WebViewInstance {
     /// `id` must be unique in `ctx`: it is the id of both the widget and its embedded view.
     ///
     /// # Errors
-    /// [`Error::NoRuntime`] natively without a running [`crate::Runtime`], [`Error::Unsupported`] if no
-    /// backend supports this platform or the window of `embedded_views`, and
+    /// [`Error::NoRuntime`] natively without a running [`crate::Runtime`],
+    /// [`Error::Unsupported`] if no backend supports this platform,
+    /// [`Error::UnsupportedWindow`] if the backend can't use the window of `embedded_views`, and
     /// [`Error::Backend`] if the backend fails to create the page.
     pub fn new(
         ctx: &Context,
@@ -220,11 +232,14 @@ impl WebViewInstance {
                     }
                 }
             }
-            DefaultBackend::Embedded => {
+            DefaultBackend::Platform => {
                 cfg_select! {
                     platform_backend => {
-                        let backend = crate::web::IframeBackend::new(ctx, source, embedded_views)?;
-                        Ok(Self::with_backend(id, backend))
+                        let backend = PlatformBackend::new(ctx, source, embedded_views)?;
+                        let mut webview = Self::with_backend(id, backend);
+                        // Give the page egui's theme before its first paint.
+                        webview.update_theme(ctx);
+                        Ok(webview)
                     }
                     _ => {
                         _ = (ctx, id, source, embedded_views);
@@ -237,12 +252,12 @@ impl WebViewInstance {
 
     /// The widget of the pages that [`Self::new`] creates, if it is the same for all of them.
     ///
-    /// A page in an embedded view (the web) needs nothing from the page to reserve its rect, so
-    /// this is known before the page exists. A CEF page has nothing to paint
+    /// A page in an embedded view (web, macOS) needs nothing from the page to reserve
+    /// its rect, so this is known before the page exists. A CEF page has nothing to paint
     /// before it exists.
     pub(crate) fn default_widget() -> Option<Arc<dyn PageWidget>> {
         match DefaultBackend::pick() {
-            DefaultBackend::Embedded => Some(Arc::new(crate::EmbeddedWidget)),
+            DefaultBackend::Platform => Some(Arc::new(crate::EmbeddedWidget)),
             DefaultBackend::Cef => None,
         }
     }
@@ -250,8 +265,9 @@ impl WebViewInstance {
     /// Creates a webview that CEF (Chromium) renders off screen into an egui texture.
     ///
     /// This works with every egui renderer (wgpu on Vulkan, Metal or DX12, or glow) on every
-    /// native platform, and [`Self::new`] uses it there. It requires the `cef` feature, and a
-    /// running [`crate::Runtime`].
+    /// native platform. [`Self::new`] uses it in builds without a system webview, such as on
+    /// Linux, and on macOS when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`. It
+    /// requires the `cef` feature, and a running [`crate::Runtime`].
     ///
     /// `id` must be unique in `ctx`.
     ///
@@ -282,7 +298,10 @@ impl WebViewInstance {
         options: crate::CefOptions,
     ) -> Result<Self, Error> {
         let backend = crate::chromium::CefBackend::new(ctx, source, options)?;
-        Ok(Self::with_backend(id, backend))
+        let mut webview = Self::with_backend(id, backend);
+        // Give the page egui's theme before its first paint.
+        webview.update_theme(ctx);
+        Ok(webview)
     }
 
     /// Creates a webview that shows its page through `backend`.
@@ -364,6 +383,19 @@ impl WebViewInstance {
         }
     }
 
+    fn update_theme(&mut self, ctx: &Context) {
+        let theme = ctx.theme();
+        if self.settings.theme != Some(theme) {
+            self.backend.set_theme(theme);
+            self.settings.theme = Some(theme);
+        }
+    }
+
+    /// A short name of the engine that shows the page, such as `"CEF (Chromium)"`.
+    pub fn backend_name(&self) -> &'static str {
+        self.backend.name()
+    }
+
     /// Places the page where the pass that produced `outputs` put its embedded view, or hides it
     /// if the view isn't in `outputs`.
     ///
@@ -376,16 +408,11 @@ impl WebViewInstance {
     /// This also gives the page egui's current theme as its `prefers-color-scheme`, and
     /// egui's current style if the page has [`PageStyle::Egui`].
     pub fn place(&mut self, ctx: &Context, outputs: &[EmbeddedViewOutput]) {
-        let theme = ctx.theme();
-        if self.settings.theme != Some(theme) {
-            self.backend.set_theme(theme);
-            self.settings.theme = Some(theme);
-        }
-
         // egui also reports a view that only touches the clip rect, with nothing to see.
         let output = outputs
             .iter()
             .find(|output| output.id == self.id && output.visible.is_positive());
+        self.update_theme(ctx);
         self.update_style_sheet(ctx);
         self.backend.place(ctx, output);
     }
