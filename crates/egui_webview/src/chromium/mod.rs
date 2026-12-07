@@ -42,7 +42,7 @@ use context::Context;
 use handlers::MenuItem;
 
 pub use error::CefError;
-pub use runtime::{CefInitOptions, CefProcess, init, run_subprocess, shutdown};
+pub use runtime::{CefInitOptions, CefLogSeverity, CefProcess, init, run_subprocess, shutdown};
 
 /// How CEF renders a page. Pass it to [`crate::WebViewInstance::new_cef_with_options`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -436,6 +436,9 @@ impl Context {
         let ctx = ui.ctx();
         let painter = ui.painter_at(rect);
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+        // The textures are sampled with `NEAREST`. Off by a fraction of a pixel, the page would
+        // lose some columns and rows of pixels and show others twice, which breaks up its text.
+        let origin = egui::emath::GuiRounding::round_to_pixels(rect.min, ctx.pixels_per_point());
 
         let mut state = self.lock_state();
         if let Some(texture) = state.view.upload(ctx, "egui_webview") {
@@ -452,7 +455,7 @@ impl Context {
             );
             painter.image(
                 texture.id(),
-                Rect::from_min_size(rect.min, size),
+                Rect::from_min_size(origin, size),
                 uv,
                 Color32::WHITE,
             );
@@ -462,7 +465,7 @@ impl Context {
         {
             painter.image(
                 texture.id(),
-                popup.rect.translate(rect.min.to_vec2()),
+                popup.rect.translate(origin.to_vec2()),
                 uv,
                 Color32::WHITE,
             );

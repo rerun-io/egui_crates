@@ -105,7 +105,8 @@ mod wry_page;
 pub use backend::{Backend, EmbeddedWidget, PageWidget};
 #[cfg(cef_backend)]
 pub use chromium::{
-    CefError, CefInitOptions, CefOptions, CefProcess, run_subprocess as run_cef_subprocess,
+    CefError, CefInitOptions, CefLogSeverity, CefOptions, CefProcess,
+    run_subprocess as run_cef_subprocess,
 };
 pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse};
