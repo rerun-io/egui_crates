@@ -419,6 +419,10 @@ impl IframeBackend {
 }
 
 impl Backend for IframeBackend {
+    fn name(&self) -> &'static str {
+        "iframe"
+    }
+
     fn load(&mut self, source: &WebViewSource) {
         if let Err(err) = self.try_load(source) {
             self.report(err);

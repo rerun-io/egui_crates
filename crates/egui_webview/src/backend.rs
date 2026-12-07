@@ -54,6 +54,10 @@ impl PageWidget for EmbeddedWidget {
 /// The methods that ask the page to do something, such as [`Self::load`], return nothing. If
 /// one fails, the backend reports a [`WebViewEvent::CommandFailed`] from [`Self::take_events`].
 pub trait Backend: std::fmt::Debug {
+    /// A short name of the engine that shows the page, such as `"CEF"`, for the app to show
+    /// to the user.
+    fn name(&self) -> &'static str;
+
     /// Loads `source`.
     ///
     /// If the page can't start loading, such as for a URL that its trust doesn't allow, report a
@@ -189,7 +193,7 @@ pub trait Backend: std::fmt::Debug {
 ///
 /// [`FocusDirection::Next`]: egui::FocusDirection::Next
 /// [`FocusDirection::Previous`]: egui::FocusDirection::Previous
-#[cfg(any(cef_backend, platform_backend))]
+#[cfg(any(cef_backend, target_arch = "wasm32"))]
 pub fn focus_script(direction: egui::FocusDirection) -> Option<String> {
     let index = match direction {
         egui::FocusDirection::Next => 0,
@@ -213,4 +217,17 @@ pub fn focus_script(direction: egui::FocusDirection) -> Option<String> {
     order.at({index})?.focus();
 }})();"#
     ))
+}
+
+/// Returns a base64 `data:` URL of the HTML document `html`.
+///
+/// Unlike an HTML string loaded directly, such a URL gets a session history entry that
+/// `WebKit` can navigate back to.
+#[cfg(any(cef_backend, wry_backend))]
+pub(crate) fn html_data_url(html: &str) -> String {
+    use base64::Engine as _;
+
+    let mut url = String::from("data:text/html;charset=utf-8;base64,");
+    base64::engine::general_purpose::STANDARD.encode_string(html, &mut url);
+    url
 }

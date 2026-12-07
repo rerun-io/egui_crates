@@ -659,6 +659,10 @@ mod tests {
     }
 
     impl Backend for FakeBackend {
+        fn name(&self) -> &'static str {
+            "fake"
+        }
+
         fn load(&mut self, source: &WebViewSource) {
             self.told(format!("load {}", describe(source)));
         }
