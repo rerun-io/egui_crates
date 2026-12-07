@@ -7,10 +7,11 @@
 //! layers above the webview, such as windows and popups, blend over it.
 //!
 //! A child window still receives all mouse input inside its rect. Each page's window therefore
-//! gets a window region ([`SetWindowRgn`]) that leaves out the areas egui paints over, and the
-//! mouse input there goes to egui's window. The region also clips what the page draws. Since
-//! the areas are rectangles, the page doesn't show in the transparent rounded corners of egui's
-//! windows and menus.
+//! gets a window region ([`SetWindowRgn`]) of the parts where the page gets the mouse input
+//! ([`EmbeddedViewOutput::view_input_areas`]), and the mouse input elsewhere goes to egui's
+//! window. The region also clips what the page draws. egui paints over most of what the region
+//! leaves out, such as its windows and menus, but not their transparent rounded corners, where
+//! the page doesn't show. Under a tooltip, which takes no input, the page shows.
 //!
 //! `WebView2` can focus the page's first or last element itself ([`MoveFocus`]), and it raises
 //! `MoveFocusRequested` when Tab leaves the page.
@@ -36,11 +37,12 @@ use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, FocusChangedEventHandler,
     MoveFocusRequestedEventHandler,
 };
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, DeleteObject, HRGN, RGN_DIFF, SetWindowRgn,
+    CombineRgn, CreateRectRgn, CreateRectRgnIndirect, RGN_ERROR, RGN_OR, SetWindowRgn,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
-use windows::core::HSTRING;
+use windows::core::{HSTRING, Owned};
 use wry::WebViewExtWindows as _;
 
 use crate::wry_page::{WryError, WryPage};
@@ -102,15 +104,18 @@ fn check_wgpu_configuration() {
     });
 }
 
-/// The parts of an [`EmbeddedViewOutput`] that this backend uses.
-///
-/// Rects are `[left, top, right, bottom]` in physical pixels, relative to the client area of
-/// egui's window.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Placed {
-    rect: [i32; 4],
-    visible: [i32; 4],
-    egui_paint_areas: Vec<[i32; 4]>,
+/// Where the page goes, in physical pixels.
+#[derive(Clone, Debug, PartialEq)]
+struct Placement {
+    /// The page's rect, relative to the client area of egui's window.
+    bounds: RECT,
+
+    /// The window region of the page, relative to [`Self::bounds`]: the parts where the page
+    /// shows and gets the mouse input.
+    region: Vec<RECT>,
+
+    /// Whether the page gets the mouse input in [`Self::region`]. If not, egui takes all the
+    /// input, as under a modal.
     takes_input: bool,
 }
 
@@ -140,7 +145,7 @@ pub struct WryBackend {
 
     /// The placement last applied to the page's window. `None` while hidden, which is how the
     /// page starts.
-    last: Option<Placed>,
+    last: Option<Placement>,
 
     /// The outer rect of egui's window when last checked, to detect when the window moves.
     last_window_rect: Option<Rect>,
@@ -267,74 +272,93 @@ impl WryBackend {
     }
 
     /// Converts `output` from ui points to physical pixels.
-    fn placed(ctx: &Context, output: &EmbeddedViewOutput) -> Placed {
+    fn placement(ctx: &Context, output: &EmbeddedViewOutput) -> Placement {
         let scale = ctx.pixels_per_point();
-        let pixels = |rect: Rect| {
-            #[expect(clippy::cast_possible_truncation)]
-            let round = |x: f32| (x * scale).round() as i32;
-            [
-                round(rect.min.x),
-                round(rect.min.y),
-                round(rect.max.x),
-                round(rect.max.y),
-            ]
+        #[expect(clippy::cast_possible_truncation)]
+        let pixels = |x: f32| (x * scale).round() as i32;
+        let bounds = RECT {
+            left: pixels(output.rect.min.x),
+            top: pixels(output.rect.min.y),
+            right: pixels(output.rect.max.x),
+            bottom: pixels(output.rect.max.y),
+        };
+        let relative = |rect: Rect| RECT {
+            left: pixels(rect.min.x) - bounds.left,
+            top: pixels(rect.min.y) - bounds.top,
+            right: pixels(rect.max.x) - bounds.left,
+            bottom: pixels(rect.max.y) - bounds.top,
         };
 
-        Placed {
-            rect: pixels(output.rect),
-            visible: pixels(output.visible),
-            egui_paint_areas: output
-                .egui_paint_areas
-                .iter()
-                .copied()
-                .map(pixels)
-                .collect(),
-            takes_input: !output.view_input_areas().is_empty(),
+        let input_areas = output.view_input_areas();
+        let takes_input = !input_areas.is_empty();
+        let region = if takes_input {
+            input_areas.into_iter().map(relative).collect()
+        } else {
+            // The region clips drawing as well as input, so an empty region would also hide the
+            // page, such as under the backdrop of a modal. The window is disabled instead.
+            vec![relative(output.visible)]
+        };
+        Placement {
+            bounds,
+            region,
+            takes_input,
         }
     }
 
-    fn show(&self, placed: &Placed) {
-        let [left, top, right, bottom] = placed.rect;
-        self.report_internal(self.page.webview.set_bounds(wry::Rect {
-            position: wry::dpi::PhysicalPosition::new(left, top).into(),
-            size: wry::dpi::PhysicalSize::new(right - left, bottom - top).into(),
-        }));
+    fn show(&self, placement: &Placement) {
+        let Placement {
+            bounds,
+            region,
+            takes_input,
+        } = placement;
+        self.report_internal(
+            self.page.webview.set_bounds(wry::Rect {
+                position: wry::dpi::PhysicalPosition::new(bounds.left, bounds.top).into(),
+                size: wry::dpi::PhysicalSize::new(
+                    bounds.right - bounds.left,
+                    bounds.bottom - bounds.top,
+                )
+                .into(),
+            }),
+        );
 
         let hwnd = self.page.webview.hwnd();
-        // SAFETY: GDI calls on regions that this block creates. `SetWindowRgn` takes ownership
-        // of `region`, and each `area` is deleted after use.
-        unsafe {
-            let region = rect_region(placed.visible, [left, top]);
-            for area in &placed.egui_paint_areas {
-                let area = rect_region(*area, [left, top]);
-                CombineRgn(Some(region), Some(region), Some(area), RGN_DIFF);
-                _ = DeleteObject(area.into());
-            }
-            SetWindowRgn(hwnd, Some(region), true);
-
-            // The window region clips drawing as well as input, so it can't leave out input
-            // alone. Where egui takes all the input, as under a modal, disable the window
-            // instead: Windows sends the mouse input of a disabled child window to its parent.
-            _ = EnableWindow(hwnd, placed.takes_input);
-        }
+        self.report_internal(set_window_region(hwnd, region));
+        // Windows sends the mouse input of a disabled child window to its parent: egui's window.
+        // SAFETY: `hwnd` is the live window of the page.
+        let _was_disabled = unsafe { EnableWindow(hwnd, *takes_input) };
 
         self.report_internal(self.page.webview.set_visible(true));
     }
 }
 
-/// Creates a rectangular region for `rect`, translated so that `origin` becomes (0, 0).
+/// Sets the window region of `hwnd` to the union of `rects`, which are in window coordinates.
 ///
-/// The region is rectangular even for egui's rounded windows and menus, because the page
-/// mustn't take clicks in their transparent corners, which egui handles. An area that is
-/// clipped to the page's visible rect also has no rounded corner at the clipped edge.
-///
-/// # Safety
-/// The caller owns the returned region, and must delete it or hand it to `SetWindowRgn`.
-unsafe fn rect_region(rect: [i32; 4], origin: [i32; 2]) -> HRGN {
-    let [left, top, right, bottom] = rect;
-    let [x, y] = origin;
-    // SAFETY: `CreateRectRgn` takes only integers.
-    unsafe { CreateRectRgn(left - x, top - y, right - x, bottom - y) }
+/// # Errors
+/// If Windows fails to create the region, or to give it to the window.
+fn set_window_region(hwnd: HWND, rects: &[RECT]) -> Result<(), WryError> {
+    // SAFETY: GDI calls on regions that `Owned` deletes, except for the one that `SetWindowRgn`
+    // takes ownership of when it succeeds.
+    unsafe {
+        let region = Owned::new(CreateRectRgn(0, 0, 0, 0));
+        if region.is_invalid() {
+            return Err(WryError::WindowRegion);
+        }
+        for rect in rects {
+            let rect = Owned::new(CreateRectRgnIndirect(rect));
+            if rect.is_invalid()
+                || CombineRgn(Some(*region), Some(*region), Some(*rect), RGN_OR) == RGN_ERROR
+            {
+                return Err(WryError::WindowRegion);
+            }
+        }
+        if SetWindowRgn(hwnd, Some(*region), true) == 0 {
+            return Err(WryError::WindowRegion);
+        }
+        #[expect(clippy::mem_forget, reason = "The window owns the region now")]
+        std::mem::forget(region);
+    }
+    Ok(())
 }
 
 impl Backend for WryBackend {
@@ -449,15 +473,15 @@ impl Backend for WryBackend {
     fn place(&mut self, ctx: &Context, output: Option<&EmbeddedViewOutput>) {
         profiling::function_scope!();
         self.page.set_zoom(ctx.zoom_factor());
-        let placed = output.map(|output| Self::placed(ctx, output));
-        if placed.is_some() {
+        let placement = output.map(|output| Self::placement(ctx, output));
+        if placement.is_some() {
             self.track_window(ctx);
         }
-        if self.last == placed {
+        if self.last == placement {
             return;
         }
-        if let Some(placed) = &placed {
-            self.show(placed);
+        if let Some(placement) = &placement {
+            self.show(placement);
         } else {
             // A hidden page keeps the keyboard focus and keeps receiving key events. Give the
             // focus to egui, and give it back to the page when the page is shown again.
@@ -467,7 +491,7 @@ impl Backend for WryBackend {
             }
             self.report_internal(self.page.webview.set_visible(false));
         }
-        self.last = placed;
+        self.last = placement;
         if self.last.is_some()
             && let Some(direction) = self.pending_focus.take()
         {

@@ -42,6 +42,12 @@ pub enum WryError {
     #[error("egui_webview: WebView2 failed: {0}")]
     WebView2(#[from] windows::core::Error),
 
+    /// Windows failed to set the window region of the page, which says where the page gets the
+    /// mouse input.
+    #[cfg(target_os = "windows")]
+    #[error("egui_webview: Windows failed to set where the page gets the mouse input")]
+    WindowRegion,
+
     /// wry reported an error.
     #[error("egui_webview: wry failed: {0}")]
     Wry(#[from] wry::Error),
