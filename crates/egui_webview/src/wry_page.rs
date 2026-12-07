@@ -11,7 +11,7 @@ use std::rc::Rc;
 use egui::Context;
 use raw_window_handle::HasWindowHandle;
 
-use crate::{Error, JavaScript, WebViewEvent, WebViewSource, reported_url, warn};
+use crate::{CommandKind, Error, JavaScript, WebViewEvent, WebViewSource, reported_url};
 
 /// Reports a [`WebViewEvent`] of the page, and wakes egui to pick it up.
 pub type SendEvent = Rc<dyn Fn(WebViewEvent)>;
@@ -152,23 +152,23 @@ impl WryPage {
     pub fn set_zoom(&self, zoom: f32) {
         if self.zoom.get() != zoom {
             self.zoom.set(zoom);
-            warn("zoom the page", self.webview.zoom(zoom.into()));
+            self.report_wry(CommandKind::Internal, self.webview.zoom(zoom.into()));
         }
     }
 
     /// Reloads the current page.
     pub fn reload(&self) {
-        warn("reload the page", self.webview.reload());
+        self.report_wry(CommandKind::Reload, self.webview.reload());
     }
 
     /// Goes back one entry in the page's history.
     pub fn back(&self) {
-        warn("go back", self.webview.go_back());
+        self.report_wry(CommandKind::Back, self.webview.go_back());
     }
 
     /// Goes forward one entry in the page's history.
     pub fn forward(&self) {
-        warn("go forward", self.webview.go_forward());
+        self.report_wry(CommandKind::Forward, self.webview.go_forward());
     }
 
     /// Whether the page's history has an entry to go back to. `true` if wry can't tell.
@@ -179,6 +179,18 @@ impl WryPage {
     /// Whether the page's history has an entry to go forward to. `true` if wry can't tell.
     pub fn can_go_forward(&self) -> bool {
         self.webview.can_go_forward().unwrap_or(true)
+    }
+
+    /// Reports the error of a call to the page, if any, as a [`WebViewEvent::CommandFailed`].
+    pub fn report(&self, command: CommandKind, result: Result<(), Error>) {
+        if let Err(error) = result {
+            (self.send_event)(WebViewEvent::CommandFailed { command, error });
+        }
+    }
+
+    /// Reports the error of a call to wry, if any, as a [`WebViewEvent::CommandFailed`].
+    fn report_wry(&self, command: CommandKind, result: wry::Result<()>) {
+        self.report(command, result.map_err(|err| WryError::from(err).into()));
     }
 
     /// Returns the events that the page reported since the last call.

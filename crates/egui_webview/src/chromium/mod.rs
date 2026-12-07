@@ -37,7 +37,9 @@ use egui::{
     Vec2, ViewportId, pos2,
 };
 
-use crate::{Backend, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource};
+use crate::{
+    Backend, CommandKind, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
+};
 use context::Context;
 use handlers::MenuItem;
 
@@ -254,6 +256,21 @@ impl CefBackend {
         self.browser
             .main_frame()
             .ok_or_else(|| CefError::NoMainFrame.into())
+    }
+
+    /// Runs `script` in the main frame.
+    fn run_script(&self, JavaScript(script): &JavaScript) -> Result<(), Error> {
+        self.main_frame()?
+            .execute_java_script(Some(&script.as_str().into()), None, 0);
+        Ok(())
+    }
+
+    /// Reports the error of a call to the page, if any, as a [`WebViewEvent::CommandFailed`].
+    fn report(&self, command: CommandKind, result: Result<(), Error>) {
+        if let Err(error) = result {
+            self.context
+                .send(WebViewEvent::CommandFailed { command, error });
+        }
     }
 }
 
@@ -478,17 +495,15 @@ impl Backend for CefBackend {
         "CEF (Chromium)"
     }
 
-    fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-        self.main_frame()?
-            .load_url(Some(&source_url(source).as_str().into()));
-        Ok(())
+    fn load(&mut self, source: &WebViewSource) {
+        let result = self
+            .main_frame()
+            .map(|frame| frame.load_url(Some(&source_url(source).as_str().into())));
+        self.report(CommandKind::Load, result);
     }
 
-    fn evaluate_script(&mut self, script: &JavaScript) -> Result<(), Error> {
-        let JavaScript(script) = script;
-        self.main_frame()?
-            .execute_java_script(Some(&script.as_str().into()), None, 0);
-        Ok(())
+    fn evaluate_script(&mut self, script: &JavaScript) {
+        self.report(CommandKind::EvaluateScript, self.run_script(script));
     }
 
     fn reload(&mut self) {
@@ -517,6 +532,10 @@ impl Backend for CefBackend {
 
     fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
         self.context.lock_state().document_start_script = script.cloned();
+    }
+
+    fn apply_style(&mut self, script: &JavaScript) {
+        self.report(CommandKind::Internal, self.run_script(script));
     }
 
     fn set_trust(&mut self, _trust: PageTrust) {
@@ -620,7 +639,7 @@ impl Backend for CefBackend {
             host.set_focus(1);
         }
         if let Some(script) = crate::backend::focus_script(direction) {
-            self.evaluate_script(&script).ok();
+            self.evaluate_script(&script);
         }
     }
 
