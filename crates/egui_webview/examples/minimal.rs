@@ -17,7 +17,7 @@
 
 mod common;
 
-use egui_webview::{Url, WebView, WebViewEvent, WebViews};
+use egui_webview::{Url, WebView, WebViews};
 
 struct App {
     webviews: WebViews,
@@ -27,18 +27,9 @@ struct App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ui, |ui| {
-            let response = WebView::new(egui::Id::unique("page"))
+            WebView::new(egui::Id::unique("page"))
                 .url(&self.url)
                 .show(ui);
-            for event in response.events {
-                match event {
-                    WebViewEvent::LoadFailed { url, error } => {
-                        log::error!("Failed to load {url}: {error}");
-                    }
-                    WebViewEvent::Crashed { error } => log::error!("{error}"),
-                    _ => {}
-                }
-            }
         });
     }
 
