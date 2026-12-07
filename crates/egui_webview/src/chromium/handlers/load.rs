@@ -97,8 +97,7 @@ wrap_load_handler! {
                 .unwrap_or_else(|| format!("{:?}", error_code.as_ref()));
             let error = PageLoadError {
                 kind: load_error_kind(error_code),
-                code: error_code.get_raw(),
-                name,
+                message: format!("{name} ({})", error_code.get_raw()),
             };
             self.context.lock_state().load_failed = true;
             self.context.send(WebViewEvent::LoadFailed { url, error });

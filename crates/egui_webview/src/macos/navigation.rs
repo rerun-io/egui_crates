@@ -106,8 +106,7 @@ define_class!(
             // `WebKit` doesn't say why the process ended.
             let error = PageCrashError {
                 kind: PageCrashKind::Other,
-                code: None,
-                name: String::new(),
+                message: String::new(),
             };
             (self.ivars().send_event)(WebViewEvent::Crashed { error });
         }
@@ -169,9 +168,7 @@ impl NavigationDelegate {
         };
         let error = PageLoadError {
             kind,
-            #[expect(clippy::cast_possible_truncation)] // The codes of `NSError` fit in `i32`.
-            code: code as i32,
-            name: format!("{domain}: {}", error.localizedDescription()),
+            message: format!("{domain} {code}: {}", error.localizedDescription()),
         };
         (self.ivars().send_event)(WebViewEvent::LoadFailed { url, error });
     }
