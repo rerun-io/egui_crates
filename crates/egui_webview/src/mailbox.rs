@@ -12,7 +12,7 @@ use egui::mutex::Mutex;
 use egui::{Context, Id, IdMap, ViewportId};
 
 use crate::instance::FocusChange;
-use crate::{PageStyle, PageTrust, PageWidget, WebViewEvent, WebViewSource};
+use crate::{Error, PageStatus, PageStyle, PageTrust, PageWidget, WebViewEvent, WebViewSource};
 
 /// How many passes of the root viewport may go by without [`crate::WebViews::update`], before
 /// the widgets tell the user that it is missing.
@@ -101,6 +101,9 @@ pub(crate) struct WebViewState {
     pub page_command_queue: Vec<Command>,
     pub events: Vec<WebViewEvent>,
 
+    /// What the page is doing, as of its latest events.
+    pub status: PageStatus,
+
     pub ui: UiState,
 }
 
@@ -111,7 +114,8 @@ pub struct UiState {
     pub pending_focus_change: Option<FocusChange>,
 }
 
-type WidgetResult = Result<Arc<dyn PageWidget>, String>;
+/// The widget of a page, or why the page couldn't be created.
+type WidgetResult = Result<Arc<dyn PageWidget>, Error>;
 
 impl WebViewState {
     pub fn mark_shown(&mut self, pass: u64) {
