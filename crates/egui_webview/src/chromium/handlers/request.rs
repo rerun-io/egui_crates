@@ -38,7 +38,7 @@ wrap_request_handler! {
             };
             let error = PageCrashError {
                 kind,
-                code: error_code,
+                code: Some(error_code),
                 name: error_string.map(ToString::to_string).unwrap_or_default(),
             };
             self.context.send(WebViewEvent::Crashed { error });
