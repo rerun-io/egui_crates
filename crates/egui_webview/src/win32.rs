@@ -396,19 +396,30 @@ impl Backend for WryBackend {
 
         // `WebView2` adds the script asynchronously, and only then tells its ID.
         let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new({
-            let (webview, state) = (webview.clone(), Rc::clone(&self.document_start_script));
+            let webview = webview.clone();
+            let state = Rc::clone(&self.document_start_script);
+            let send_event = Rc::clone(&self.page.send_event);
             move |result, id| {
-                result?;
-                let id = HSTRING::from(id);
-                let mut state = state.borrow_mut();
-                if state.generation == generation {
-                    state.id = Some(id);
-                    Ok(())
-                } else {
-                    // A later call replaced this script while `WebView2` added it.
-                    // SAFETY: A COM call with a valid string on a live webview.
-                    unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(&id) }
+                let result = result.and_then(|()| {
+                    let id = HSTRING::from(id);
+                    let mut state = state.borrow_mut();
+                    if state.generation == generation {
+                        state.id = Some(id);
+                        Ok(())
+                    } else {
+                        // A later call replaced this script while `WebView2` added it.
+                        // SAFETY: A COM call with a valid string on a live webview.
+                        unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(&id) }
+                    }
+                });
+                // `WebView2` drops the error that the handler returns.
+                if let Err(err) = result {
+                    send_event(WebViewEvent::CommandFailed {
+                        command: CommandKind::Internal,
+                        error: WryError::from(err).into(),
+                    });
                 }
+                Ok(())
             }
         }));
         // SAFETY: A COM call with a valid string and handler on a live webview.
