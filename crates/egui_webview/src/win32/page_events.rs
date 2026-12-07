@@ -44,93 +44,44 @@ use crate::{
     PageCrashError, PageCrashKind, PageLoadError, PageLoadErrorKind, WebViewEvent, reported_url,
 };
 
-/// The statuses with which `WebView2` ends a failed load: their names, and what went wrong.
-const WEB_ERROR_STATUSES: &[(COREWEBVIEW2_WEB_ERROR_STATUS, &str, PageLoadErrorKind)] = &[
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT,
-        "CANNOT_CONNECT",
-        PageLoadErrorKind::ConnectionFailed,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT,
-        "CERTIFICATE_COMMON_NAME_IS_INCORRECT",
-        PageLoadErrorKind::Certificate,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED,
-        "CERTIFICATE_EXPIRED",
-        PageLoadErrorKind::Certificate,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID,
-        "CERTIFICATE_IS_INVALID",
-        PageLoadErrorKind::Certificate,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED,
-        "CERTIFICATE_REVOKED",
-        PageLoadErrorKind::Certificate,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_CLIENT_CERTIFICATE_CONTAINS_ERRORS,
-        "CLIENT_CERTIFICATE_CONTAINS_ERRORS",
-        PageLoadErrorKind::Other,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
-        "CONNECTION_ABORTED",
-        PageLoadErrorKind::ConnectionFailed,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET,
-        "CONNECTION_RESET",
-        PageLoadErrorKind::ConnectionFailed,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED,
-        "DISCONNECTED",
-        PageLoadErrorKind::Offline,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_ERROR_HTTP_INVALID_SERVER_RESPONSE,
-        "ERROR_HTTP_INVALID_SERVER_RESPONSE",
-        PageLoadErrorKind::Other,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED,
-        "HOST_NAME_NOT_RESOLVED",
-        PageLoadErrorKind::NameNotResolved,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_REDIRECT_FAILED,
-        "REDIRECT_FAILED",
-        PageLoadErrorKind::Other,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE,
-        "SERVER_UNREACHABLE",
-        PageLoadErrorKind::ConnectionFailed,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT,
-        "TIMEOUT",
-        PageLoadErrorKind::TimedOut,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_UNEXPECTED_ERROR,
-        "UNEXPECTED_ERROR",
-        PageLoadErrorKind::Other,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED,
-        "VALID_AUTHENTICATION_CREDENTIALS_REQUIRED",
-        PageLoadErrorKind::Other,
-    ),
-    (
-        COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED,
-        "VALID_PROXY_AUTHENTICATION_REQUIRED",
-        PageLoadErrorKind::Other,
-    ),
+/// The prefix of the names of the `COREWEBVIEW2_WEB_ERROR_STATUS_*` constants.
+const WEB_ERROR_STATUS_PREFIX: &str = "COREWEBVIEW2_WEB_ERROR_STATUS_";
+
+/// Pairs each `COREWEBVIEW2_WEB_ERROR_STATUS_*` constant with its name and a
+/// [`PageLoadErrorKind`].
+macro_rules! web_error_statuses {
+    ($($status:ident => $kind:ident,)+) => {
+        &[$(($status, stringify!($status), PageLoadErrorKind::$kind),)+]
+    };
+}
+
+/// A status with which `WebView2` ends a failed load, the name of its constant, and what went
+/// wrong.
+type WebErrorStatus = (
+    COREWEBVIEW2_WEB_ERROR_STATUS,
+    &'static str,
+    PageLoadErrorKind,
+);
+
+/// The statuses with which `WebView2` ends a failed load.
+const WEB_ERROR_STATUSES: &[WebErrorStatus] = web_error_statuses![
+    COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT => ConnectionFailed,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT => Certificate,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED => Certificate,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => Certificate,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED => Certificate,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CLIENT_CERTIFICATE_CONTAINS_ERRORS => Other,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED => ConnectionFailed,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => ConnectionFailed,
+    COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => Offline,
+    COREWEBVIEW2_WEB_ERROR_STATUS_ERROR_HTTP_INVALID_SERVER_RESPONSE => Other,
+    COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => NameNotResolved,
+    COREWEBVIEW2_WEB_ERROR_STATUS_REDIRECT_FAILED => Other,
+    COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE => ConnectionFailed,
+    COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => TimedOut,
+    COREWEBVIEW2_WEB_ERROR_STATUS_UNEXPECTED_ERROR => Other,
+    COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED => Other,
+    COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED => Other,
 ];
 
 /// Makes `webview` report [`WebViewEvent::Loaded`], [`WebViewEvent::LoadFailed`],
@@ -267,10 +218,13 @@ fn load_error(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> PageLoadError {
         .iter()
         .find(|(known, _, _)| *known == status)
     {
-        Some((_, name, kind)) => PageLoadError {
-            kind: *kind,
-            message: format!("{name} ({code})"),
-        },
+        Some((_, name, kind)) => {
+            let name = name.strip_prefix(WEB_ERROR_STATUS_PREFIX).unwrap_or(name);
+            PageLoadError {
+                kind: *kind,
+                message: format!("{name} ({code})"),
+            }
+        }
         None => PageLoadError {
             kind: PageLoadErrorKind::Other,
             message: format!("WebView2 error status {code}"),
