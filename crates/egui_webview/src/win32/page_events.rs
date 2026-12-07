@@ -41,7 +41,8 @@ use windows::core::{BOOL, Interface as _, PWSTR};
 
 use crate::wry_page::{SendEvent, new_window_url};
 use crate::{
-    PageCrashError, PageCrashKind, PageLoadError, PageLoadErrorKind, WebViewEvent, reported_url,
+    PageCrashError, PageCrashKind, PageLoadError, PageLoadErrorKind, Url, WebViewEvent,
+    reported_url,
 };
 
 /// The prefix of the names of the `COREWEBVIEW2_WEB_ERROR_STATUS_*` constants.
@@ -171,10 +172,27 @@ fn load_end(
         }
     }
 
+    Ok(load_end_event(
+        url,
+        is_success.as_bool(),
+        status,
+        http_status,
+    ))
+}
+
+/// The event for a load of `url` that ended, if the app should hear of it.
+///
+/// `http_status` is 0 if `WebView2` doesn't tell it.
+fn load_end_event(
+    url: Url,
+    is_success: bool,
+    status: COREWEBVIEW2_WEB_ERROR_STATUS,
+    http_status: i32,
+) -> Option<WebViewEvent> {
     // `WebView2` counts an HTTP error status, such as 404, as a failure. The server did answer
     // with a page, so it is a loaded page here, as in the other backends.
     let server_answered = 400 <= http_status;
-    Ok(if is_success.as_bool() || server_answered {
+    if is_success || server_answered {
         Some(WebViewEvent::Loaded { url })
     } else if status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
         // A load is canceled when another one replaces it, or when it becomes a download.
@@ -182,7 +200,7 @@ fn load_end(
     } else {
         let error = load_error(status);
         Some(WebViewEvent::LoadFailed { url, error })
-    })
+    }
 }
 
 /// Blocks the new window that the page asks for, and returns the event that reports it, if the
@@ -290,5 +308,79 @@ fn crash_kind(reason: COREWEBVIEW2_PROCESS_FAILED_REASON) -> PageCrashKind {
         COREWEBVIEW2_PROCESS_FAILED_REASON_OUT_OF_MEMORY => PageCrashKind::OutOfMemory,
         COREWEBVIEW2_PROCESS_FAILED_REASON_TERMINATED => PageCrashKind::Killed,
         _ => PageCrashKind::Other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+
+    use super::*;
+
+    fn url() -> Url {
+        Url::parse("https://example.com/").expect("valid URL")
+    }
+
+    #[test]
+    fn an_http_error_status_is_a_loaded_page() {
+        let status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+        for http_status in [400, 404, 500] {
+            let event = load_end_event(url(), false, status, http_status);
+            assert!(
+                matches!(event, Some(WebViewEvent::Loaded { .. })),
+                "{http_status}: {event:?}"
+            );
+        }
+        // 0 is an older runtime that doesn't tell the status.
+        for http_status in [0, 302, 399] {
+            let event = load_end_event(url(), false, status, http_status);
+            assert!(
+                matches!(event, Some(WebViewEvent::LoadFailed { .. })),
+                "{http_status}: {event:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_canceled_load_is_not_reported() {
+        let canceled = COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
+        assert!(load_end_event(url(), false, canceled, 0).is_none());
+        // A page that the server sent is still reported.
+        let event = load_end_event(url(), false, canceled, 404);
+        assert!(
+            matches!(event, Some(WebViewEvent::Loaded { .. })),
+            "{event:?}"
+        );
+    }
+
+    #[test]
+    fn load_errors_have_the_name_of_the_status() {
+        let status = COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED;
+        assert_eq!(
+            load_error(status),
+            PageLoadError {
+                kind: PageLoadErrorKind::NameNotResolved,
+                message: format!("HOST_NAME_NOT_RESOLVED ({})", status.0),
+            }
+        );
+        assert_eq!(
+            load_error(COREWEBVIEW2_WEB_ERROR_STATUS(-1)),
+            PageLoadError {
+                kind: PageLoadErrorKind::Other,
+                message: "WebView2 error status -1".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn crash_kinds() {
+        assert_eq!(
+            crash_kind(COREWEBVIEW2_PROCESS_FAILED_REASON_TERMINATED),
+            PageCrashKind::Killed
+        );
+        assert_eq!(
+            crash_kind(COREWEBVIEW2_PROCESS_FAILED_REASON(-1)),
+            PageCrashKind::Other
+        );
     }
 }
