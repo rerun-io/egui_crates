@@ -11,7 +11,7 @@ use std::rc::Rc;
 use egui::Context;
 use raw_window_handle::HasWindowHandle;
 
-use crate::{CommandKind, Error, WebViewEvent, WebViewSource, reported_url};
+use crate::{CommandKind, Error, Url, WebViewEvent, WebViewSource, reported_url};
 
 /// Reports a [`WebViewEvent`] of the page, and wakes egui to pick it up.
 pub type SendEvent = Rc<dyn Fn(WebViewEvent)>;
@@ -100,9 +100,7 @@ impl WryPage {
             builder.with_new_window_req_handler({
                 let send_event = Rc::clone(&send_event);
                 move |url, _features| {
-                    // `window.open()` without a URL asks for an empty page.
-                    let url = if url.is_empty() { "about:blank" } else { &url };
-                    if let Some(url) = reported_url(url) {
+                    if let Some(url) = new_window_url(&url) {
                         // The macOS backend makes `WebKit` block the requests that no user
                         // action asked for.
                         send_event(WebViewEvent::NewWindowRequested {
@@ -210,6 +208,12 @@ impl WryPage {
     pub fn take_events(&self) -> Vec<WebViewEvent> {
         self.events.take()
     }
+}
+
+/// Parses the URL of a new window that the page asks for.
+pub fn new_window_url(url: &str) -> Option<Url> {
+    // `window.open()` without a URL asks for an empty page.
+    reported_url(if url.is_empty() { "about:blank" } else { url })
 }
 
 /// Returns an error for a URL that the platform's webview can't parse.

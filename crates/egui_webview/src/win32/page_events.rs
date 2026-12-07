@@ -39,7 +39,7 @@ use webview2_com::{
 };
 use windows::core::{BOOL, Interface as _, PWSTR};
 
-use crate::wry_page::SendEvent;
+use crate::wry_page::{SendEvent, new_window_url};
 use crate::{
     PageCrashError, PageCrashKind, PageLoadError, PageLoadErrorKind, WebViewEvent, reported_url,
 };
@@ -201,10 +201,8 @@ fn new_window_request(
         args.Uri(&raw mut uri)?;
         take_pwstr(uri)
     };
-    // `window.open()` without a URL asks for an empty page.
-    let uri = if uri.is_empty() { "about:blank" } else { &uri };
     Ok(
-        reported_url(uri).map(|url| WebViewEvent::NewWindowRequested {
+        new_window_url(&uri).map(|url| WebViewEvent::NewWindowRequested {
             url,
             user_gesture: is_user_initiated.as_bool(),
         }),
