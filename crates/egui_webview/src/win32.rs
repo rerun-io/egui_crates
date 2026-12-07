@@ -305,30 +305,42 @@ impl WryBackend {
         }
     }
 
+    /// Applies the parts of `placement` that differ from [`Self::last`].
+    ///
+    /// While scrolling, often only the bounds change, since the region is relative to them.
     fn show(&self, placement: &Placement) {
         let Placement {
             bounds,
             region,
             takes_input,
         } = placement;
-        self.report_internal(
-            self.page.webview.set_bounds(wry::Rect {
-                position: wry::dpi::PhysicalPosition::new(bounds.left, bounds.top).into(),
-                size: wry::dpi::PhysicalSize::new(
-                    bounds.right - bounds.left,
-                    bounds.bottom - bounds.top,
-                )
-                .into(),
-            }),
-        );
-
+        let last = self.last.as_ref();
         let hwnd = self.page.webview.hwnd();
-        self.report_internal(set_window_region(hwnd, region));
-        // Windows sends the mouse input of a disabled child window to its parent: egui's window.
-        // SAFETY: `hwnd` is the live window of the page.
-        let _was_disabled = unsafe { EnableWindow(hwnd, *takes_input) };
 
-        self.report_internal(self.page.webview.set_visible(true));
+        if last.map(|last| &last.bounds) != Some(bounds) {
+            self.report_internal(
+                self.page.webview.set_bounds(wry::Rect {
+                    position: wry::dpi::PhysicalPosition::new(bounds.left, bounds.top).into(),
+                    size: wry::dpi::PhysicalSize::new(
+                        bounds.right - bounds.left,
+                        bounds.bottom - bounds.top,
+                    )
+                    .into(),
+                }),
+            );
+        }
+        if last.map(|last| &last.region) != Some(region) {
+            self.report_internal(set_window_region(hwnd, region));
+        }
+        if last.map(|last| last.takes_input) != Some(*takes_input) {
+            // Windows sends the mouse input of a disabled child window to its parent: egui's
+            // window.
+            // SAFETY: `hwnd` is the live window of the page.
+            let _was_disabled = unsafe { EnableWindow(hwnd, *takes_input) };
+        }
+        if last.is_none() {
+            self.report_internal(self.page.webview.set_visible(true));
+        }
     }
 }
 
