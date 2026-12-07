@@ -16,12 +16,9 @@ workspace = true
 egui_table.workspace = true
 
 egui.workspace = true
-eframe = { workspace = true, default-features = false, features = [
-    "default_fonts", # Embed the default egui fonts.
-    "glow",          # Use the glow rendering backend. Alternative: "wgpu".
-    "persistence",   # Enable restoring app state when restarting the app.
-    "system_fonts",  # Load system fonts for glyphs the default fonts lack, e.g. emoji (native only).
-    "wayland",       # Required for Linux and CI.
+# The workspace turns eframe's default features off, so turn them back on here.
+eframe = { workspace = true, default-features = true, features = [
+    "persistence", # Enable restoring app state when restarting the app.
 ] }
 log.workspace = true
 serde = { workspace = true, features = ["derive"] }

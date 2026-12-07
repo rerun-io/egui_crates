@@ -12,19 +12,18 @@ version = "0.1.0"
 workspace = true
 
 [features]
-## Enable the CEF (Chromium) backend, which the demo uses natively.
+## Build the CEF (Chromium) backend. The demo needs it to show pages on Linux and Windows. On
+## macOS, the demo only uses it when `EGUI_WEBVIEW_BACKEND=cef` is set.
 cef = ["egui_webview/cef"]
 
 [dependencies]
 egui_webview.workspace = true
 
 egui.workspace = true
-eframe = { workspace = true, default-features = false, features = [
-    "default_fonts", # Embed the default egui fonts.
-    "system_fonts",  # emoji support
-    "glow",          # The default renderer on the web.
-    "wgpu",          # The renderer natively, and on the web with `?renderer=wgpu`.
-    "wayland",       # Required for Linux and CI.
+# The workspace turns eframe's default features off, so turn them back on here.
+# wgpu is a default feature. It renders natively, and on the web with `?renderer=wgpu`.
+eframe = { workspace = true, default-features = true, features = [
+    "glow", # The default renderer on the web.
 ] }
 log.workspace = true
 

@@ -5,7 +5,20 @@ use egui::{
     Context, EmbeddedViewOutput, FocusDirection, Id, Key, Modifiers, Response, Theme, Ui, Vec2,
 };
 
-use crate::{Backend, Error, PageWidget, Url, WebViewEvent, WebViewSource};
+use crate::{
+    Backend, Css, Error, JavaScript, PageStyle, PageTrust, PageWidget, Url, WebViewEvent,
+    WebViewSource,
+};
+
+cfg_select! {
+    wry_backend => {
+        use crate::macos::WryBackend as PlatformBackend;
+    }
+    target_arch = "wasm32" => {
+        use crate::web::IframeBackend as PlatformBackend;
+    }
+    _ => {}
+}
 
 /// A web page shown as an egui widget.
 ///
@@ -29,9 +42,27 @@ pub struct WebViewInstance {
     /// took the focus itself. Cleared when the focus leaves the page or the webview.
     page_focused: bool,
 
-    /// The theme last given to [`Backend::set_theme`], or `None` before the first
-    /// [`Self::place`].
+    /// The egui theme that the page was last given with [`Backend::set_theme`].
     theme: Option<Theme>,
+
+    /// See [`Self::set_page_style`].
+    style: StyleState,
+
+    /// See [`Self::set_trust`].
+    trust: PageTrust,
+}
+
+/// The [`PageStyle`] of a page, and what the page was last given of it.
+#[derive(Debug, Default)]
+struct StyleState {
+    /// See [`WebViewInstance::set_page_style`].
+    page_style: PageStyle,
+
+    /// The CSS of [`Self::page_style`] that the page was last given.
+    sheet: Option<Css>,
+
+    /// The script that gives a document [`Self::sheet`].
+    script: Option<JavaScript>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,10 +123,11 @@ pub struct WebViewResponse {
 /// The backends that [`WebViewInstance::new`] chooses from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DefaultBackend {
-    /// The platform's own webview in an embedded view: an `<iframe>` on the web.
-    Embedded,
+    /// The platform's own webview in an embedded view: an `<iframe>` on the web, and a
+    /// `WKWebView` on macOS.
+    Platform,
 
-    /// CEF, which renders the page off screen. Requires the `cef` feature.
+    /// CEF, which renders the page off screen. On macOS, it requires the `cef` feature.
     Cef,
 }
 
@@ -103,10 +135,10 @@ impl DefaultBackend {
     /// The environment variable that overrides [`Self::FOR_TARGET`] at run time.
     const ENV_VAR: &str = "EGUI_WEBVIEW_BACKEND";
 
-    /// The backend of the target platform, chosen at compile time: the `<iframe>` on the web,
-    /// and CEF natively.
-    const FOR_TARGET: Self = if cfg!(target_arch = "wasm32") {
-        Self::Embedded
+    /// The backend of the target platform and features, chosen at compile time: CEF where the
+    /// build has no system webview.
+    const FOR_TARGET: Self = if cfg!(platform_backend) {
+        Self::Platform
     } else {
         Self::Cef
     };
@@ -137,10 +169,11 @@ impl WebViewInstance {
     ///
     /// The target platform decides the backend at compile time:
     /// - On the web: an `<iframe>` below egui's canvas.
-    /// - Natively: CEF, as with `Self::new_cef`. This requires the `cef` feature.
-    ///
-    /// Setting the `EGUI_WEBVIEW_BACKEND` environment variable to `cef` overrides that choice
-    /// at run time.
+    /// - On macOS with the `system-webview` feature: a `WKWebView` below egui's surface. It
+    ///   needs eframe's wgpu renderer.
+    /// - Elsewhere: CEF, as with `Self::new_cef`. That is on Linux and Windows, on macOS without
+    ///   the `system-webview` feature, and on macOS with the `cef` feature when the
+    ///   `EGUI_WEBVIEW_BACKEND` environment variable is `cef`.
     ///
     /// The page lives in the root window. Only call [`Self::ui`] in the root viewport, and call
     /// [`Self::place`] from [`eframe::App::output_hook`].
@@ -148,8 +181,9 @@ impl WebViewInstance {
     /// `id` must be unique in `ctx`: it is the id of both the widget and its embedded view.
     ///
     /// # Errors
-    /// [`Error::NoRuntime`] natively without a running [`crate::Runtime`], [`Error::Unsupported`] if no
-    /// backend supports this platform or the window of `embedded_views`, and
+    /// [`Error::NoRuntime`] natively without a running [`crate::Runtime`],
+    /// [`Error::Unsupported`] if no backend supports this platform,
+    /// [`Error::UnsupportedWindow`] if the backend can't use the window of `embedded_views`, and
     /// [`Error::Backend`] if the backend fails to create the page.
     pub fn new(
         ctx: &Context,
@@ -170,11 +204,14 @@ impl WebViewInstance {
                     }
                 }
             }
-            DefaultBackend::Embedded => {
+            DefaultBackend::Platform => {
                 cfg_select! {
                     platform_backend => {
-                        let backend = crate::web::IframeBackend::new(ctx, source, embedded_views)?;
-                        Ok(Self::with_backend(id, backend))
+                        let backend = PlatformBackend::new(ctx, source, embedded_views)?;
+                        let mut webview = Self::with_backend(id, backend);
+                        // Give the page egui's theme before its first paint.
+                        webview.update_theme(ctx);
+                        Ok(webview)
                     }
                     _ => {
                         _ = (ctx, id, source, embedded_views);
@@ -187,12 +224,12 @@ impl WebViewInstance {
 
     /// The widget of the pages that [`Self::new`] creates, if it is the same for all of them.
     ///
-    /// A page in an embedded view (the web) needs nothing from the page to reserve its rect, so
-    /// this is known before the page exists. A CEF page has nothing to paint
+    /// A page in an embedded view (web, macOS) needs nothing from the page to reserve
+    /// its rect, so this is known before the page exists. A CEF page has nothing to paint
     /// before it exists.
     pub(crate) fn default_widget() -> Option<Arc<dyn PageWidget>> {
         match DefaultBackend::pick() {
-            DefaultBackend::Embedded => Some(Arc::new(crate::EmbeddedWidget)),
+            DefaultBackend::Platform => Some(Arc::new(crate::EmbeddedWidget)),
             DefaultBackend::Cef => None,
         }
     }
@@ -200,8 +237,9 @@ impl WebViewInstance {
     /// Creates a webview that CEF (Chromium) renders off screen into an egui texture.
     ///
     /// This works with every egui renderer (wgpu on Vulkan, Metal or DX12, or glow) on every
-    /// native platform, and [`Self::new`] uses it there. It requires the `cef` feature, and a
-    /// running [`crate::Runtime`].
+    /// native platform. [`Self::new`] uses it in builds without a system webview, such as on
+    /// Linux, and on macOS when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`. It
+    /// requires the `cef` feature, and a running [`crate::Runtime`].
     ///
     /// `id` must be unique in `ctx`.
     ///
@@ -232,7 +270,10 @@ impl WebViewInstance {
         options: crate::CefOptions,
     ) -> Result<Self, Error> {
         let backend = crate::chromium::CefBackend::new(ctx, source, options)?;
-        Ok(Self::with_backend(id, backend))
+        let mut webview = Self::with_backend(id, backend);
+        // Give the page egui's theme before its first paint.
+        webview.update_theme(ctx);
+        Ok(webview)
     }
 
     /// Creates a webview that shows its page through `backend`.
@@ -245,7 +286,87 @@ impl WebViewInstance {
             backend: Box::new(backend),
             page_focused: false,
             theme: None,
+            style: StyleState::default(),
+            trust: PageTrust::default(),
         }
+    }
+
+    /// Sets how the page looks where it sets no style of its own. The default is
+    /// [`PageStyle::EngineDefault`].
+    ///
+    /// The current document gets the style now, and so does every document that the page
+    /// loads later. Call this right after you create the webview, so that the first document
+    /// has the style before its first paint.
+    ///
+    /// With [`PageStyle::Egui`], [`Self::place`] keeps the page up to date with egui's style.
+    pub fn set_page_style(&mut self, ctx: &Context, style: PageStyle) {
+        if self.style.page_style != style {
+            self.style.page_style = style;
+            self.update_style_sheet(ctx);
+        }
+    }
+
+    /// See [`Self::set_page_style`].
+    pub fn page_style(&self) -> &PageStyle {
+        &self.style.page_style
+    }
+
+    /// Sets how much the app trusts the page. The default is [`PageTrust::Isolated`].
+    ///
+    /// On the web, the page loads its current source again, with the new trust. To load a
+    /// source only with the new trust, create the webview with an empty
+    /// [`WebViewSource::Html`], set the trust, and then [`Self::load`] the source.
+    pub fn set_trust(&mut self, trust: PageTrust) {
+        if self.trust != trust {
+            self.trust = trust;
+            self.backend.set_trust(trust);
+        }
+    }
+
+    /// See [`Self::set_trust`].
+    pub fn trust(&self) -> PageTrust {
+        self.trust
+    }
+
+    fn update_style_sheet(&mut self, ctx: &Context) {
+        let StyleState {
+            page_style,
+            sheet,
+            script: _,
+        } = &self.style;
+        if *page_style == PageStyle::EngineDefault && sheet.is_none() {
+            return;
+        }
+        let css = page_style.css(ctx);
+        if *sheet != css {
+            let script = crate::style::script(css.as_ref());
+            self.backend
+                .set_document_start_script(css.is_some().then_some(&script));
+            self.apply_style(&script);
+            self.style.script = css.is_some().then_some(script);
+            self.style.sheet = css;
+        }
+    }
+
+    /// Runs `script` from [`crate::style::script`] in the current document.
+    fn apply_style(&mut self, script: &JavaScript) {
+        // On the web, the app can't run scripts in a cross-origin page.
+        if let Err(err) = self.backend.evaluate_script(&script.0) {
+            log::debug!("egui_webview: can't style the page: {err}");
+        }
+    }
+
+    fn update_theme(&mut self, ctx: &Context) {
+        let theme = ctx.theme();
+        if self.theme != Some(theme) {
+            self.backend.set_theme(theme);
+            self.theme = Some(theme);
+        }
+    }
+
+    /// A short name of the engine that shows the page, such as `"CEF (Chromium)"`.
+    pub fn backend_name(&self) -> &'static str {
+        self.backend.name()
     }
 
     /// Places the page where the pass that produced `outputs` put its embedded view, or hides it
@@ -257,18 +378,15 @@ impl WebViewInstance {
     /// Call it for a backend that renders into a texture too. It has no view to place, but it
     /// uses the call to stop rendering a page that isn't shown.
     ///
-    /// This also gives the page egui's theme, the first time and whenever it changes.
+    /// This also gives the page egui's current theme as its `prefers-color-scheme`, and
+    /// egui's current style if the page has [`PageStyle::Egui`].
     pub fn place(&mut self, ctx: &Context, outputs: &[EmbeddedViewOutput]) {
-        let theme = ctx.theme();
-        if self.theme != Some(theme) {
-            self.backend.set_theme(theme);
-            self.theme = Some(theme);
-        }
-
         // egui also reports a view that only touches the clip rect, with nothing to see.
         let output = outputs
             .iter()
             .find(|output| output.id == self.id && output.visible.is_positive());
+        self.update_theme(ctx);
+        self.update_style_sheet(ctx);
         self.backend.place(ctx, output);
     }
 
@@ -428,7 +546,19 @@ impl WebViewInstance {
 
     /// The events from the page since the last call, oldest first.
     pub(crate) fn take_events(&mut self) -> Vec<WebViewEvent> {
-        self.backend.take_events()
+        let events = self.backend.take_events();
+        // A backend that ignores `Backend::set_document_start_script` gets the style here, and
+        // so does a document that started to load before the backend had the script.
+        let new_document = events.iter().any(|event| {
+            matches!(
+                event,
+                WebViewEvent::Loading { .. } | WebViewEvent::Loaded { .. }
+            )
+        });
+        if new_document && let Some(script) = self.style.script.clone() {
+            self.apply_style(&script);
+        }
+        events
     }
 }
 

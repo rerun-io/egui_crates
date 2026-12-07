@@ -1,9 +1,12 @@
-//! CEF's process-wide initialization, the entry point of its helper processes, and the external
-//! message pump that egui's passes drive.
+//! CEF's process-wide initialization, the entry point of its helper processes, and its message
+//! loop.
+//!
+//! On Linux and Windows, CEF runs its message loop on a thread of its own. See [`THREADED`]. On
+//! macOS it can't, so egui's passes pump it there.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Weak};
+use std::sync::{Arc, LazyLock, Weak, mpsc};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
@@ -11,9 +14,9 @@ use std::time::{Duration, Instant};
 use cef::rc::Rc as _;
 use cef::{
     App, Browser, BrowserProcessHandler, CefString, ImplApp, ImplBrowserProcessHandler,
-    ImplCommandLine as _, ImplFrame as _, ImplRenderProcessHandler, RenderProcessHandler, WrapApp,
-    WrapBrowserProcessHandler, WrapRenderProcessHandler, sys, wrap_app,
-    wrap_browser_process_handler, wrap_render_process_handler,
+    ImplCommandLine as _, ImplFrame as _, ImplRenderProcessHandler, ImplTask, RenderProcessHandler,
+    Task, WrapApp, WrapBrowserProcessHandler, WrapRenderProcessHandler, WrapTask, sys, wrap_app,
+    wrap_browser_process_handler, wrap_render_process_handler, wrap_task,
 };
 use cef::{
     ImplDomnode as _, ImplListValue as _, ImplProcessMessage as _, ImplV8Context as _,
@@ -23,6 +26,7 @@ use egui::Ui;
 use tempfile::TempDir;
 
 use super::context::Context;
+use super::error::CefError;
 use crate::{Error, Runtime, runtime::Engine};
 
 /// The name of the process message that brings the text of a page's
@@ -33,7 +37,21 @@ pub const IPC_MESSAGE: &str = "egui_webview_ipc";
 /// gained focus in a frame is editable. Its one argument is that bool.
 pub const FOCUSED_NODE_MESSAGE: &str = "egui_webview_focused_node";
 
-/// The longest time between two calls to `cef::do_message_loop_work` while a webview exists.
+/// Whether CEF runs its message loop on a thread of its own, its UI thread.
+///
+/// CEF can do that on Linux and Windows. Then nothing has to pump CEF, and a page keeps running
+/// while egui's thread is busy. CEF's handlers run on that thread, at the same time as egui's
+/// pass. Calls into CEF from egui's thread come back at once, and take effect later.
+///
+/// On Linux, CEF's thread also runs `GLib`'s main loop, which Chromium needs to talk to the X11
+/// or Wayland server. So a page can share the clipboard without help from us.
+///
+/// On macOS, CEF must run on the main thread, which is egui's. So egui's passes pump it. See
+/// [`CefPlugin`].
+pub const THREADED: bool = cfg!(any(target_os = "linux", target_os = "windows"));
+
+/// The longest time between two calls to `cef::do_message_loop_work` while a webview exists and
+/// egui pumps CEF.
 ///
 /// With an external message pump, CEF schedules its work through
 /// `on_schedule_message_pump_work`, but it can also have work pending that it didn't schedule.
@@ -61,6 +79,45 @@ static OPEN_BROWSERS: AtomicUsize = AtomicUsize::new(0);
 #[expect(clippy::disallowed_types)] // egui's `Mutex` has no `const` constructor for a `static`.
 static PAGES: std::sync::Mutex<Vec<Weak<Context>>> = std::sync::Mutex::new(Vec::new());
 
+/// The least severe messages that CEF (Chromium) writes to its log. See
+/// [`CefInitOptions::log_severity`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CefLogSeverity {
+    /// Everything, also verbose messages.
+    Verbose,
+
+    /// Informational messages, and the levels above.
+    Info,
+
+    /// Warnings and errors.
+    Warning,
+
+    /// Errors. Chromium also logs some that an app can do nothing about, such as a failed DNS
+    /// lookup of a server that a page asked for.
+    #[default]
+    Error,
+
+    /// Only messages about crashes.
+    Fatal,
+
+    /// Nothing.
+    Disable,
+}
+
+impl CefLogSeverity {
+    fn to_cef(self) -> sys::cef_log_severity_t {
+        use sys::cef_log_severity_t as Cef;
+        match self {
+            Self::Verbose => Cef::LOGSEVERITY_VERBOSE,
+            Self::Info => Cef::LOGSEVERITY_INFO,
+            Self::Warning => Cef::LOGSEVERITY_WARNING,
+            Self::Error => Cef::LOGSEVERITY_ERROR,
+            Self::Fatal => Cef::LOGSEVERITY_FATAL,
+            Self::Disable => Cef::LOGSEVERITY_DISABLE,
+        }
+    }
+}
+
 /// Options for CEF that apply to the whole process. Pass them to [`Runtime::with_cef_options`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CefInitOptions {
@@ -82,6 +139,14 @@ pub struct CefInitOptions {
     /// bundle with CEF's helper apps. Windows isn't supported. Where the sandbox can't work, CEF
     /// fails to start.
     pub sandbox: bool,
+
+    /// The least severe messages that CEF (Chromium) writes to stderr, from every one of its
+    /// processes.
+    ///
+    /// The default is [`CefLogSeverity::Error`]. Raise it to [`CefLogSeverity::Fatal`] to hide
+    /// the errors that the app can do nothing about, or lower it to find out why a page
+    /// misbehaves.
+    pub log_severity: CefLogSeverity,
 }
 
 /// What [`crate::run_cef_subprocess`] found this process to be.
@@ -122,7 +187,7 @@ enum State {
     },
 
     /// CEF failed to start, and can't be started again.
-    Failed(String),
+    Failed(CefError),
 
     /// CEF has shut down, and can't be started again.
     ShutDown,
@@ -164,14 +229,14 @@ pub fn run_subprocess(options: CefInitOptions) -> CefProcess {
     let _sandbox = match helper_sandbox(&options, &args) {
         Ok(sandbox) => sandbox,
         Err(err) => {
-            log::error!("egui_webview: {err}");
+            log::error!("egui_webview: a CEF helper process failed to start: {err}");
             return CefProcess::Helper { exit_code: 1 };
         }
     };
 
     if let Err(err) = load_library() {
         if is_helper() {
-            log::error!("egui_webview: {err}");
+            log::error!("egui_webview: a CEF helper process failed to start: {err}");
             return CefProcess::Helper { exit_code: 1 };
         }
     } else {
@@ -213,19 +278,17 @@ fn is_helper() -> bool {
 fn helper_sandbox(
     options: &CefInitOptions,
     args: &cef::args::Args,
-) -> Result<Option<cef::sandbox::Sandbox>, String> {
+) -> Result<Option<cef::sandbox::Sandbox>, CefError> {
     if !options.sandbox || !is_helper() {
         return Ok(None);
     }
     // The path that `cef::sandbox::Sandbox::new` loads, which panics if it is missing.
-    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+    let exe = current_exe()?;
     let library = exe.parent().map(|dir| {
         dir.join("../../../Chromium Embedded Framework.framework/Libraries/libcef_sandbox.dylib")
     });
     if !library.is_some_and(|library| library.exists()) {
-        return Err(
-            "the CEF sandbox needs the helper to run from a helper app in an app bundle".to_owned(),
-        );
+        return Err(CefError::SandboxedHelperOutsideBundle);
     }
     let mut sandbox = cef::sandbox::Sandbox::new();
     sandbox.initialize(args.as_main_args());
@@ -240,8 +303,8 @@ fn lock_state() -> std::sync::MutexGuard<'static, State> {
 
 /// Loads the CEF library, and selects the CEF API version that these bindings were generated
 /// for. Both come before every other CEF call, and happen once per process.
-fn load_library() -> Result<(), String> {
-    static LOADED: LazyLock<Result<(), String>> = LazyLock::new(|| {
+fn load_library() -> Result<(), CefError> {
+    static LOADED: LazyLock<Result<(), CefError>> = LazyLock::new(|| {
         // On other platforms, the CEF library is linked at build time.
         #[cfg(target_os = "macos")]
         load_framework()?;
@@ -254,32 +317,38 @@ fn load_library() -> Result<(), String> {
 /// Loads the CEF framework on macOS, from the app bundle if there is one, and otherwise from where
 /// the `cef` crate downloaded it at build time.
 #[cfg(target_os = "macos")]
-fn load_framework() -> Result<(), String> {
+fn load_framework() -> Result<(), CefError> {
     use std::os::unix::ffi::OsStrExt as _;
 
     const FRAMEWORK: &str = "Chromium Embedded Framework.framework/Chromium Embedded Framework";
-    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
-    let exe_dir = exe.parent().ok_or("no executable directory")?;
+    let exe = current_exe()?;
+    let exe_dir = exe
+        .parent()
+        .ok_or_else(|| CefError::NoExeDir { exe: exe.clone() })?;
     // The framework is in `Contents/Frameworks`. That is `../Frameworks` from the main
     // executable in `Contents/MacOS`, and `../../..` from a helper's executable in
     // `Contents/Frameworks/<App> Helper.app/Contents/MacOS`.
-    let bundled = [exe_dir.join("../Frameworks"), exe_dir.join("../../..")]
-        .into_iter()
-        .map(|dir| dir.join(FRAMEWORK))
-        .find(|path| path.exists());
+    let bundled =
+        [exe_dir.join("../Frameworks"), exe_dir.join("../../..")].map(|dir| dir.join(FRAMEWORK));
     let path = bundled
+        .iter()
+        .find(|path| path.exists())
+        .cloned()
         .or_else(|| sys::get_cef_dir().map(|dir| dir.join(FRAMEWORK)))
-        .ok_or("CEF framework not found")?;
-    let path =
-        std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|err| err.to_string())?;
+        .ok_or_else(|| CefError::FrameworkNotFound {
+            bundled: bundled.to_vec(),
+        })?;
+    // A path with a NUL byte names no file.
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_err| CefError::LoadFramework { path: path.clone() })?;
     // SAFETY: `path` is a NUL-terminated C string that lives until after `cef::load_library`
     // returns.
     #[expect(unsafe_code)]
-    let name = unsafe { &*path.as_ptr() };
+    let name = unsafe { &*c_path.as_ptr() };
     if cef::load_library(Some(name)) == 1 {
         Ok(())
     } else {
-        Err(format!("Failed to load the CEF framework from {path:?}"))
+        Err(CefError::LoadFramework { path })
     }
 }
 
@@ -298,9 +367,7 @@ pub fn initialize(ctx: &egui::Context) -> Result<Engine, Error> {
     if let State::Ready { thread, .. } | State::Running { thread, .. } = &*state
         && *thread != std::thread::current().id()
     {
-        return Err(Error::backend(
-            "CEF: create webviews on the thread that created the `egui_webview::Runtime`",
-        ));
+        return Err(CefError::WrongThread.into());
     }
     if let State::Ready { options, .. } = &*state {
         let options = options.clone();
@@ -323,33 +390,29 @@ pub fn initialize(ctx: &egui::Context) -> Result<Engine, Error> {
         }
         // CEF starts its helper processes from this executable. Refuse to start them before the
         // app has shown that its `main` handles being one.
-        State::Unchecked | State::Ready { .. } => {
-            "create the `egui_webview::Runtime` with `Runtime::new` first in `main`"
-        }
-        State::Failed(err) => err.as_str(),
-        State::ShutDown => {
-            "CEF has shut down, because the `egui_webview::Runtime` was dropped. \
-             Keep it until `eframe::run_native` returns"
-        }
+        State::Unchecked | State::Ready { .. } => CefError::NoRuntimeInMain,
+        State::Failed(err) => err.clone(),
+        State::ShutDown => CefError::ShutDown,
     };
-    Err(Error::backend(format!("CEF: {err}")))
+    Err(err.into())
 }
 
 /// Initializes CEF with `options`. Returns the cache directory to delete at shutdown, if any.
-fn start(options: &CefInitOptions) -> Result<Option<TempDir>, String> {
-    let exe = std::env::current_exe().map_err(|err| err.to_string())?;
+fn start(options: &CefInitOptions) -> Result<Option<TempDir>, CefError> {
+    let exe = current_exe()?;
     check_sandbox(options.sandbox, &exe)?;
     load_library()?;
 
     let mut settings = cef::Settings {
         windowless_rendering_enabled: 1,
-        external_message_pump: 1,
+        multi_threaded_message_loop: i32::from(THREADED),
+        external_message_pump: i32::from(!THREADED),
         // CEF's SIGINT and SIGTERM handlers terminate `NSApp` from inside
         // `cef::do_message_loop_work`, which makes winit panic on its re-entered event handler.
         // Signals belong to the app.
         disable_signal_handlers: 1,
         no_sandbox: i32::from(!options.sandbox),
-        log_severity: sys::cef_log_severity_t::LOGSEVERITY_WARNING.into(),
+        log_severity: options.log_severity.to_cef().into(),
         ..Default::default()
     };
     // In a sandboxed app bundle on macOS, CEF finds the helper apps by itself.
@@ -358,13 +421,16 @@ fn start(options: &CefInitOptions) -> Result<Option<TempDir>, String> {
     }
     let temp_dir = if let Some(dir) = &options.cache_dir {
         // CEF needs an absolute path, and the profile in `cache_path` to persist it.
-        let dir = std::path::absolute(dir).map_err(|err| err.to_string())?;
+        let dir = std::path::absolute(dir).map_err(|err| CefError::CacheDir {
+            dir: dir.clone(),
+            err: Arc::new(err),
+        })?;
         settings.root_cache_path = dir.to_string_lossy().as_ref().into();
         settings.cache_path = dir.to_string_lossy().as_ref().into();
         None
     } else {
         // Without a `cache_path`, the profile lives in memory.
-        let dir = temp_cache_dir().map_err(|err| format!("failed to create CEF cache: {err}"))?;
+        let dir = temp_cache_dir().map_err(|err| CefError::TempCacheDir(Arc::new(err)))?;
         settings.root_cache_path = dir.path().to_string_lossy().as_ref().into();
         Some(dir)
     };
@@ -382,29 +448,36 @@ fn start(options: &CefInitOptions) -> Result<Option<TempDir>, String> {
     {
         Ok(temp_dir)
     } else {
-        Err("CEF failed to initialize".to_owned())
+        Err(CefError::Initialize {
+            exit_code: cef::get_exit_code(),
+            cache_dir: options.cache_dir.clone(),
+        })
     }
 }
 
+/// The path of this process's executable.
+fn current_exe() -> Result<PathBuf, CefError> {
+    std::env::current_exe().map_err(|err| CefError::CurrentExe(Arc::new(err)))
+}
+
 /// Fails if `sandbox` asks for the sandbox, and it can't work here.
-fn check_sandbox(sandbox: bool, exe: &Path) -> Result<(), String> {
+fn check_sandbox(sandbox: bool, exe: &Path) -> Result<(), CefError> {
     if !sandbox {
         return Ok(());
     }
     if !cfg!(feature = "cef-sandbox") {
-        return Err("`CefInitOptions::sandbox` needs the `cef-sandbox` feature".to_owned());
+        return Err(CefError::SandboxNeedsFeature);
     }
     cfg_select! {
         windows => {
             _ = exe;
-            Err("the CEF sandbox isn't supported on Windows".to_owned())
+            Err(CefError::SandboxOnWindows)
         }
         target_os = "macos" => {
             if in_app_bundle(exe) {
                 Ok(())
             } else {
-                Err("the CEF sandbox needs an app bundle with CEF's helper apps on macOS"
-                    .to_owned())
+                Err(CefError::SandboxNeedsAppBundle)
             }
         }
         _ => {
@@ -423,7 +496,7 @@ fn in_app_bundle(exe: &Path) -> bool {
 
 /// Shuts CEF down, if it runs. Called when the [`Runtime`] and the last webview are dropped.
 ///
-/// If closing takes longer than [`SHUTDOWN_TIMEOUT`], a later message pump finishes shutdown.
+/// If closing takes longer than [`SHUTDOWN_TIMEOUT`], a later pass of egui finishes shutdown.
 /// The temporary cache directory is deleted after shutdown. CEF can't start again in this process.
 pub fn shutdown() {
     profiling::function_scope!();
@@ -442,7 +515,8 @@ pub fn shutdown() {
         return;
     };
 
-    // Closing a browser takes a few turns of the message loop.
+    // Closing a browser takes a few turns of the message loop. CEF's own thread runs them, or we
+    // do.
     let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
     while 0 < OPEN_BROWSERS.load(Ordering::Relaxed) {
         if deadline < Instant::now() {
@@ -453,7 +527,9 @@ pub fn shutdown() {
             SHUTDOWN_PENDING.store(true, Ordering::Relaxed);
             return;
         }
-        cef::do_message_loop_work();
+        if !THREADED {
+            cef::do_message_loop_work();
+        }
         std::thread::sleep(Duration::from_millis(5));
     }
     RUNNING.store(false, Ordering::Relaxed);
@@ -475,7 +551,11 @@ pub fn browser_opened() {
 
 /// Counts a browser that CEF closed. Call from `on_before_close`.
 pub fn browser_closed() {
-    OPEN_BROWSERS.fetch_sub(1, Ordering::Relaxed);
+    let was_last = OPEN_BROWSERS.fetch_sub(1, Ordering::Relaxed) == 1;
+    if was_last && SHUTDOWN_PENDING.load(Ordering::Relaxed) {
+        // The next pass finishes the shutdown. The closing page's context is still alive.
+        wake(Duration::ZERO);
+    }
 }
 
 /// Has [`wake`] repaint the egui context of `page` while the page lives.
@@ -533,7 +613,8 @@ fn resource_paths(exe: &Path, settings: &mut cef::Settings) {
     }
 }
 
-/// An egui plugin that runs CEF's message loop work at the start of every pass.
+/// An egui plugin that runs CEF's message loop work at the start of every pass, unless CEF
+/// runs it on its own thread.
 struct CefPlugin;
 
 impl egui::Plugin for CefPlugin {
@@ -543,7 +624,7 @@ impl egui::Plugin for CefPlugin {
 
     fn on_begin_pass(&mut self, _ui: &mut Ui) {
         if RUNNING.load(Ordering::Relaxed) {
-            {
+            if !THREADED {
                 profiling::scope!("cef::do_message_loop_work");
                 cef::do_message_loop_work();
             }
@@ -557,6 +638,70 @@ impl egui::Plugin for CefPlugin {
     }
 }
 
+/// What [`on_ui_thread`] runs.
+type Job = Box<dyn FnOnce() + Send>;
+
+wrap_task! {
+    struct JobTask {
+        // The macro clones the task, and CEF runs a task through `&self`.
+        job: Arc<egui::mutex::Mutex<Option<Job>>>,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            if let Some(job) = self.job.lock().take() {
+                job();
+            }
+        }
+    }
+}
+
+/// Runs `job` on CEF's UI thread, and doesn't wait for it.
+///
+/// Use it for the few CEF calls that only work on that thread. Most calls work on any thread.
+/// Where egui's passes pump CEF, egui's thread is the UI thread, and `job` runs right away.
+///
+/// # Errors
+/// [`CefError::PostTask`] if CEF doesn't take the task, such as once it shuts down. `job` is
+/// dropped then.
+pub fn on_ui_thread(job: impl FnOnce() + Send + 'static) -> Result<(), CefError> {
+    let ui_thread = sys::cef_thread_id_t::TID_UI.into();
+    if cef::currently_on(ui_thread) == 1 {
+        job();
+        return Ok(());
+    }
+    let job: Job = Box::new(job);
+    let mut task = JobTask::new(Arc::new(egui::mutex::Mutex::new(Some(job))));
+    if cef::post_task(ui_thread, Some(&mut task)) == 1 {
+        Ok(())
+    } else {
+        Err(CefError::PostTask)
+    }
+}
+
+/// Runs `job` on CEF's UI thread, and waits for what it returns.
+///
+/// Don't hold a lock that a CEF handler takes while you call this. The handlers run on the
+/// thread this waits for.
+///
+/// # Errors
+/// [`CefError::PostTask`] if CEF doesn't take the task, and [`CefError::TaskDropped`] if it
+/// drops the task without running it.
+pub fn wait_on_ui_thread<T: Send + 'static>(
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, CefError> {
+    profiling::function_scope!();
+    let (sender, receiver) = mpsc::channel();
+    // `receiver` lives until `job` has run or is dropped, so the send can't fail.
+    on_ui_thread(move || {
+        sender.send(job()).ok();
+    })?;
+    // If CEF drops the job, it drops the sender with it, and this returns.
+    receiver
+        .recv()
+        .map_err(|mpsc::RecvError| CefError::TaskDropped)
+}
+
 /// Requests a repaint of the egui context of every page in [`PAGES`] after `delay`, so that its
 /// next pass runs CEF's message loop work. Forgets the pages that are gone.
 fn wake(delay: Duration) {
@@ -567,6 +712,17 @@ fn wake(delay: Duration) {
         }
         page.is_some()
     });
+}
+
+/// Turns a Chromium feature off, and keeps the features that the command line already turns off.
+fn disable_feature(command_line: &cef::CommandLine, feature: &str) {
+    let name = CefString::from("disable-features");
+    let mut features = CefString::from(&command_line.switch_value(Some(&name))).to_string();
+    if !features.is_empty() {
+        features.push(',');
+    }
+    features.push_str(feature);
+    command_line.append_switch_with_value(Some(&name), Some(&features.as_str().into()));
 }
 
 wrap_app! {
@@ -591,10 +747,27 @@ wrap_app! {
             if cfg!(target_os = "macos") && self.ephemeral_profile {
                 command_line.append_switch(Some(&"use-mock-keychain".into()));
             }
-            // Pick the Ozone platform of the session, unless the command line picks one.
+            // Pick the Ozone platform, unless the command line picks one.
             #[cfg(target_os = "linux")]
             if command_line.has_switch(Some(&"ozone-platform".into())) == 0 {
-                let platform = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                // Like winit, take an empty variable as not set.
+                let is_set =
+                    |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+                // Use X11 when there is an X server, also in a Wayland session, where it is
+                // XWayland.
+                //
+                // Wayland only lets the focused app use the clipboard. CEF has its own
+                // connection to the compositor, and without a window it never has focus. So a
+                // copy in a page never reaches other apps, and a paste gets the page's own last
+                // copy. Over X11 both work.
+                //
+                // The page is drawn and gets its input through us, not through that connection.
+                //
+                // TODO(lucasmerlin): use Wayland again when CEF can share the app's Wayland
+                // connection:
+                // https://github.com/chromiumembedded/cef/issues/4341
+                // https://github.com/chromiumembedded/cef/pull/4233
+                let platform = if !is_set("DISPLAY") && is_set("WAYLAND_DISPLAY") {
                     "wayland"
                 } else {
                     "x11"
@@ -607,16 +780,14 @@ wrap_app! {
             // On Wayland with fractional scaling, Chromium ignores the device scale factor from
             // `screen_info` and renders a windowless browser at 1 pixel per point. A windowless
             // browser has no Wayland surface to scale, so it loses nothing without the feature.
-            #[cfg(target_os = "linux")]
-            {
-                let name = CefString::from("disable-features");
-                let mut features = CefString::from(&command_line.switch_value(Some(&name)))
-                    .to_string();
-                if !features.is_empty() {
-                    features.push(',');
-                }
-                features.push_str("WaylandFractionalScaleV1");
-                command_line.append_switch_with_value(Some(&name), Some(&features.as_str().into()));
+            if cfg!(target_os = "linux") {
+                disable_feature(command_line, "WaylandFractionalScaleV1");
+            }
+            // The media router looks for devices to cast a page to, and we have no UI for
+            // casting. When it starts, it reads the name of the Wi-Fi network. Windows 11 counts
+            // that as using the location, and asks the user to let the app access it.
+            if cfg!(target_os = "windows") {
+                disable_feature(command_line, "MediaRouter");
             }
         }
 
@@ -634,7 +805,8 @@ wrap_browser_process_handler! {
     struct EguiBrowserProcessHandler {}
 
     impl BrowserProcessHandler {
-        /// Called by CEF, on any thread, to schedule message loop work after `delay_ms`.
+        /// Called by CEF, on any thread, to schedule message loop work after `delay_ms`. CEF
+        /// only calls it while egui pumps it.
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
             wake(Duration::from_millis(delay_ms.max(0).unsigned_abs()));
         }
