@@ -2,21 +2,17 @@
 
 /// Why a page failed to load. See [`crate::WebViewEvent::LoadFailed`].
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{}: {name} (code {code})", kind.what_went_wrong())]
 pub struct PageLoadError {
-    /// What went wrong. Unlike [`Self::code`], it means the same for every engine.
+    /// What went wrong. It means the same for every engine.
     pub kind: PageLoadErrorKind,
 
-    /// The engine's code for the failure. Its meaning depends on the engine.
+    /// The engine's own description of the failure, for people to read. Its form depends on
+    /// the engine. Empty if the engine has none.
     ///
-    /// For CEF, it is one of Chromium's network error codes, such as `-105`. On macOS, it is
-    /// the code of an `NSError`, in the domain that [`Self::name`] starts with.
-    pub code: i32,
-
-    /// The engine's name for [`Self::code`], such as `ERR_NAME_NOT_RESOLVED`.
-    ///
-    /// On macOS, it is the domain and the description of the `NSError`.
-    pub name: String,
+    /// For CEF, it is the name and the number of a Chromium network error, such as
+    /// `ERR_NAME_NOT_RESOLVED (-105)`. On macOS, it is the domain, the code, and the
+    /// description of an `NSError`.
+    pub message: String,
 }
 
 /// What went wrong when a page failed to load. See [`PageLoadError`].
@@ -38,7 +34,7 @@ pub enum PageLoadErrorKind {
     /// The server took too long to answer.
     TimedOut,
 
-    /// Any other failure. See [`PageLoadError::name`].
+    /// Any other failure. See [`PageLoadError::message`].
     Other,
 }
 
@@ -61,14 +57,10 @@ pub struct PageCrashError {
     /// How the process ended.
     pub kind: PageCrashKind,
 
-    /// The exit code of the process, or the signal or the exception that ended it.
-    ///
-    /// `None` if the engine doesn't report one.
-    pub code: Option<i32>,
-
-    /// The engine's description of how the process ended, such as `SIGSEGV`.
-    /// Empty if it has none.
-    pub name: String,
+    /// The engine's own description of how the process ended, for people to read, such as
+    /// `SIGSEGV (code 11)`. Its form depends on the engine. Empty if the engine has none, as
+    /// `WebKit` on macOS doesn't.
+    pub message: String,
 }
 
 /// How the process that runs a page ended. See [`PageCrashError`].
@@ -112,17 +104,28 @@ impl PageCrashKind {
     }
 }
 
+impl std::fmt::Display for PageLoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { kind, message } = self;
+        f.write_str(kind.what_went_wrong())?;
+        write_message(f, message)
+    }
+}
+
 impl std::fmt::Display for PageCrashError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { kind, code, name } = self;
+        let Self { kind, message } = self;
         write!(f, "The page's process {}", kind.what_happened())?;
-        if !name.is_empty() {
-            write!(f, ": {name}")?;
-        }
-        if let Some(code) = code {
-            write!(f, " (code {code})")?;
-        }
+        write_message(f, message)
+    }
+}
+
+/// Writes the engine's `message` after the summary of an error, if the engine has one.
+fn write_message(f: &mut std::fmt::Formatter<'_>, message: &str) -> std::fmt::Result {
+    if message.is_empty() {
         Ok(())
+    } else {
+        write!(f, ": {message}")
     }
 }
 
@@ -131,29 +134,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn errors_name_their_code() {
-        let load = PageLoadError {
+    fn errors_add_the_engines_message() {
+        let mut load = PageLoadError {
             kind: PageLoadErrorKind::NameNotResolved,
-            code: -105,
-            name: "ERR_NAME_NOT_RESOLVED".to_owned(),
+            message: String::new(),
         };
+        assert_eq!(load.to_string(), "Could not find the server's address");
+        load.message = "ERR_NAME_NOT_RESOLVED (-105)".to_owned();
         assert_eq!(
             load.to_string(),
-            "Could not find the server's address: ERR_NAME_NOT_RESOLVED (code -105)"
+            "Could not find the server's address: ERR_NAME_NOT_RESOLVED (-105)"
         );
 
         let mut crash = PageCrashError {
             kind: PageCrashKind::Crashed,
-            code: None,
-            name: String::new(),
+            message: String::new(),
         };
         assert_eq!(crash.to_string(), "The page's process crashed");
-        crash.code = Some(9);
-        assert_eq!(crash.to_string(), "The page's process crashed (code 9)");
-        crash.name = "SIGKILL".to_owned();
+        crash.message = "SIGSEGV (code 11)".to_owned();
         assert_eq!(
             crash.to_string(),
-            "The page's process crashed: SIGKILL (code 9)"
+            "The page's process crashed: SIGSEGV (code 11)"
         );
     }
 }

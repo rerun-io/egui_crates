@@ -36,11 +36,11 @@ wrap_request_handler! {
                 TerminationStatus::PROCESS_OOM => PageCrashKind::OutOfMemory,
                 _ => PageCrashKind::Other,
             };
-            let error = PageCrashError {
-                kind,
-                code: Some(error_code),
-                name: error_string.map(ToString::to_string).unwrap_or_default(),
+            let message = match error_string.map(ToString::to_string) {
+                Some(name) if !name.is_empty() => format!("{name} (code {error_code})"),
+                _ => format!("code {error_code}"),
             };
+            let error = PageCrashError { kind, message };
             self.context.send(WebViewEvent::Crashed { error });
         }
     }
