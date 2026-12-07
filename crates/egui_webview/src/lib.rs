@@ -114,7 +114,7 @@ pub use chromium::{
 };
 pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse};
-pub use page_error::{PageCrashError, PageCrashKind, PageLoadError};
+pub use page_error::{PageCrashError, PageCrashKind, PageLoadError, PageLoadErrorKind};
 pub use runtime::Runtime;
 pub use style::PageStyle;
 pub use trust::PageTrust;

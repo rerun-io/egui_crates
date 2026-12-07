@@ -10,7 +10,7 @@ use objc2_foundation::{NSError, NSInteger, NSString, NSURL, ns_string};
 use objc2_web_kit::{WKNavigation, WKNavigationDelegate, WKWebView};
 
 use crate::wry_page::SendEvent;
-use crate::{PageCrashError, PageCrashKind, PageLoadError, WebViewEvent};
+use crate::{PageCrashError, PageCrashKind, PageLoadError, PageLoadErrorKind, WebViewEvent};
 
 /// `NSURLErrorCancelled`: a load stopped because another one replaced it.
 const NS_URL_ERROR_CANCELLED: NSInteger = -999;
@@ -162,12 +162,38 @@ impl NavigationDelegate {
         else {
             return;
         };
+        let kind = if *domain == *ns_string!("NSURLErrorDomain") {
+            load_error_kind(code)
+        } else {
+            PageLoadErrorKind::Other
+        };
         let error = PageLoadError {
+            kind,
             #[expect(clippy::cast_possible_truncation)] // The codes of `NSError` fit in `i32`.
             code: code as i32,
             name: format!("{domain}: {}", error.localizedDescription()),
         };
         (self.ivars().send_event)(WebViewEvent::LoadFailed { url, error });
+    }
+}
+
+/// What went wrong, from the code of an `NSError` in `NSURLErrorDomain`.
+///
+/// See `NSURLError.h` in Apple's Foundation.
+fn load_error_kind(code: NSInteger) -> PageLoadErrorKind {
+    match code {
+        // `NSURLErrorTimedOut`
+        -1001 => PageLoadErrorKind::TimedOut,
+        // `NSURLErrorCannotFindHost`, `NSURLErrorDNSLookupFailed`
+        -1003 | -1006 => PageLoadErrorKind::NameNotResolved,
+        // `NSURLErrorCannotConnectToHost`, `NSURLErrorNetworkConnectionLost`,
+        // `NSURLErrorSecureConnectionFailed`
+        -1004 | -1005 | -1200 => PageLoadErrorKind::ConnectionFailed,
+        // `NSURLErrorNotConnectedToInternet`, `NSURLErrorDataNotAllowed`
+        -1009 | -1020 => PageLoadErrorKind::Offline,
+        // `NSURLErrorServerCertificateHasBadDate` to `NSURLErrorServerCertificateNotYetValid`
+        -1204..=-1201 => PageLoadErrorKind::Certificate,
+        _ => PageLoadErrorKind::Other,
     }
 }
 

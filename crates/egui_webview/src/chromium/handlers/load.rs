@@ -10,7 +10,7 @@ use cef::{
 };
 
 use crate::chromium::context::Context;
-use crate::{JavaScript, PageLoadError, Url, WebViewEvent, reported_url};
+use crate::{JavaScript, PageLoadError, PageLoadErrorKind, Url, WebViewEvent, reported_url};
 
 wrap_load_handler! {
     pub struct EguiLoadHandler {
@@ -96,12 +96,34 @@ wrap_load_handler! {
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| format!("{:?}", error_code.as_ref()));
             let error = PageLoadError {
+                kind: load_error_kind(error_code),
                 code: error_code.get_raw(),
                 name,
             };
             self.context.lock_state().load_failed = true;
             self.context.send(WebViewEvent::LoadFailed { url, error });
         }
+    }
+}
+
+/// What went wrong, from one of Chromium's network error codes.
+///
+/// Chromium groups its codes in ranges, such as -100 to -199 for connection errors.
+/// See `include/base/internal/cef_net_error_list.h` in CEF.
+fn load_error_kind(code: cef::Errorcode) -> PageLoadErrorKind {
+    use cef::Errorcode;
+    match code {
+        Errorcode::INTERNET_DISCONNECTED => PageLoadErrorKind::Offline,
+        Errorcode::NAME_NOT_RESOLVED | Errorcode::NAME_RESOLUTION_FAILED => {
+            PageLoadErrorKind::NameNotResolved
+        }
+        Errorcode::CONNECTION_TIMED_OUT | Errorcode::TIMED_OUT => PageLoadErrorKind::TimedOut,
+        _ => match code.get_raw() {
+            -199..=-100 => PageLoadErrorKind::ConnectionFailed,
+            -299..=-200 => PageLoadErrorKind::Certificate,
+            -899..=-800 => PageLoadErrorKind::NameNotResolved, // DNS errors
+            _ => PageLoadErrorKind::Other,
+        },
     }
 }
 
