@@ -530,33 +530,35 @@ impl Table {
                     (sticky_size + scroll_content_size).min(ui.available_size()),
                 );
 
-                SplitScroll {
-                    scroll_enabled: Vec2b::new(true, true),
-                    fixed_size: sticky_size,
-                    scroll_outer_size: (ui.available_size() - sticky_size).at_least(Vec2::ZERO),
-                    scroll_content_size,
-                    stick_to_bottom: self.stick_to_bottom,
-                }
-                .show(
-                    ui,
-                    &mut TableSplitScrollDelegate {
-                        id,
-                        table_delegate,
-                        state: &mut state,
-                        table: &mut self,
-                        col_x,
-                        header_row_y,
-                        max_column_widths: vec![0.0; num_columns],
-                        visible_column_lines: Default::default(),
-                        do_full_sizing_pass,
-                        striped,
-                        viewport: Rect::from_min_size(ui.cursor().min, ui.available_size())
-                            .intersect(ui.clip_rect()),
-                        table_rect,
-                        has_prefetched: false,
-                        egui_ctx: ui.clone(),
-                    },
-                );
+                ui.push_id(id, |ui| {
+                    SplitScroll {
+                        scroll_enabled: Vec2b::new(true, true),
+                        fixed_size: sticky_size,
+                        scroll_outer_size: (ui.available_size() - sticky_size).at_least(Vec2::ZERO),
+                        scroll_content_size,
+                        stick_to_bottom: self.stick_to_bottom,
+                    }
+                    .show(
+                        ui,
+                        &mut TableSplitScrollDelegate {
+                            id,
+                            table_delegate,
+                            state: &mut state,
+                            table: &mut self,
+                            col_x,
+                            header_row_y,
+                            max_column_widths: vec![0.0; num_columns],
+                            visible_column_lines: Default::default(),
+                            do_full_sizing_pass,
+                            striped,
+                            viewport: Rect::from_min_size(ui.cursor().min, ui.available_size())
+                                .intersect(ui.clip_rect()),
+                            table_rect,
+                            has_prefetched: false,
+                            egui_ctx: ui.clone(),
+                        },
+                    );
+                });
             })
             .response;
 

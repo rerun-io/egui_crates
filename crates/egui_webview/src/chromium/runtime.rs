@@ -79,6 +79,45 @@ static OPEN_BROWSERS: LazyLock<OpenBrowsers> = LazyLock::new(OpenBrowsers::defau
 #[expect(clippy::disallowed_types)] // egui's `Mutex` has no `const` constructor for a `static`.
 static PAGES: std::sync::Mutex<Vec<Weak<Context>>> = std::sync::Mutex::new(Vec::new());
 
+/// The least severe messages that CEF (Chromium) writes to its log. See
+/// [`CefInitOptions::log_severity`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CefLogSeverity {
+    /// Everything, also verbose messages.
+    Verbose,
+
+    /// Informational messages, and the levels above.
+    Info,
+
+    /// Warnings and errors.
+    Warning,
+
+    /// Errors. Chromium also logs some that an app can do nothing about, such as a failed DNS
+    /// lookup of a server that a page asked for.
+    #[default]
+    Error,
+
+    /// Only messages about crashes.
+    Fatal,
+
+    /// Nothing.
+    Disable,
+}
+
+impl CefLogSeverity {
+    fn to_cef(self) -> sys::cef_log_severity_t {
+        use sys::cef_log_severity_t as Cef;
+        match self {
+            Self::Verbose => Cef::LOGSEVERITY_VERBOSE,
+            Self::Info => Cef::LOGSEVERITY_INFO,
+            Self::Warning => Cef::LOGSEVERITY_WARNING,
+            Self::Error => Cef::LOGSEVERITY_ERROR,
+            Self::Fatal => Cef::LOGSEVERITY_FATAL,
+            Self::Disable => Cef::LOGSEVERITY_DISABLE,
+        }
+    }
+}
+
 /// Options for CEF that apply to the whole process. Pass them to [`Runtime::with_cef_options`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CefInitOptions {
@@ -100,6 +139,14 @@ pub struct CefInitOptions {
     /// bundle with CEF's helper apps. Windows isn't supported. Where the sandbox can't work, CEF
     /// fails to start.
     pub sandbox: bool,
+
+    /// The least severe messages that CEF (Chromium) writes to stderr, from every one of its
+    /// processes.
+    ///
+    /// The default is [`CefLogSeverity::Error`]. Raise it to [`CefLogSeverity::Fatal`] to hide
+    /// the errors that the app can do nothing about, or lower it to find out why a page
+    /// misbehaves.
+    pub log_severity: CefLogSeverity,
 }
 
 /// What [`crate::run_cef_subprocess`] found this process to be.
@@ -365,7 +412,7 @@ fn start(options: &CefInitOptions) -> Result<Option<TempDir>, CefError> {
         // Signals belong to the app.
         disable_signal_handlers: 1,
         no_sandbox: i32::from(!options.sandbox),
-        log_severity: sys::cef_log_severity_t::LOGSEVERITY_WARNING.into(),
+        log_severity: options.log_severity.to_cef().into(),
         ..Default::default()
     };
     // In a sandboxed app bundle on macOS, CEF finds the helper apps by itself.

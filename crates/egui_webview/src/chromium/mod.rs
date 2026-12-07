@@ -42,7 +42,7 @@ use context::Context;
 use handlers::MenuItem;
 
 pub use error::CefError;
-pub use runtime::{CefInitOptions, CefProcess, init, run_subprocess, shutdown};
+pub use runtime::{CefInitOptions, CefLogSeverity, CefProcess, init, run_subprocess, shutdown};
 
 /// How CEF renders a page. Pass it to [`crate::WebViewInstance::new_cef_with_options`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -436,6 +436,9 @@ impl Context {
         let ctx = ui.ctx();
         let painter = ui.painter_at(rect);
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+        // The textures are sampled with `NEAREST`. Off by a fraction of a pixel, the page would
+        // lose some columns and rows of pixels and show others twice, which breaks up its text.
+        let origin = egui::emath::GuiRounding::round_to_pixels(rect.min, ctx.pixels_per_point());
 
         let mut state = self.lock_state();
         if let Some(texture) = state.view.upload(ctx, "egui_webview") {
@@ -452,7 +455,7 @@ impl Context {
             );
             painter.image(
                 texture.id(),
-                Rect::from_min_size(rect.min, size),
+                Rect::from_min_size(origin, size),
                 uv,
                 Color32::WHITE,
             );
@@ -462,7 +465,7 @@ impl Context {
         {
             painter.image(
                 texture.id(),
-                popup.rect.translate(rect.min.to_vec2()),
+                popup.rect.translate(origin.to_vec2()),
                 uv,
                 Color32::WHITE,
             );
@@ -471,6 +474,10 @@ impl Context {
 }
 
 impl Backend for CefBackend {
+    fn name(&self) -> &'static str {
+        "CEF (Chromium)"
+    }
+
     fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
         self.main_frame()?
             .load_url(Some(&source_url(source).as_str().into()));
@@ -661,15 +668,9 @@ fn context_menu_id(page: &egui::Response) -> egui::Id {
 
 /// The URL that loads `source`. CEF loads only URLs, so HTML becomes a base64 `data:` URL.
 fn source_url(source: &WebViewSource) -> String {
-    use base64::Engine as _;
-
     match source {
         WebViewSource::Url(url) => url.as_str().to_owned(),
-        WebViewSource::Html(html) => {
-            let mut url = String::from("data:text/html;charset=utf-8;base64,");
-            base64::engine::general_purpose::STANDARD.encode_string(html, &mut url);
-            url
-        }
+        WebViewSource::Html(html) => crate::backend::html_data_url(html),
     }
 }
 
