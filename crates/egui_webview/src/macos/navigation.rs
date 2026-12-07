@@ -106,7 +106,7 @@ define_class!(
             // `WebKit` doesn't say why the process ended.
             let error = PageCrashError {
                 kind: PageCrashKind::Other,
-                code: 0,
+                code: None,
                 name: String::new(),
             };
             (self.ivars().send_event)(WebViewEvent::Crashed { error });

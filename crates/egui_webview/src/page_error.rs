@@ -63,10 +63,11 @@ pub struct PageCrashError {
 
     /// The exit code of the process, or the signal or the exception that ended it.
     ///
-    /// `0` if the engine doesn't say, as `WebKit` on macOS doesn't.
-    pub code: i32,
+    /// `None` if the engine doesn't report one.
+    pub code: Option<i32>,
 
-    /// The engine's name for [`Self::code`], such as `SIGSEGV`. Empty if it has none.
+    /// The engine's description of how the process ended, such as `SIGSEGV`.
+    /// Empty if it has none.
     pub name: String,
 }
 
@@ -115,11 +116,13 @@ impl std::fmt::Display for PageCrashError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self { kind, code, name } = self;
         write!(f, "The page's process {}", kind.what_happened())?;
-        match (name.is_empty(), *code) {
-            (true, 0) => Ok(()),
-            (true, code) => write!(f, " (code {code})"),
-            (false, code) => write!(f, ": {name} (code {code})"),
+        if !name.is_empty() {
+            write!(f, ": {name}")?;
         }
+        if let Some(code) = code {
+            write!(f, " (code {code})")?;
+        }
+        Ok(())
     }
 }
 
@@ -139,26 +142,18 @@ mod tests {
             "Could not find the server's address: ERR_NAME_NOT_RESOLVED (code -105)"
         );
 
-        let unknown = PageCrashError {
-            kind: PageCrashKind::Other,
-            code: 0,
-            name: String::new(),
-        };
-        assert_eq!(unknown.to_string(), "The page's process ended");
-
         let mut crash = PageCrashError {
-            kind: PageCrashKind::OutOfMemory,
-            code: 9,
+            kind: PageCrashKind::Crashed,
+            code: None,
             name: String::new(),
         };
-        assert_eq!(
-            crash.to_string(),
-            "The page's process ran out of memory (code 9)"
-        );
+        assert_eq!(crash.to_string(), "The page's process crashed");
+        crash.code = Some(9);
+        assert_eq!(crash.to_string(), "The page's process crashed (code 9)");
         crash.name = "SIGKILL".to_owned();
         assert_eq!(
             crash.to_string(),
-            "The page's process ran out of memory: SIGKILL (code 9)"
+            "The page's process crashed: SIGKILL (code 9)"
         );
     }
 }
