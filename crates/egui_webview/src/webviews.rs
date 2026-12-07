@@ -871,8 +871,7 @@ mod tests {
             url: example_url(name),
             error: PageLoadError {
                 kind: PageLoadErrorKind::NameNotResolved,
-                code: -105,
-                name: "ERR_NAME_NOT_RESOLVED".to_owned(),
+                message: "ERR_NAME_NOT_RESOLVED (-105)".to_owned(),
             },
         }
     }
@@ -1291,8 +1290,7 @@ mod tests {
         events.borrow_mut().push(WebViewEvent::Crashed {
             error: PageCrashError {
                 kind: PageCrashKind::Crashed,
-                code: Some(11),
-                name: "SIGSEGV".to_owned(),
+                message: "SIGSEGV (code 11)".to_owned(),
             },
         });
         pass(vec![]);
