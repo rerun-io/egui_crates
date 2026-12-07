@@ -41,7 +41,8 @@ use self::focus_observer::FocusObserver;
 use self::navigation::NavigationDelegate;
 use crate::wry_page::{WryError, WryPage};
 use crate::{
-    Backend, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
+    Backend, CommandKind, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent,
+    WebViewSource,
 };
 
 /// The output last applied to the views.
@@ -231,12 +232,15 @@ impl Backend for WryBackend {
         "wry (WKWebView)"
     }
 
-    fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-        self.page.load(source)
+    fn load(&mut self, source: &WebViewSource) {
+        self.page.report(CommandKind::Load, self.page.load(source));
     }
 
-    fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-        self.page.evaluate_script(script)
+    fn evaluate_script(&mut self, script: &str) {
+        self.page.report(
+            CommandKind::EvaluateScript,
+            self.page.evaluate_script(script),
+        );
     }
 
     fn reload(&mut self) {
@@ -292,6 +296,11 @@ impl Backend for WryBackend {
                 self.document_start_script = Some(user_script);
             }
         }
+    }
+
+    fn apply_style(&mut self, script: &JavaScript) {
+        self.page
+            .report(CommandKind::Internal, self.page.evaluate_script(&script.0));
     }
 
     fn set_trust(&mut self, _trust: PageTrust) {

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use egui::{Context, EmbeddedViewOutput, FocusDirection, Id, Response, Theme, Ui, Vec2};
 
-use crate::{Error, JavaScript, PageTrust, WebViewEvent, WebViewSource};
+use crate::{JavaScript, PageTrust, WebViewEvent, WebViewSource};
 
 /// The half of a page that runs in egui's pass.
 ///
@@ -50,33 +50,38 @@ impl PageWidget for EmbeddedWidget {
 /// its [`PageWidget`] paints.
 ///
 /// All methods are called on the thread that runs egui, so a backend doesn't need to be `Send`.
+///
+/// The methods that ask the page to do something, such as [`Self::load`], return nothing. If
+/// one fails, the backend reports a [`WebViewEvent::CommandFailed`] from [`Self::take_events`].
 pub trait Backend: std::fmt::Debug {
     /// A short name of the engine that shows the page, such as `"CEF"`, for the app to show
     /// to the user.
     fn name(&self) -> &'static str;
 
-    /// Load a page.
+    /// Loads `source`.
     ///
-    /// # Errors
-    /// If the page can't start loading, such as for a URL the engine can't parse. Errors that
-    /// occur while the page loads are not reported.
-    fn load(&mut self, source: &WebViewSource) -> Result<(), Error>;
+    /// If the page can't start loading, such as for a URL that its trust doesn't allow, report a
+    /// [`WebViewEvent::CommandFailed`]. A load that fails later is a
+    /// [`WebViewEvent::LoadFailed`].
+    fn load(&mut self, source: &WebViewSource);
 
-    /// Execute this `script` in the page.
+    /// Runs `script` in the page.
     ///
-    /// # Errors
     /// If the script can't be delivered to the page, such as on the web for a cross-origin
-    /// page. Most engines run the script asynchronously, so exceptions it throws are not
-    /// reported.
-    fn evaluate_script(&mut self, script: &str) -> Result<(), Error>;
+    /// page, report a [`WebViewEvent::CommandFailed`]. Most engines run the script
+    /// asynchronously, so exceptions it throws are not reported.
+    fn evaluate_script(&mut self, script: &str);
 
     /// Reloads the current page. See [`crate::WebViewInstance::reload`].
     fn reload(&mut self);
 
     /// Navigates back in the webview's history. See [`crate::WebViewInstance::back`].
+    ///
+    /// If the page can't be told to navigate, such as on the web a cross-origin page, report a
+    /// [`WebViewEvent::CommandFailed`].
     fn back(&mut self);
 
-    /// Navigates forward in the webview's history. See [`crate::WebViewInstance::forward`].
+    /// Navigates forward in the webview's history. See [`Self::back`].
     fn forward(&mut self);
 
     /// Whether [`Self::back`] has a page to go to.
@@ -122,11 +127,22 @@ pub trait Backend: std::fmt::Debug {
     /// The script only needs to run in the main frame.
     fn set_document_start_script(&mut self, script: Option<&JavaScript>);
 
+    /// Runs `script` in the current document, to give it the webview's [`crate::PageStyle`].
+    ///
+    /// Report a failure as for [`Self::evaluate_script`]. Unlike there, skip a page that the
+    /// app can't run scripts in, such as a cross-origin page on the web: it keeps its own
+    /// style, as [`crate::PageStyle`] says, which is no failure. The webview calls this again
+    /// when the page reports [`WebViewEvent::Loading`] or [`WebViewEvent::Loaded`], so a
+    /// backend can skip a page that still loads too.
+    fn apply_style(&mut self, script: &JavaScript);
+
     /// Sets how much the app trusts the page. A backend that keeps every page apart from the
     /// app ignores it.
     ///
     /// A backend that uses the trust loads the current source again with the new trust, and
-    /// every later source with it too.
+    /// every later source with it too. If the new trust can't load the current source, the
+    /// document must not keep the old trust: show an empty page, and report a
+    /// [`WebViewEvent::CommandFailed`].
     fn set_trust(&mut self, trust: PageTrust);
 
     /// Gives the page the keyboard focus, because egui's focus moved to the webview.
