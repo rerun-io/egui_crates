@@ -235,7 +235,7 @@ impl Backend for WryBackend {
         self.page.load(source)
     }
 
-    fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
+    fn evaluate_script(&mut self, script: &JavaScript) -> Result<(), Error> {
         self.page.evaluate_script(script)
     }
 

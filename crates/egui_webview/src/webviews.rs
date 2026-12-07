@@ -8,8 +8,8 @@ use egui::{Context, EmbeddedViewOutput, Id, Sense, Ui, Vec2, ViewportId};
 use crate::instance::show_widget;
 use crate::mailbox::{Command, Mailbox};
 use crate::{
-    Error, PageStyle, PageTrust, PageWidget, Url, WebViewEvent, WebViewInstance, WebViewResponse,
-    WebViewSource, warn,
+    Error, JavaScript, PageStyle, PageTrust, PageWidget, Url, WebViewEvent, WebViewInstance,
+    WebViewResponse, WebViewSource, warn,
 };
 
 type Create = Box<dyn FnMut(&Context, Id, &WebViewSource) -> Result<WebViewInstance, Error>>;
@@ -234,7 +234,7 @@ impl WebViews {
                     }
                     Command::EvaluateScript(script) => warn(
                         format_args!("run a script in {id:?}"),
-                        instance.evaluate_script(&script),
+                        instance.evaluate_script(script),
                     ),
                     Command::Reload => instance.reload(),
                     Command::Back => instance.back(),
@@ -542,7 +542,7 @@ impl WebView<'_> {
     }
 
     /// Runs `script` in the page of `id`. See [`WebViewInstance::evaluate_script`].
-    pub fn evaluate_script(ctx: &Context, id: impl Into<Id>, script: impl Into<String>) {
+    pub fn evaluate_script(ctx: &Context, id: impl Into<Id>, script: impl Into<JavaScript>) {
         push_command(ctx, id.into(), Command::EvaluateScript(script.into()));
     }
 
@@ -600,7 +600,7 @@ mod tests {
     use egui::{FocusDirection, vec2};
 
     use super::*;
-    use crate::{Backend, EmbeddedWidget, JavaScript};
+    use crate::{Backend, EmbeddedWidget};
 
     type Log = Rc<RefCell<Vec<String>>>;
 
@@ -626,7 +626,7 @@ mod tests {
             Ok(())
         }
 
-        fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
+        fn evaluate_script(&mut self, JavaScript(script): &JavaScript) -> Result<(), Error> {
             self.log.borrow_mut().push(format!("script {script}"));
             Ok(())
         }

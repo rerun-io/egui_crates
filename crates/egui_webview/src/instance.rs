@@ -351,7 +351,7 @@ impl WebViewInstance {
     /// Runs `script` from [`crate::style::script`] in the current document.
     fn apply_style(&mut self, script: &JavaScript) {
         // On the web, the app can't run scripts in a cross-origin page.
-        if let Err(err) = self.backend.evaluate_script(&script.0) {
+        if let Err(err) = self.backend.evaluate_script(script) {
             log::debug!("egui_webview: can't style the page: {err}");
         }
     }
@@ -417,8 +417,8 @@ impl WebViewInstance {
     /// # Errors
     /// If the script can't be passed to the page, for example on the web for a cross-origin
     /// page. Most engines run the script asynchronously, so exceptions it throws aren't reported.
-    pub fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-        self.backend.evaluate_script(script)
+    pub fn evaluate_script(&mut self, script: impl Into<JavaScript>) -> Result<(), Error> {
+        self.backend.evaluate_script(&script.into())
     }
 
     /// Reloads the current page.

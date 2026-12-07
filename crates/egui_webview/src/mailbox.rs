@@ -12,7 +12,7 @@ use egui::mutex::Mutex;
 use egui::{Context, Id, IdMap, ViewportId};
 
 use crate::instance::FocusChange;
-use crate::{PageStyle, PageTrust, PageWidget, WebViewEvent, WebViewSource};
+use crate::{JavaScript, PageStyle, PageTrust, PageWidget, WebViewEvent, WebViewSource};
 
 /// How many passes of the root viewport may go by without [`crate::WebViews::update`], before
 /// the widgets tell the user that it is missing.
@@ -169,6 +169,6 @@ pub(crate) enum Command {
     Reload,
     Back,
     Forward,
-    EvaluateScript(String),
+    EvaluateScript(JavaScript),
     ChangeFocus(FocusChange),
 }

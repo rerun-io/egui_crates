@@ -152,7 +152,7 @@ pub struct IframeBackend {
     loaded: Rc<Cell<bool>>,
 
     /// Scripts from [`Backend::evaluate_script`] that wait for the `load` event.
-    pending_scripts: Rc<RefCell<Vec<String>>>,
+    pending_scripts: Rc<RefCell<Vec<JavaScript>>>,
 
     events: Rc<RefCell<Vec<WebViewEvent>>>,
 
@@ -227,7 +227,7 @@ impl IframeBackend {
         container.append_child(&after.element).map_err(js_error)?;
 
         let loaded = Rc::new(Cell::new(false));
-        let pending_scripts = Rc::new(RefCell::new(Vec::<String>::new()));
+        let pending_scripts = Rc::new(RefCell::new(Vec::<JavaScript>::new()));
         let events = Rc::new(RefCell::new(Vec::new()));
 
         let on_load = {
@@ -415,11 +415,11 @@ impl Backend for IframeBackend {
         Ok(())
     }
 
-    fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
+    fn evaluate_script(&mut self, script: &JavaScript) -> Result<(), Error> {
         if self.loaded.get() {
             run_script(&self.iframe, script)
         } else {
-            self.pending_scripts.borrow_mut().push(script.to_owned());
+            self.pending_scripts.borrow_mut().push(script.clone());
             Ok(())
         }
     }
@@ -433,14 +433,14 @@ impl Backend for IframeBackend {
     fn back(&mut self) {
         warn(
             "go back in the page's history",
-            self.evaluate_script("history.back()"),
+            self.evaluate_script(&JavaScript::from("history.back()")),
         );
     }
 
     fn forward(&mut self) {
         warn(
             "go forward in the page's history",
-            self.evaluate_script("history.forward()"),
+            self.evaluate_script(&JavaScript::from("history.forward()")),
         );
     }
 
@@ -609,7 +609,8 @@ fn css_pixels_per_point(ctx: &Context, canvas: &web_sys::DomRect) -> f32 {
 /// # Errors
 /// If the `<iframe>` has no page, the page is cross-origin, or the script throws in a
 /// same-origin page.
-fn run_script(iframe: &HtmlIFrameElement, script: &str) -> Result<(), Error> {
+fn run_script(iframe: &HtmlIFrameElement, script: &JavaScript) -> Result<(), Error> {
+    let JavaScript(script) = script;
     let page = iframe
         .content_window()
         .ok_or_else(|| Error::backend("The iframe has no page"))?;
@@ -617,8 +618,12 @@ fn run_script(iframe: &HtmlIFrameElement, script: &str) -> Result<(), Error> {
         // A `srcdoc` page has an opaque origin, so post the script to the prelude, which
         // evaluates it.
         let message = js_sys::Object::new();
-        js_sys::Reflect::set(&message, &"__egui_webview_eval".into(), &script.into())
-            .map_err(js_error)?;
+        js_sys::Reflect::set(
+            &message,
+            &"__egui_webview_eval".into(),
+            &script.as_str().into(),
+        )
+        .map_err(js_error)?;
         page.post_message(&message, "*").map_err(js_error)
     } else {
         // Reading `eval` from a cross-origin window throws a `SecurityError`.
@@ -626,7 +631,7 @@ fn run_script(iframe: &HtmlIFrameElement, script: &str) -> Result<(), Error> {
             .map_err(js_error)?
             .dyn_into()
             .map_err(js_error)?;
-        eval.call1(&page, &script.into())
+        eval.call1(&page, &script.as_str().into())
             .map(drop)
             .map_err(js_error)
     }

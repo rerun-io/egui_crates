@@ -484,9 +484,10 @@ impl Backend for CefBackend {
         Ok(())
     }
 
-    fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
+    fn evaluate_script(&mut self, script: &JavaScript) -> Result<(), Error> {
+        let JavaScript(script) = script;
         self.main_frame()?
-            .execute_java_script(Some(&script.into()), None, 0);
+            .execute_java_script(Some(&script.as_str().into()), None, 0);
         Ok(())
     }
 
