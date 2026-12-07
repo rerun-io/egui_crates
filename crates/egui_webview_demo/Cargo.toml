@@ -1,0 +1,37 @@
+[package]
+authors = ["rerun.io <opensource@rerun.io>"]
+edition.workspace = true
+include = ["../../LICENSE-APACHE", "../../LICENSE-MIT", "**/*.rs", "Cargo.toml"]
+license.workspace = true
+name = "egui_webview_demo"
+publish = false
+rust-version.workspace = true
+version = "0.1.0"
+
+[lints]
+workspace = true
+
+[features]
+## Build the CEF (Chromium) backend. The demo needs it to show pages on Linux and Windows. On
+## macOS, the demo only uses it when `EGUI_WEBVIEW_BACKEND=cef` is set.
+cef = ["egui_webview/cef"]
+
+[dependencies]
+egui_webview.workspace = true
+
+egui.workspace = true
+# The workspace turns eframe's default features off, so turn them back on here.
+# wgpu is a default feature. It renders natively, and on the web with `?renderer=wgpu`.
+eframe = { workspace = true, default-features = true, features = [
+    "glow", # The default renderer on the web.
+] }
+log.workspace = true
+
+# native:
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+env_logger.workspace = true
+
+# web:
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures.workspace = true
+web-sys.workspace = true

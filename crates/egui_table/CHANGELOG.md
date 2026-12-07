@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0 - 2026-12-02
+Full diff at https://github.com/rerun-io/egui_crates/compare/egui_table-v0.11.0..egui_table-v0.12.0
+
+* Update egui to 0.38 [#244](https://github.com/rerun-io/egui_crates/pull/244) by [@emilk](https://github.com/emilk)
+* Fit columns to their content once rows arrive [#202](https://github.com/rerun-io/egui_crates/pull/202) by [@emilk](https://github.com/emilk)
+* Highlight resize lines like panel resize lines [#229](https://github.com/rerun-io/egui_crates/pull/229) by [@emilk](https://github.com/emilk)
+* Use the colors of egui's `TableStyle` [#230](https://github.com/rerun-io/egui_crates/pull/230) by [@emilk](https://github.com/emilk)
+* Fix id clash when having two tables next to each other [#210](https://github.com/rerun-io/egui_crates/pull/210) by [@Official-Echo](https://github.com/Official-Echo)
+
+
 ## 0.11.0 - 2026-10-19
 
 * Pass the scroll offset to SplitScrollDelegate instead of inferring it [#64](https://github.com/rerun-io/egui_table/pull/64) by [@jccampagne](https://github.com/jccampagne)
