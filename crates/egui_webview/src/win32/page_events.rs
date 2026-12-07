@@ -1,4 +1,5 @@
-//! Reports how the loads of a page end, and when the process of the page fails.
+//! Reports how the loads of a page end, when the process of the page fails, and the new
+//! windows that the page asks for.
 //!
 //! wry reports every load that ends as finished, also one that failed.
 
@@ -29,9 +30,13 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_WEB_ERROR_STATUS_VALID_AUTHENTICATION_CREDENTIALS_REQUIRED,
     COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED, ICoreWebView2,
     ICoreWebView2NavigationCompletedEventArgs, ICoreWebView2NavigationCompletedEventArgs2,
-    ICoreWebView2ProcessFailedEventArgs, ICoreWebView2ProcessFailedEventArgs2,
+    ICoreWebView2NewWindowRequestedEventArgs, ICoreWebView2ProcessFailedEventArgs,
+    ICoreWebView2ProcessFailedEventArgs2,
 };
-use webview2_com::{NavigationCompletedEventHandler, ProcessFailedEventHandler, take_pwstr};
+use webview2_com::{
+    NavigationCompletedEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler,
+    take_pwstr,
+};
 use windows::core::{BOOL, Interface as _, PWSTR};
 
 use crate::wry_page::SendEvent;
@@ -128,8 +133,10 @@ const WEB_ERROR_STATUSES: &[(COREWEBVIEW2_WEB_ERROR_STATUS, &str, PageLoadErrorK
     ),
 ];
 
-/// Makes `webview` report [`WebViewEvent::Loaded`], [`WebViewEvent::LoadFailed`], and
-/// [`WebViewEvent::Crashed`] to `send_event`.
+/// Makes `webview` report [`WebViewEvent::Loaded`], [`WebViewEvent::LoadFailed`],
+/// [`WebViewEvent::Crashed`], and [`WebViewEvent::NewWindowRequested`] to `send_event`.
+///
+/// wry could report the new windows, but it doesn't tell whether a user action asked for them.
 ///
 /// # Errors
 /// If `WebView2` doesn't take the event handlers.
@@ -160,6 +167,20 @@ pub fn install(webview: &ICoreWebView2, send_event: &SendEvent) -> windows::core
                         && let Some(error) = crash_error(&args)?
                     {
                         send_event(WebViewEvent::Crashed { error });
+                    }
+                    Ok(())
+                }
+            })),
+            &raw mut token,
+        )?;
+        webview.add_NewWindowRequested(
+            &NewWindowRequestedEventHandler::create(Box::new({
+                let send_event = Rc::clone(send_event);
+                move |_, args| {
+                    if let Some(args) = args
+                        && let Some(event) = new_window_request(&args)?
+                    {
+                        send_event(event);
                     }
                     Ok(())
                 }
@@ -211,6 +232,32 @@ fn load_end(
         let error = load_error(status);
         Some(WebViewEvent::LoadFailed { url, error })
     })
+}
+
+/// Blocks the new window that the page asks for, and returns the event that reports it, if the
+/// app should hear of it.
+fn new_window_request(
+    args: &ICoreWebView2NewWindowRequestedEventArgs,
+) -> windows::core::Result<Option<WebViewEvent>> {
+    let mut uri = PWSTR::null();
+    let mut is_user_initiated = BOOL::default();
+    // SAFETY: Each argument is a valid out-pointer of the type that the call writes.
+    // `take_pwstr` frees the string that `Uri` allocates.
+    let uri = unsafe {
+        // wry blocks the window too, but don't depend on the order of the handlers.
+        args.SetHandled(true)?;
+        args.IsUserInitiated(&raw mut is_user_initiated)?;
+        args.Uri(&raw mut uri)?;
+        take_pwstr(uri)
+    };
+    // `window.open()` without a URL asks for an empty page.
+    let uri = if uri.is_empty() { "about:blank" } else { &uri };
+    Ok(
+        reported_url(uri).map(|url| WebViewEvent::NewWindowRequested {
+            url,
+            user_gesture: is_user_initiated.as_bool(),
+        }),
+    )
 }
 
 /// Why a load failed, from the status with which `WebView2` ended it.

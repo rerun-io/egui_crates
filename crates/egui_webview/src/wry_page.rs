@@ -91,14 +91,19 @@ impl WryPage {
                         wry::PageLoadEvent::Finished => send_event(WebViewEvent::Loaded { url }),
                     }
                 }
-            })
-            .with_new_window_req_handler({
+            });
+        // On Windows, wry doesn't tell whether a user action asked for the new window, so the
+        // backend reports the new windows itself. Without a handler, wry opens none there.
+        let builder = if cfg!(target_os = "windows") {
+            builder
+        } else {
+            builder.with_new_window_req_handler({
                 let send_event = Rc::clone(&send_event);
                 move |url, _features| {
                     // `window.open()` without a URL asks for an empty page.
                     let url = if url.is_empty() { "about:blank" } else { &url };
                     if let Some(url) = reported_url(url) {
-                        // The backend makes the engine block the requests that no user
+                        // The macOS backend makes `WebKit` block the requests that no user
                         // action asked for.
                         send_event(WebViewEvent::NewWindowRequested {
                             url,
@@ -107,7 +112,8 @@ impl WryPage {
                     }
                     wry::NewWindowResponse::Deny
                 }
-            });
+            })
+        };
         let webview = {
             profiling::scope!("build_as_child");
             ipc::prepare(builder, &on_message)
