@@ -104,7 +104,7 @@ trunk serve --example minimal_instance
 The embedded views (web, macOS, Windows) lie below egui's surface, and egui clears their rects to transparent so the pages show through.
 egui windows and popups above a page paint over it and receive the pointer input there.
 
-When a page asks for a new window (`window.open`, or a link with `target="_blank"`), the CEF and macOS backends open nothing and send `WebViewEvent::NewWindowRequested` instead. The app decides what to do with the URL, for example load it with `load_url` or open it in the system browser. On the web, the browser handles new windows itself.
+When a page asks for a new window (`window.open`, or a link with `target="_blank"`), the CEF, macOS, and Windows backends open nothing and send `WebViewEvent::NewWindowRequested` instead. The app decides what to do with the URL, for example load it with `load_url` or open it in the system browser. On the web, the browser handles new windows itself.
 
 Every backend gives the page egui's theme as its `prefers-color-scheme`, and updates it when the theme changes.
 So pages that follow the OS theme, such as ones built with Pico CSS or Tailwind's `dark:`, follow the app's theme instead.
