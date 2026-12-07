@@ -629,6 +629,7 @@ mod tests {
     use super::*;
     use crate::{
         Backend, EmbeddedWidget, JavaScript, PageCrashError, PageCrashKind, PageLoadError,
+        PageLoadErrorKind,
     };
 
     type Log = Rc<RefCell<Vec<String>>>;
@@ -866,6 +867,7 @@ mod tests {
         WebViewEvent::LoadFailed {
             url: example_url(name),
             error: PageLoadError {
+                kind: PageLoadErrorKind::NameNotResolved,
                 code: -105,
                 name: "ERR_NAME_NOT_RESOLVED".to_owned(),
             },
@@ -1261,7 +1263,7 @@ mod tests {
         events.borrow_mut().push(WebViewEvent::Crashed {
             error: PageCrashError {
                 kind: PageCrashKind::Crashed,
-                code: 11,
+                code: Some(11),
                 name: "SIGSEGV".to_owned(),
             },
         });
