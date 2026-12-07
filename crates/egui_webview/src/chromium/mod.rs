@@ -37,7 +37,9 @@ use egui::{
     Vec2, ViewportId, pos2,
 };
 
-use crate::{Backend, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource};
+use crate::{
+    Backend, CommandKind, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
+};
 use context::Context;
 use handlers::MenuItem;
 
@@ -261,6 +263,14 @@ impl CefBackend {
         self.main_frame()?
             .execute_java_script(Some(&script.into()), None, 0);
         Ok(())
+    }
+
+    /// Reports the error of a call to the page, if any, as a [`WebViewEvent::CommandFailed`].
+    fn report(&self, command: CommandKind, result: Result<(), Error>) {
+        if let Err(error) = result {
+            self.context
+                .send(WebViewEvent::CommandFailed { command, error });
+        }
     }
 }
 
@@ -486,16 +496,14 @@ impl Backend for CefBackend {
     }
 
     fn load(&mut self, source: &WebViewSource) {
-        match self.main_frame() {
-            Ok(frame) => frame.load_url(Some(&source_url(source).as_str().into())),
-            Err(error) => self.context.send(WebViewEvent::CommandFailed { error }),
-        }
+        let result = self
+            .main_frame()
+            .map(|frame| frame.load_url(Some(&source_url(source).as_str().into())));
+        self.report(CommandKind::Load, result);
     }
 
     fn evaluate_script(&mut self, script: &str) {
-        if let Err(error) = self.run_script(script) {
-            self.context.send(WebViewEvent::CommandFailed { error });
-        }
+        self.report(CommandKind::EvaluateScript, self.run_script(script));
     }
 
     fn reload(&mut self) {
@@ -527,7 +535,7 @@ impl Backend for CefBackend {
     }
 
     fn apply_style(&mut self, script: &JavaScript) {
-        self.evaluate_script(&script.0);
+        self.report(CommandKind::Internal, self.run_script(&script.0));
     }
 
     fn set_trust(&mut self, _trust: PageTrust) {

@@ -240,7 +240,9 @@ impl Browser {
                     format!("New window requested: {}", short_url(&url))
                 }
                 WebViewEvent::Message(message) => format!("Message: {message}"),
-                WebViewEvent::CommandFailed { error } => format!("Error: {error}"),
+                WebViewEvent::CommandFailed { command, error } => {
+                    format!("{command:?} failed: {error}")
+                }
                 other => format!("{other:?}"),
             };
             log.push(format!("{}: {line}", self.name));

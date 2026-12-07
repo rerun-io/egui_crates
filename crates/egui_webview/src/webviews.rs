@@ -253,10 +253,12 @@ impl WebViews {
             instance.place(ctx, views);
         } else if let Err(err) = &page.instance {
             // There is no page to run the commands, and for the same reason.
-            let asked = commands
-                .iter()
-                .filter(|command| !matches!(command, Command::ChangeFocus(_)));
-            events.extend(asked.map(|_| WebViewEvent::CommandFailed { error: err.clone() }));
+            events.extend(commands.iter().filter_map(Command::kind).map(|command| {
+                WebViewEvent::CommandFailed {
+                    command,
+                    error: err.clone(),
+                }
+            }));
         }
 
         let no_page = PageStatus::default();
@@ -628,8 +630,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        Backend, EmbeddedWidget, JavaScript, PageCrashError, PageCrashKind, PageLoadError,
-        PageLoadErrorKind,
+        Backend, CommandKind, EmbeddedWidget, JavaScript, PageCrashError, PageCrashKind,
+        PageLoadError, PageLoadErrorKind,
     };
 
     type Log = Rc<RefCell<Vec<String>>>;
@@ -649,10 +651,11 @@ mod tests {
 
     impl FakeBackend {
         /// Writes down `what` the page was told to do, and reports a failure if it refuses.
-        fn told(&self, what: String) {
+        fn told(&self, command: CommandKind, what: String) {
             self.log.borrow_mut().push(what);
             if self.refuse.get() {
                 self.events.borrow_mut().push(WebViewEvent::CommandFailed {
+                    command,
                     error: Error::Unsupported,
                 });
             }
@@ -665,23 +668,23 @@ mod tests {
         }
 
         fn load(&mut self, source: &WebViewSource) {
-            self.told(format!("load {}", describe(source)));
+            self.told(CommandKind::Load, format!("load {}", describe(source)));
         }
 
         fn evaluate_script(&mut self, script: &str) {
-            self.told(format!("script {script}"));
+            self.told(CommandKind::EvaluateScript, format!("script {script}"));
         }
 
         fn reload(&mut self) {
-            self.told("reload".to_owned());
+            self.told(CommandKind::Reload, "reload".to_owned());
         }
 
         fn back(&mut self) {
-            self.told("back".to_owned());
+            self.told(CommandKind::Back, "back".to_owned());
         }
 
         fn forward(&mut self) {
-            self.told("forward".to_owned());
+            self.told(CommandKind::Forward, "forward".to_owned());
         }
 
         fn can_go_back(&self) -> bool {
@@ -718,7 +721,7 @@ mod tests {
         fn apply_style(&mut self, _script: &JavaScript) {}
 
         fn set_trust(&mut self, trust: PageTrust) {
-            self.told(format!("trust {trust:?}"));
+            self.told(CommandKind::SetTrust, format!("trust {trust:?}"));
         }
 
         fn has_focus(&self) -> bool {
@@ -1014,15 +1017,28 @@ mod tests {
         });
         harness.frame(vec![], |ui| {
             WebView::reload(ui.ctx(), id());
+            WebView::back(ui.ctx(), id());
             show(ui, "a");
         });
         harness.log();
 
-        // The page created for the next source doesn't get the failed page's commands.
+        // Each command fails on its own. The page created for the next source doesn't get them.
         harness.fail.set(false);
         let mut events = Vec::new();
         harness.frame(vec![], |ui| events = show(ui, "b").events);
-        assert!(matches!(&events[..], [WebViewEvent::CommandFailed { .. }]));
+        assert!(matches!(
+            &events[..],
+            [
+                WebViewEvent::CommandFailed {
+                    command: CommandKind::Reload,
+                    ..
+                },
+                WebViewEvent::CommandFailed {
+                    command: CommandKind::Back,
+                    ..
+                },
+            ]
+        ));
         assert_eq!(harness.log(), ["create https://b.example/", "hide"]);
     }
 
@@ -1057,7 +1073,13 @@ mod tests {
         });
         let mut events = Vec::new();
         harness.frame(vec![], |ui| events = show(ui, "b").events);
-        assert!(matches!(&events[..], [WebViewEvent::CommandFailed { .. }]));
+        assert!(matches!(
+            &events[..],
+            [WebViewEvent::CommandFailed {
+                command: CommandKind::Load,
+                ..
+            }]
+        ));
         // The page stays, and isn't told the same source again.
         assert_eq!(harness.log(), ["load https://b.example/", "place", "place"]);
     }
@@ -1076,7 +1098,13 @@ mod tests {
         });
         let mut events = Vec::new();
         harness.frame(vec![], |ui| events = show(ui, "a").events);
-        assert!(matches!(&events[..], [WebViewEvent::CommandFailed { .. }]));
+        assert!(matches!(
+            &events[..],
+            [WebViewEvent::CommandFailed {
+                command: CommandKind::Reload,
+                ..
+            }]
+        ));
     }
 
     #[test]
@@ -1277,7 +1305,10 @@ mod tests {
         pass(vec![key(egui::Key::Enter)]);
         assert!(matches!(
             &pass(vec![])[..],
-            [WebViewEvent::CommandFailed { .. }]
+            [WebViewEvent::CommandFailed {
+                command: CommandKind::Reload,
+                ..
+            }]
         ));
     }
 

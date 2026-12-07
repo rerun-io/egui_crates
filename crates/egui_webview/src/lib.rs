@@ -256,9 +256,41 @@ pub enum WebViewEvent {
     /// button of the error page. A load that the engine starts, but that fails later, is a
     /// [`Self::LoadFailed`] instead.
     CommandFailed {
+        /// What the page was asked to do.
+        command: CommandKind,
+
         /// Why it failed.
         error: Error,
     },
+}
+
+/// What the page was asked to do. See [`WebViewEvent::CommandFailed`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CommandKind {
+    /// [`WebViewInstance::back`], or [`WebView::back`].
+    Back,
+
+    /// [`WebViewInstance::evaluate_script`], or [`WebView::evaluate_script`].
+    EvaluateScript,
+
+    /// [`WebViewInstance::forward`], or [`WebView::forward`].
+    Forward,
+
+    /// [`WebViewInstance::load`], [`WebView::load`], a new source of a [`WebView`], or the
+    /// "Try again" button of the error page.
+    Load,
+
+    /// [`WebViewInstance::reload`], [`WebView::reload`], or the "Reload" button of the error
+    /// page.
+    Reload,
+
+    /// [`WebViewInstance::set_trust`], or a new trust of a [`WebView`].
+    SetTrust,
+
+    /// Work that the webview does by itself, such as placing the page, moving the focus, or
+    /// giving the page egui's style, theme, or zoom.
+    Internal,
 }
 
 /// Parses a URL that a backend's engine reported for a [`WebViewEvent`].
