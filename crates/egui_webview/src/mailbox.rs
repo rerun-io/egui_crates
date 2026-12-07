@@ -12,7 +12,15 @@ use egui::mutex::Mutex;
 use egui::{Context, Id, IdMap, ViewportId};
 
 use crate::instance::FocusChange;
-use crate::{PageWidget, WebViewEvent, WebViewSource};
+use crate::{
+    CommandKind, Error, PageStatus, PageStyle, PageTrust, PageWidget, WebViewEvent, WebViewSource,
+};
+
+/// How many passes of the root viewport may go by without [`crate::WebViews::update`], before
+/// the widgets tell the user that it is missing.
+///
+/// A frame can have several passes, and `update` only runs once per frame.
+const MAX_PASSES_WITHOUT_UPDATE: u64 = 10;
 
 /// The mailbox itself. The widget and the registry each hold a clone.
 #[derive(Clone)]
@@ -25,13 +33,26 @@ pub(crate) struct Inner {
 
     /// The state of each webview, by its id.
     pub webviews: IdMap<WebViewState>,
+
+    /// The number of the root viewport's next pass, when [`crate::WebViews::update`] last ran,
+    /// or when the registry was created.
+    pub updated_pass: u64,
+}
+
+impl Inner {
+    /// Whether [`crate::WebViews::update`] hasn't run for so long that the app most likely
+    /// doesn't call it. `pass` is the number of the root viewport's current pass.
+    pub fn is_update_overdue(&self, pass: u64) -> bool {
+        self.updated_pass + MAX_PASSES_WITHOUT_UPDATE < pass
+    }
 }
 
 impl Mailbox {
-    pub fn new(fallback: Option<Arc<dyn PageWidget>>) -> Self {
+    pub fn new(ctx: &Context, fallback: Option<Arc<dyn PageWidget>>) -> Self {
         Self(Arc::new(Mutex::new(Inner {
             fallback,
             webviews: IdMap::default(),
+            updated_pass: ctx.cumulative_pass_nr_for(ViewportId::ROOT),
         })))
     }
 
@@ -67,6 +88,12 @@ impl Mailbox {
 pub(crate) struct WebViewState {
     pub source: Option<Arc<WebViewSource>>,
 
+    /// The style that [`crate::WebView::show`] last asked for.
+    pub style: Arc<PageStyle>,
+
+    /// The trust that [`crate::WebView::show`] last asked for.
+    pub trust: PageTrust,
+
     pub alive_pass: Option<u64>,
 
     /// The pass that last showed the widget. Unlike [`Self::alive_pass`], `keep_alive` doesn't
@@ -75,6 +102,9 @@ pub(crate) struct WebViewState {
 
     pub page_command_queue: Vec<Command>,
     pub events: Vec<WebViewEvent>,
+
+    /// What the page is doing, as of its latest events.
+    pub status: PageStatus,
 
     pub ui: UiState,
 }
@@ -86,7 +116,8 @@ pub struct UiState {
     pub pending_focus_change: Option<FocusChange>,
 }
 
-type WidgetResult = Result<Arc<dyn PageWidget>, String>;
+/// The widget of a page, or why there is no page.
+type WidgetResult = Result<Arc<dyn PageWidget>, Error>;
 
 impl WebViewState {
     pub fn mark_shown(&mut self, pass: u64) {
@@ -146,4 +177,18 @@ pub(crate) enum Command {
     Forward,
     EvaluateScript(String),
     ChangeFocus(FocusChange),
+}
+
+impl Command {
+    /// What the command asks the page to do. `None` for a change of focus, which can't fail.
+    pub fn kind(&self) -> Option<CommandKind> {
+        match self {
+            Self::Load(_) => Some(CommandKind::Load),
+            Self::Reload => Some(CommandKind::Reload),
+            Self::Back => Some(CommandKind::Back),
+            Self::Forward => Some(CommandKind::Forward),
+            Self::EvaluateScript(_) => Some(CommandKind::EvaluateScript),
+            Self::ChangeFocus(_) => None,
+        }
+    }
 }

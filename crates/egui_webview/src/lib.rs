@@ -1,14 +1,60 @@
 //! Web pages as [egui](https://www.egui.rs/) widgets.
 //!
+//! ## Example
+//! Create the page once, show it in `ui`, and place it in `output_hook`:
+//!
+//! ```no_run
+//! use egui_webview::{WebViewInstance, WebViewSource};
+//!
+//! struct MyApp {
+//!     webview: WebViewInstance,
+//! }
+//!
+//! impl eframe::App for MyApp {
+//!     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+//!         egui::CentralPanel::default().show(ui, |ui| {
+//!             self.webview.ui(ui, ui.available_size());
+//!         });
+//!     }
+//!
+//!     fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
+//!         self.webview.place(ctx, &output.platform_output.embedded_views);
+//!     }
+//! }
+//!
+//! fn main() -> eframe::Result {
+//!     let _runtime = egui_webview::Runtime::new(); // Must come first, see `Runtime`.
+//!
+//!     eframe::run_native(
+//!         "My app",
+//!         eframe::NativeOptions::default(),
+//!         Box::new(|cc| {
+//!             let source = WebViewSource::Url("https://www.egui.rs".parse()?);
+//!             let webview = WebViewInstance::new(
+//!                 &cc.egui_ctx,
+//!                 egui::Id::unique("page"),
+//!                 &source,
+//!                 cc.embedded_views(),
+//!             )?;
+//!             Ok(Box::new(MyApp { webview }))
+//!         }),
+//!     )
+//! }
+//! ```
+//!
+//! ## How it works
+//!
 //! The app creates a [`WebViewInstance`] once, keeps it, calls [`WebViewInstance::ui`] in every
 //! pass in which the page should be shown, and [`WebViewInstance::place`] from
 //! [`eframe::App::output_hook`].
 //!
 //! A [`WebViewInstance`] shows its page through a [`Backend`], in one of two ways:
 //!
-//! - Off-screen rendering (CEF, with the `cef` feature): the page renders into a texture that egui
-//!   paints like any other image, and the widget forwards egui's input to the page.
-//! - An embedded view (an `<iframe>` on the web): the page lies below egui's surface. Its rect is an [`egui::EmbeddedView`], which clears the rect to
+//! - Off-screen rendering (CEF, with the `cef` feature): the page renders into a texture that
+//!   egui paints like any other image, and the widget forwards egui's input to the page.
+//! - An embedded view (`WKWebView` on macOS with the `system-webview` feature, an `<iframe>` on
+//!   the web): the page lies below egui's
+//!   surface. Its rect is an [`egui::EmbeddedView`], which clears the rect to
 //!   transparent so the page shows through. After every pass of the root viewport,
 //!   [`WebViewInstance::place`] moves the page to where egui put that rect, which egui reports
 //!   as an [`egui::EmbeddedViewOutput`]. egui layers above the page (windows, popups, …) paint
@@ -21,80 +67,87 @@
 //! [`WebView`]. It shows a page with one call, and the pages live in a [`WebViews`] that the app
 //! owns.
 //!
-//! Call [`init`] first in `main`, and keep the [`ShutdownGuard`] it returns until
-//! `eframe::run_native` has returned.
+//! With the CEF and macOS backends, a page that asks for a new window opens nothing, and the
+//! app gets a [`WebViewEvent::NewWindowRequested`] instead.
+//!
+//! Create a [`Runtime`] first in `main`, and keep it until `eframe::run_native` has returned.
 //!
 //! ## CEF
 //!
 //! - Process-wide options, such as a persistent profile directory, go in `CefInitOptions`, passed
-//!   to `cef_init_with`. By default, nothing persists.
+//!   to `Runtime::with_cef_options`. By default, nothing persists.
 //! - CEF's helper processes run without Chromium's sandbox, unless `CefInitOptions::sandbox` is
 //!   `true`, which needs the `cef-sandbox` feature. Without the sandbox, only show pages you
 //!   trust.
-//! - A page that asks for a new window sends [`WebViewEvent::NewWindowRequested`] and opens
-//!   nothing.
-//! - While a CEF webview exists, egui repaints at least every 100 ms, because CEF's message loop
-//!   runs in egui's passes.
+//! - On Linux and Windows, CEF runs its message loop on a thread of its own. On macOS it runs in
+//!   egui's passes, so egui repaints at least every 100 ms there while a CEF webview exists.
+//!
+//! ## Feature flags
+#![doc = document_features::document_features!()]
+
+use std::sync::Arc;
 
 mod backend;
-#[cfg(all(feature = "cef", not(target_arch = "wasm32")))]
+#[cfg(cef_backend)]
 mod chromium;
+mod code;
+mod error_page;
 mod instance;
+#[cfg(wry_backend)]
+mod macos;
 mod mailbox;
+mod page_error;
+mod page_status;
+mod runtime;
+mod style;
+mod trust;
 #[cfg(target_arch = "wasm32")]
 mod web;
+mod web_error;
 mod webviews;
+#[cfg(wry_backend)]
+mod wry_page;
 
 pub use backend::{Backend, EmbeddedWidget, PageWidget};
-#[cfg(all(feature = "cef", not(target_arch = "wasm32")))]
+#[cfg(cef_backend)]
 pub use chromium::{
-    CefInitOptions, CefOptions, CefProcess, init as cef_init, init_with as cef_init_with,
+    CefError, CefInitOptions, CefLogSeverity, CefOptions, CefProcess,
     run_subprocess as run_cef_subprocess,
 };
+pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse};
+pub use page_error::{PageCrashError, PageCrashKind, PageLoadError, PageLoadErrorKind};
+pub use page_status::PageStatus;
+pub use runtime::Runtime;
+pub use style::PageStyle;
+pub use trust::PageTrust;
+pub use web_error::WebError;
 pub use webviews::{WebView, WebViews};
+#[cfg(wry_backend)]
+pub use wry_page::WryError;
 
 pub use url::{self, Url};
 
-/// Initializes `egui_webview`. Call this first in `main`, whatever the platform and whichever
-/// features are enabled, and keep the guard until `eframe::run_native` has returned:
+/// Whether this build has a backend that can show pages.
 ///
-/// ```no_run
-/// let _guard = egui_webview::init();
-/// // … run the app
-/// ```
-///
-/// Currently, it only does something natively with the `cef` feature, where it calls
-/// `egui_webview::cef_init`: CEF starts its helper processes (renderer, GPU, …) from the app's
-/// own executable, and in such a process this function runs the helper and then exits the
-/// process instead of returning. Without the `cef` feature, and on the web, it does nothing.
-pub fn init() -> ShutdownGuard {
-    cfg_select! {
-        all(feature = "cef", not(target_arch = "wasm32")) => { cef_init() }
-        _ => { ShutdownGuard { _runtime: None } }
+/// That is the `<iframe>` backend on the web, the `WKWebView` backend on macOS with the
+/// `system-webview` feature, and CEF on Linux, macOS, and Windows with the `cef` feature.
+/// Without a backend, [`WebViewInstance::new`] returns an error.
+pub const fn is_supported() -> bool {
+    cfg!(any(cef_backend, platform_backend))
+}
+
+/// How to add the backend that [`Error::Unsupported`] lacks, if a feature of this crate can.
+const MISSING_BACKEND_HINT: &str = cfg_select! {
+    feature = "cef" => { "" }
+    all(target_os = "macos", not(feature = "system-webview")) => {
+        ". Enable its `system-webview` or `cef` feature"
     }
-}
-
-/// Keeps the webview runtime alive on the thread that initialized it.
-///
-/// Keep the guard until `eframe::run_native` returns. Repeated calls to [`init`] on that
-/// thread share the runtime. Each CEF webview also holds it until dropped. After the last
-/// owner is dropped, CEF shuts down once its browsers finish closing.
-#[must_use = "keep the guard while using webviews"]
-#[derive(Debug)]
-pub struct ShutdownGuard {
-    _runtime: Option<std::rc::Rc<Shutdown>>,
-}
-
-#[derive(Debug)]
-struct Shutdown;
-
-impl Drop for Shutdown {
-    fn drop(&mut self) {
-        #[cfg(all(feature = "cef", not(target_arch = "wasm32")))]
-        chromium::shutdown();
+    any(target_os = "linux", target_os = "macos", target_os = "windows") => {
+        ". Enable its `cef` feature"
     }
-}
+    _ => { "" }
+};
 
 /// What should the webview load?
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,13 +176,13 @@ impl From<Url> for WebViewSource {
 }
 
 /// Events returned by the webview.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum WebViewEvent {
     /// A page started loading.
     Loading {
         /// The URL of the page. For a page given as [`WebViewSource::Html`], this is
-        /// `about:srcdoc`, `about:blank` or a `data:` URL, depending on the backend.
+        /// `about:srcdoc` on the web, and a `data:` URL elsewhere.
         url: Url,
     },
 
@@ -139,18 +192,53 @@ pub enum WebViewEvent {
         url: Url,
     },
 
+    /// A page failed to load, for example because its server can't be reached.
+    ///
+    /// No [`Self::Loaded`] follows. A page that the server answers with an HTTP error status,
+    /// such as 404, still counts as loaded.
+    ///
+    /// The webview shows an error page in the page's place, with a button that loads the URL
+    /// again. See [`WebViewInstance::set_error_page_on_failure`].
+    ///
+    /// Only the CEF and macOS backends send this. On the web, the browser doesn't tell the app
+    /// whether an `<iframe>` loaded its page, so a failed load is reported as [`Self::Loaded`].
+    /// That includes a page that refuses to be shown in an `<iframe>`.
+    LoadFailed {
+        /// The URL that failed to load.
+        url: Url,
+
+        /// Why it failed.
+        error: PageLoadError,
+    },
+
+    /// The process that runs the page ended, for example because it crashed or ran out of
+    /// memory.
+    ///
+    /// The page is gone until something loads a page again, such as
+    /// [`WebViewInstance::reload`]. The webview shows an error page in the page's place, with
+    /// a button that reloads it. See [`WebViewInstance::set_error_page_on_failure`].
+    ///
+    /// Only the CEF and macOS backends send this.
+    Crashed {
+        /// Why the process ended.
+        error: PageCrashError,
+    },
+
     /// The page asked for a new window, with `window.open` or a link with `target="_blank"`.
     ///
     /// The webview opens no window and doesn't navigate. The app decides what to do, for example
     /// load the URL with [`WebViewInstance::load_url`] or open it in the system browser.
     ///
-    /// Only the CEF backend sends this. On the web, the browser handles new windows itself.
+    /// Only the CEF and macOS backends send this. On the web, the browser handles new windows
+    /// itself.
     NewWindowRequested {
         /// The URL that the page wants to open.
         url: Url,
 
         /// Whether the page asked in response to a user action, such as a click. A page that
         /// asks without one is often showing an unwanted popup.
+        ///
+        /// Always `true` on macOS, where `WebKit` blocks the requests without a user action.
         user_gesture: bool,
     },
 
@@ -159,19 +247,56 @@ pub enum WebViewEvent {
     /// On the web, a page loaded from a URL has no `window.ipc`. It sends messages with
     /// `window.parent.postMessage(text, "*")` instead, and only string messages are reported.
     Message(String),
+
+    /// Something that the page was asked to do failed, such as [`WebViewInstance::back`] on the
+    /// web for a cross-origin page.
+    ///
+    /// The calls that ask the page to do something report their failures here, and return
+    /// nothing: the methods of [`WebViewInstance`] and the commands of [`WebView`]. So does the
+    /// button of the error page. A load that the engine starts, but that fails later, is a
+    /// [`Self::LoadFailed`] instead.
+    CommandFailed {
+        /// What the page was asked to do.
+        command: CommandKind,
+
+        /// Why it failed.
+        error: Error,
+    },
 }
 
-/// Logs a warning for a failed call whose error isn't returned to the caller.
-pub(crate) fn warn<E: std::fmt::Display>(result: Result<(), E>) {
-    if let Err(err) = result {
-        log::warn!("egui_webview: {err}");
-    }
+/// What the page was asked to do. See [`WebViewEvent::CommandFailed`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CommandKind {
+    /// [`WebViewInstance::back`], or [`WebView::back`].
+    Back,
+
+    /// [`WebViewInstance::evaluate_script`], or [`WebView::evaluate_script`].
+    EvaluateScript,
+
+    /// [`WebViewInstance::forward`], or [`WebView::forward`].
+    Forward,
+
+    /// [`WebViewInstance::load`], [`WebView::load`], a new source of a [`WebView`], or the
+    /// "Try again" button of the error page.
+    Load,
+
+    /// [`WebViewInstance::reload`], [`WebView::reload`], or the "Reload" button of the error
+    /// page.
+    Reload,
+
+    /// [`WebViewInstance::set_trust`], or a new trust of a [`WebView`].
+    SetTrust,
+
+    /// Work that the webview does by itself, such as placing the page, moving the focus, or
+    /// giving the page egui's style, theme, or zoom.
+    Internal,
 }
 
 /// Parses a URL that a backend's engine reported for a [`WebViewEvent`].
 ///
 /// Engines report valid URLs, so this only logs a warning for one that doesn't parse.
-#[cfg(any(target_arch = "wasm32", feature = "cef"))]
+#[cfg(any(cef_backend, platform_backend))]
 pub(crate) fn reported_url(url: &str) -> Option<Url> {
     Url::parse(url)
         .inspect_err(|err| {
@@ -181,38 +306,50 @@ pub(crate) fn reported_url(url: &str) -> Option<Url> {
 }
 
 /// An error from creating or using a [`WebViewInstance`].
-#[derive(Debug)]
+///
+/// It is cheap to clone.
+#[derive(Clone, Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// No backend supports this platform, or the window handle of [`eframe::EmbeddedViews`] is
-    /// not one the platform's backend can use.
+    /// No [`Runtime`] is running on this thread. Never happens on the web.
+    #[error(
+        "No running egui_webview::Runtime. Create one with `egui_webview::Runtime::new()` first \
+         in `main`, and keep it until `eframe::run_native` returns"
+    )]
+    NoRuntime,
+
+    /// This build lacks the backend that the page needs.
+    ///
+    /// On Linux and Windows, the backend is CEF, which needs the `cef` feature. See
+    /// [`is_supported`]. On macOS, this happens when the build has neither the `system-webview`
+    /// nor the `cef` feature, or when the `EGUI_WEBVIEW_BACKEND` environment variable asks for
+    /// CEF in a build without the `cef` feature.
+    #[error(
+        "This build of `egui_webview` lacks the backend that the page needs{MISSING_BACKEND_HINT}"
+    )]
     Unsupported,
 
-    /// The backend reported an error.
-    Backend(Box<dyn std::error::Error + Send + Sync>),
+    /// The window of [`eframe::EmbeddedViews`] is not one that the backend can show a page in.
+    #[error("egui_webview can't show a page in this window: {0}")]
+    UnsupportedWindow(&'static str),
+
+    /// The backend reported an error. For the CEF backend, it is a `CefError`, for the
+    /// `WKWebView` backend on macOS a `WryError`, and on the web a [`WebError`].
+    #[error(transparent)]
+    Backend(Arc<dyn std::error::Error + Send + Sync>),
+
+    /// On the web, only a page with [`PageTrust::Full`] can be loaded from a URL that is
+    /// neither `http` nor `https`.
+    #[error("Only http and https URLs can be loaded: {url}")]
+    UnsupportedScheme {
+        /// The URL that wasn't loaded.
+        url: Url,
+    },
 }
 
 impl Error {
     /// Wraps `err` in [`Self::Backend`].
-    pub fn backend(err: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
-        Self::Backend(err.into())
-    }
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unsupported => write!(f, "No webview backend is available on this platform"),
-            Self::Backend(err) => write!(f, "Webview failed: {err}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Unsupported => None,
-            Self::Backend(err) => Some(err.as_ref()),
-        }
+    pub fn backend(err: impl std::error::Error + Send + Sync + 'static) -> Self {
+        Self::Backend(Arc::new(err))
     }
 }

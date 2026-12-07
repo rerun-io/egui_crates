@@ -14,7 +14,7 @@ name = "egui_tiles"
 readme = "README.md"
 repository = "https://github.com/rerun-io/egui_crates"
 rust-version.workspace = true
-version = "0.18.0"
+version = "0.19.0"
 
 [package.metadata.docs.rs]
 all-features = true
@@ -41,11 +41,9 @@ serde = { workspace = true, optional = true }
 
 [dev-dependencies]
 # For the example:
-eframe = { workspace = true, features = [
-  "default_fonts", # Embed the default egui fonts.
-  "glow",          # Use the glow rendering backend. Alternative: "wgpu".
-  "persistence",   # Enable restoring app state when restarting the app.
-  "wayland",       # Required for Linux and CI.
+# The workspace turns eframe's default features off, so turn them back on here.
+eframe = { workspace = true, default-features = true, features = [
+  "persistence", # Enable restoring app state when restarting the app.
 ] }
 env_logger.workspace = true
 

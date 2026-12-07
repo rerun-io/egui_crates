@@ -19,7 +19,7 @@ wrap_render_handler! {
     impl RenderHandler {
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut cef::Rect>) {
             if let Some(rect) = rect {
-                let mut state = self.context.state.lock();
+                let mut state = self.context.lock_state();
                 let (size, scale) = state.size;
                 state.asked_pixels = Some(size.max(egui::Vec2::splat(1.0)) * scale);
                 drop(state);
@@ -42,14 +42,14 @@ wrap_render_handler! {
                 return 0;
             };
             // CEF renders this many physical pixels per view point.
-            screen_info.device_scale_factor = self.context.state.lock().size.1;
+            screen_info.device_scale_factor = self.context.lock_state().size.1;
             1
         }
 
         fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
             if show == 0 {
                 {
-                    let mut state = self.context.state.lock();
+                    let mut state = self.context.lock_state();
                     state.popup_placement = None;
                     state.popup = Layer::default();
                 }
@@ -62,11 +62,13 @@ wrap_render_handler! {
                 return;
             };
             // Move the popup inside the view, like cefclient does.
-            let mut state = self.context.state.lock();
+            let mut state = self.context.lock_state();
             let (size, _) = state.size;
             let popup_size = egui::vec2(rect.width as f32, rect.height as f32);
             let requested = Rect::from_min_size(pos2(rect.x as f32, rect.y as f32), popup_size);
             state.popup_placement = Some(PopupPlacement::new(size, requested));
+            drop(state);
+            self.context.request_repaint();
         }
 
         fn on_paint(
@@ -78,6 +80,7 @@ wrap_render_handler! {
             width: ::std::os::raw::c_int,
             height: ::std::os::raw::c_int,
         ) {
+            profiling::scope!("on_paint");
             let (Ok(width), Ok(height)) = (usize::try_from(width), usize::try_from(height)) else {
                 return;
             };
@@ -89,10 +92,19 @@ wrap_render_handler! {
             #[expect(unsafe_code)]
             let buffer = unsafe { std::slice::from_raw_parts(buffer, width * height * 4) };
             {
-                let mut state = self.context.state.lock();
+                let mut state = self.context.lock_state();
                 let is_popup = *type_.as_ref() == sys::cef_paint_element_type_t::PET_POPUP;
-                if !is_popup && !state.is_frame_current([width, height]) {
-                    return;
+                if !is_popup {
+                    let is_current = state.is_frame_current([width, height]);
+                    // The `resize_bench` example reads this.
+                    log::trace!(
+                        target: crate::chromium::FRAMES_LOG_TARGET,
+                        "painted {height} {}",
+                        if is_current { "kept" } else { "stale" }
+                    );
+                    if !is_current {
+                        return;
+                    }
                 }
                 let layer = if is_popup {
                     &mut state.popup
@@ -112,7 +124,7 @@ wrap_render_handler! {
             // CEF asks for a virtual keyboard when an editable element gains focus, and passes
             // `CEF_TEXT_INPUT_MODE_NONE` when it loses it.
             let editable = *input_mode.as_ref() != sys::cef_text_input_mode_t::CEF_TEXT_INPUT_MODE_NONE;
-            self.context.state.lock().keyboard_requested = editable;
+            self.context.lock_state().keyboard_requested = editable;
             self.context.request_repaint();
         }
 
@@ -124,10 +136,12 @@ wrap_render_handler! {
         ) {
             // The text cursor goes after the last character of the composition.
             if let Some(last) = character_bounds.and_then(|bounds| bounds.last()) {
-                self.context.state.lock().text_cursor = Some(Rect::from_min_size(
+                self.context.lock_state().text_cursor = Some(Rect::from_min_size(
                     pos2((last.x + last.width) as f32, last.y as f32),
                     egui::vec2(1.0, last.height as f32),
                 ));
+                // egui places the IME's candidate window in its next pass.
+                self.context.request_repaint();
             }
         }
     }

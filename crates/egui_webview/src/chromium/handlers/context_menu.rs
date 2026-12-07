@@ -93,7 +93,7 @@ wrap_context_menu_handler! {
                 shown: false,
             };
             // Unlock the state before the call into CEF.
-            let old = self.context.state.lock().context_menu.replace(menu);
+            let old = self.context.lock_state().context_menu.replace(menu);
             if let Some(old) = old {
                 old.callback.cancel();
             }

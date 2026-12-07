@@ -3,12 +3,12 @@
 use std::sync::Arc;
 use std::sync::mpsc;
 
-use egui::mutex::Mutex;
+use egui::mutex::{Mutex, MutexGuard};
 use egui::{CursorIcon, FocusDirection, Pos2, Rect, Vec2, ViewportId};
 
 use super::handlers::ContextMenu;
 use super::layer::Layer;
-use crate::WebViewEvent;
+use crate::{JavaScript, WebViewEvent};
 
 /// What the CEF handlers of one page share with its widget and its [`super::CefBackend`].
 ///
@@ -19,9 +19,12 @@ pub struct Context {
     /// Carries what happened in the page to [`crate::Backend::take_events`].
     events: mpsc::Sender<WebViewEvent>,
 
+    /// Lock it with [`Self::lock_state`].
+    ///
     /// Never keep this locked across a call into CEF. CEF can run a handler before it returns,
-    /// and the handler locks the state too.
-    pub state: Mutex<State>,
+    /// and the handler locks the state too. Where CEF has its own thread, the handlers also
+    /// lock it there, at any time.
+    state: Mutex<State>,
 }
 
 impl std::fmt::Debug for Context {
@@ -90,6 +93,9 @@ pub struct State {
     /// Whether the element that last gained focus in any of the page's frames is editable, as
     /// the render process reports it. See [`State::editable`].
     pub focused_node_editable: bool,
+    /// Whether the main frame's current load failed, so that its end isn't reported as
+    /// [`crate::WebViewEvent::Loaded`].
+    pub load_failed: bool,
     /// The text cursor at the end of the IME composition, in view points, for placing the IME's
     /// candidate window.
     pub text_cursor: Option<Rect>,
@@ -97,6 +103,9 @@ pub struct State {
     pub context_menu: Option<ContextMenu>,
     /// Which way Tab left the page, until [`crate::Backend::poll_focus_left`] picks it up.
     pub took_focus_away: Option<FocusDirection>,
+
+    /// See [`crate::Backend::set_document_start_script`].
+    pub document_start_script: Option<JavaScript>,
 
     /// What the widget wrote down in its passes, until the backend acts on it after the pass.
     pub inbox: Inbox,
@@ -159,9 +168,11 @@ impl Context {
             tooltip: None,
             keyboard_requested: false,
             focused_node_editable: false,
+            load_failed: false,
             text_cursor: None,
             context_menu: None,
             took_focus_away: None,
+            document_start_script: None,
             inbox: Inbox::default(),
             shown_pass: None,
         };
@@ -174,20 +185,31 @@ impl Context {
         (context, receiver)
     }
 
+    /// Locks the state. This can wait for the other thread, where CEF has its own.
+    pub fn lock_state(&self) -> MutexGuard<'_, State> {
+        profiling::function_scope!();
+        self.state.lock()
+    }
+
     /// Queues `event` for [`crate::Backend::take_events`], and requests a repaint so that the
     /// widget picks it up.
     pub fn send(&self, event: WebViewEvent) {
-        // CEF closes a browser some time after its backend is dropped. Nobody receives the
-        // events of a page in between.
-        self.events.send(event).ok();
-        self.request_repaint();
+        if let Err(mpsc::SendError(event)) = self.events.send(event) {
+            // CEF closes a browser some time after its backend is dropped. Nobody receives the
+            // events of a page in between.
+            log::debug!("egui_webview: dropped an event of a closed page: {event:?}");
+        } else {
+            self.request_repaint();
+        }
     }
 
     /// Requests a repaint of the root viewport, which is the one that shows the page.
     ///
-    /// CEF calls the handlers during a pass of whichever viewport runs the message loop work,
-    /// which isn't necessarily the root.
+    /// CEF calls the handlers on its own thread, or during a pass of whichever viewport runs
+    /// the message loop work. Neither is necessarily a pass of the root.
     pub fn request_repaint(&self) {
+        // This can wait for egui's context, which egui's thread may have locked.
+        profiling::function_scope!();
         self.egui_ctx.request_repaint_of(ViewportId::ROOT);
     }
 }
