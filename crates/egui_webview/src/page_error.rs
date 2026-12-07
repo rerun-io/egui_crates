@@ -6,10 +6,13 @@
 pub struct PageLoadError {
     /// The engine's code for the failure.
     ///
-    /// For CEF, it is one of Chromium's network error codes, such as `-105`.
+    /// For CEF, it is one of Chromium's network error codes, such as `-105`. On macOS, it is
+    /// the code of an `NSError`, in the domain that [`Self::name`] starts with.
     pub code: i32,
 
     /// The engine's name for the failure, such as `ERR_NAME_NOT_RESOLVED`.
+    ///
+    /// On macOS, it is the domain and the description of the `NSError`.
     pub name: String,
 }
 
