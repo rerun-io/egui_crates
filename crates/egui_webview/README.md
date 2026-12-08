@@ -87,6 +87,17 @@ trunk serve --example minimal_instance
 
 `crates/egui_webview_demo` is a bigger demo, with a browser bar, pages in egui windows and a log of the pages' events.
 
+## Browser tests
+
+The tests in `browser_tests/` check the web backend in a real browser. [Playwright](https://playwright.dev) builds `examples/browser_test.rs` once with Trunk, serves the build with Python 3, and drives it in Chromium with real keys and clicks.
+
+```sh
+cd crates/egui_webview/browser_tests
+npm ci
+npx playwright install chromium
+npx playwright test
+```
+
 ## Backends
 
 * Web: an `<iframe>` below egui's canvas.
