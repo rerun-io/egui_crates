@@ -8,16 +8,38 @@ pub struct Css(pub String);
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct JavaScript(pub String);
 
-impl From<String> for JavaScript {
-    #[inline]
-    fn from(script: String) -> Self {
-        Self(script)
-    }
+/// Implements the same conversions for each newtype, so they stay in sync.
+macro_rules! impl_code_newtype {
+    ($name:ident) => {
+        impl From<String> for $name {
+            #[inline]
+            fn from(code: String) -> Self {
+                Self(code)
+            }
+        }
+
+        impl From<&str> for $name {
+            #[inline]
+            fn from(code: &str) -> Self {
+                Self(code.to_owned())
+            }
+        }
+
+        impl AsRef<str> for $name {
+            #[inline]
+            fn as_ref(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl AsMut<str> for $name {
+            #[inline]
+            fn as_mut(&mut self) -> &mut str {
+                &mut self.0
+            }
+        }
+    };
 }
 
-impl From<&str> for JavaScript {
-    #[inline]
-    fn from(script: &str) -> Self {
-        Self(script.to_owned())
-    }
-}
+impl_code_newtype!(Css);
+impl_code_newtype!(JavaScript);
