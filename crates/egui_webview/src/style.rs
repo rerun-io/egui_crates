@@ -53,9 +53,7 @@ impl PageStyle {
             Self::EngineDefault => None,
             Self::Egui => {
                 let style = ctx.global_style();
-                Some(Css(
-                    ctx.fonts(|fonts| style_sheet(&style, fonts.definitions()))
-                ))
+                Some(ctx.fonts(|fonts| style_sheet(&style, fonts.definitions())))
             }
             Self::Custom(css) => Some(css.clone()),
         }
@@ -63,8 +61,8 @@ impl PageStyle {
 }
 
 /// The CSS of [`PageStyle::Egui`].
-fn style_sheet(style: &Style, fonts: &FontDefinitions) -> String {
-    EguiStyleSheet { style, fonts }.to_string()
+fn style_sheet(style: &Style, fonts: &FontDefinitions) -> Css {
+    Css(EguiStyleSheet { style, fonts }.to_string())
 }
 
 /// Displays the CSS of [`PageStyle::Egui`].
@@ -282,7 +280,7 @@ mod tests {
             FontFamily::Monospace,
             vec!["Hack".to_owned(), "Ubuntu-Light".to_owned()],
         );
-        let css = style_sheet(&Style::default(), &fonts);
+        let Css(css) = style_sheet(&Style::default(), &fonts);
 
         assert_eq!(
             css.matches("@font-face").count(),
@@ -307,7 +305,7 @@ mod tests {
     fn a_style_without_fonts_still_has_colors() {
         let mut style = Style::default();
         style.text_styles.clear();
-        let css = style_sheet(&style, &FontDefinitions::empty());
+        let Css(css) = style_sheet(&style, &FontDefinitions::empty());
         assert!(!css.contains("font-family"), "{css}");
         assert!(css.contains("background-color"), "{css}");
     }

@@ -9,8 +9,8 @@ use crate::error_page;
 use crate::instance::show_widget;
 use crate::mailbox::{Command, Mailbox};
 use crate::{
-    Error, PageStatus, PageStyle, PageTrust, PageWidget, Url, WebViewEvent, WebViewInstance,
-    WebViewResponse, WebViewSource,
+    Error, JavaScript, PageStatus, PageStyle, PageTrust, PageWidget, Url, WebViewEvent,
+    WebViewInstance, WebViewResponse, WebViewSource,
 };
 
 type Create = Box<dyn FnMut(&Context, Id, &WebViewSource) -> Result<WebViewInstance, Error>>;
@@ -223,7 +223,7 @@ impl WebViews {
             for command in commands {
                 match command {
                     Command::Load(source) => instance.load(&source),
-                    Command::EvaluateScript(script) => instance.evaluate_script(&script),
+                    Command::EvaluateScript(script) => instance.evaluate_script(script),
                     Command::Reload => instance.reload(),
                     Command::Back => instance.back(),
                     Command::Forward => instance.forward(),
@@ -567,7 +567,7 @@ impl WebView<'_> {
     }
 
     /// Runs `script` in the page of `id`. See [`WebViewInstance::evaluate_script`].
-    pub fn evaluate_script(ctx: &Context, id: impl Into<Id>, script: impl Into<String>) {
+    pub fn evaluate_script(ctx: &Context, id: impl Into<Id>, script: impl Into<JavaScript>) {
         push_command(ctx, id.into(), Command::EvaluateScript(script.into()));
     }
 
@@ -630,8 +630,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        Backend, CommandKind, EmbeddedWidget, JavaScript, PageCrashError, PageCrashKind,
-        PageLoadError, PageLoadErrorKind,
+        Backend, CommandKind, EmbeddedWidget, PageCrashError, PageCrashKind, PageLoadError,
+        PageLoadErrorKind,
     };
 
     type Log = Rc<RefCell<Vec<String>>>;
@@ -671,7 +671,7 @@ mod tests {
             self.told(CommandKind::Load, format!("load {}", describe(source)));
         }
 
-        fn evaluate_script(&mut self, script: &str) {
+        fn evaluate_script(&mut self, JavaScript(script): &JavaScript) {
             self.told(CommandKind::EvaluateScript, format!("script {script}"));
         }
 

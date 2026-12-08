@@ -11,7 +11,7 @@ use std::rc::Rc;
 use egui::Context;
 use raw_window_handle::HasWindowHandle;
 
-use crate::{CommandKind, Error, WebViewEvent, WebViewSource, reported_url};
+use crate::{CommandKind, Error, JavaScript, WebViewEvent, WebViewSource, reported_url};
 
 /// Reports a [`WebViewEvent`] of the page, and wakes egui to pick it up.
 pub type SendEvent = Rc<dyn Fn(WebViewEvent)>;
@@ -139,8 +139,9 @@ impl WryPage {
     ///
     /// # Errors
     /// If wry fails to give the script to the page.
-    pub fn evaluate_script(&self, script: &str) -> Result<(), Error> {
+    pub fn evaluate_script(&self, script: &JavaScript) -> Result<(), Error> {
         profiling::function_scope!();
+        let JavaScript(script) = script;
         self.webview
             .evaluate_script(script)
             .map_err(|err| WryError::from(err).into())

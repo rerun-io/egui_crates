@@ -13,7 +13,8 @@ use egui::{Context, Id, IdMap, ViewportId};
 
 use crate::instance::FocusChange;
 use crate::{
-    CommandKind, Error, PageStatus, PageStyle, PageTrust, PageWidget, WebViewEvent, WebViewSource,
+    CommandKind, Error, JavaScript, PageStatus, PageStyle, PageTrust, PageWidget, WebViewEvent,
+    WebViewSource,
 };
 
 /// How many passes of the root viewport may go by without [`crate::WebViews::update`], before
@@ -175,7 +176,7 @@ pub(crate) enum Command {
     Reload,
     Back,
     Forward,
-    EvaluateScript(String),
+    EvaluateScript(JavaScript),
     ChangeFocus(FocusChange),
 }
 

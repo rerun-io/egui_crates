@@ -451,8 +451,8 @@ impl WebViewInstance {
     /// If the script can't be passed to the page, such as on the web for a cross-origin page,
     /// the next events have a [`WebViewEvent::CommandFailed`]. Most engines run the script
     /// asynchronously, so exceptions it throws aren't reported.
-    pub fn evaluate_script(&mut self, script: &str) {
-        self.backend.evaluate_script(script);
+    pub fn evaluate_script(&mut self, script: impl Into<JavaScript>) {
+        self.backend.evaluate_script(&script.into());
     }
 
     /// Reloads the current page.

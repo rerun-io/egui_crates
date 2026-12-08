@@ -259,9 +259,9 @@ impl CefBackend {
     }
 
     /// Runs `script` in the main frame.
-    fn run_script(&self, script: &str) -> Result<(), Error> {
+    fn run_script(&self, JavaScript(script): &JavaScript) -> Result<(), Error> {
         self.main_frame()?
-            .execute_java_script(Some(&script.into()), None, 0);
+            .execute_java_script(Some(&script.as_str().into()), None, 0);
         Ok(())
     }
 
@@ -502,7 +502,7 @@ impl Backend for CefBackend {
         self.report(CommandKind::Load, result);
     }
 
-    fn evaluate_script(&mut self, script: &str) {
+    fn evaluate_script(&mut self, script: &JavaScript) {
         self.report(CommandKind::EvaluateScript, self.run_script(script));
     }
 
@@ -535,7 +535,7 @@ impl Backend for CefBackend {
     }
 
     fn apply_style(&mut self, script: &JavaScript) {
-        self.report(CommandKind::Internal, self.run_script(&script.0));
+        self.report(CommandKind::Internal, self.run_script(script));
     }
 
     fn set_trust(&mut self, _trust: PageTrust) {
