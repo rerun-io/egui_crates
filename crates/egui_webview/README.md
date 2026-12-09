@@ -123,10 +123,8 @@ The native backends ignore the trust: there the engine keeps every page apart fr
 
 ## CEF
 
-The [`cef`](https://crates.io/crates/cef) crate downloads CEF (about 1 GiB) the first time it is built, on Windows and macOS. On Linux, the build needs nothing from CEF, so it downloads nothing. The app finds CEF at run time, or downloads it with `cef_install`.
-On Windows and macOS it also builds a small C++ wrapper library, which requires CMake and Ninja. On Linux it needs neither.
-If one of them is missing, the build of `cef-dll-sys` says which one, and how to install it.
-Set `CEF_PATH` to share one download between projects.
+The bindings come from [`re_cef`](https://crates.io/crates/re_cef), our fork of the [`cef`](https://crates.io/crates/cef) crate. Its library is still called `cef`.
+The build needs nothing from CEF, so it downloads nothing and needs no C++ tools. The app finds CEF at run time, or downloads it with `cef_install`.
 
 CEF launches its helper processes (renderer, GPU, …) from the app's own executable, so `main` also runs in each of them. That is why `egui_webview::Runtime::new` must run at the start of `main`, before anything but logging: in a helper process, it hands the process over to CEF and exits when the helper is done. In the app's own process, it returns the `Runtime`.
 
@@ -172,11 +170,11 @@ let _runtime = egui_webview::Runtime::with_cef_options(egui_webview::CefInitOpti
 They are two different things:
 
 * `CefInitOptions::cef_dir` is your app's folder, set in code, or the default one. It is searched first, and it is the only place `cef_install` writes to.
-* `CEF_PATH` is an environment variable of the `cef` crate. At build time it says where the build keeps its CEF, instead of in `target`. At run time it is searched last, as a help for development.
+* `CEF_PATH` is an environment variable of the `cef` crate. At run time it is searched last, as a help for development.
 
-The CEF that the build downloads is not searched for at run time. So during development, an app finds CEF where it would on a user's machine, and the first run offers the download.
+The build doesn't download CEF. So during development, an app finds CEF where it would on a user's machine, and the first run offers the download.
 
-There is one exception. On Windows, and on Linux if `CEF_PATH` has a CEF at build time, the `cef` crate copies CEF's files into `target/<profile>`. A binary that runs from that folder finds CEF next to itself, and offers no download. An example runs from `target/<profile>/examples`, so it still offers the download.
+There is one exception. On Windows and Linux, if `CEF_PATH` has a CEF at build time, the `cef` crate copies CEF's files into `target/<profile>`. A binary that runs from that folder finds CEF next to itself, and offers no download. An example runs from `target/<profile>/examples`, so it still offers the download.
 
 Both use the same layout. CEF is in `<folder>/<CEF version>/cef_<os>_<arch>`, or directly in the folder. So an app finds the CEF of a build if its `cef_dir` is the build's `CEF_PATH`.
 
