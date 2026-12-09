@@ -25,7 +25,6 @@ use cef::{
     ImplV8Handler, ImplV8Value as _, V8Handler, V8Value, WrapV8Handler, wrap_v8_handler,
 };
 use egui::Ui;
-use tempfile::TempDir;
 
 use self::open_browsers::OpenBrowsers;
 use super::context::Context;
@@ -33,6 +32,7 @@ use super::error::CefError;
 #[cfg(feature = "cef-download")]
 use super::error::CefInstallError;
 use super::install::{self, CefInstallStatus};
+use super::temp_cache::TempCacheDir;
 use crate::{Error, Runtime, Url, runtime::Engine};
 
 /// The name of the process message that brings the text of a page's
@@ -131,7 +131,8 @@ pub struct CefInitOptions {
     ///
     /// With `None`, the default, the profile lives in memory and nothing persists. CEF still
     /// needs a directory for some files. It gets a new one in the system's temporary directory,
-    /// which is deleted when CEF shuts down.
+    /// which is deleted when CEF shuts down. If that fails, such as after a crash or because CEF's
+    /// helper processes still use it on Windows, the next start of CEF deletes it.
     pub cache_dir: Option<PathBuf>,
 
     /// Whether CEF's helper processes run in Chromium's sandbox. The default is `false`.
@@ -243,7 +244,7 @@ enum State {
         thread: ThreadId,
 
         /// The cache directory that [`shutdown`] deletes, if it was made for this process.
-        temp_dir: Option<TempDir>,
+        temp_dir: Option<TempCacheDir>,
     },
 
     /// CEF failed to start, and can't be started again.
@@ -539,7 +540,7 @@ fn install_target() -> Result<Option<(PathBuf, Option<Url>)>, CefInstallError> {
 }
 
 /// Initializes CEF with `options`. Returns the cache directory to delete at shutdown, if any.
-fn start(options: &CefInitOptions) -> Result<Option<TempDir>, CefError> {
+fn start(options: &CefInitOptions) -> Result<Option<TempCacheDir>, CefError> {
     let exe = current_exe()?;
     check_sandbox(options.sandbox, &exe)?;
     let cef_dir = load_library(options)?;
@@ -571,7 +572,7 @@ fn start(options: &CefInitOptions) -> Result<Option<TempDir>, CefError> {
         None
     } else {
         // Without a `cache_path`, the profile lives in memory.
-        let dir = temp_cache_dir().map_err(|err| CefError::TempCacheDir(Arc::new(err)))?;
+        let dir = TempCacheDir::new().map_err(|err| CefError::TempCacheDir(Arc::new(err)))?;
         settings.root_cache_path = dir.path().to_string_lossy().as_ref().into();
         Some(dir)
     };
@@ -648,7 +649,8 @@ fn is_bundle_frameworks(cef_dir: &Path, exe: &Path) -> bool {
 /// Shuts CEF down, if it runs. Called when the [`Runtime`] and the last webview are dropped.
 ///
 /// Waits for every browser to close before shutting down on the thread that initialized CEF.
-/// The temporary cache directory is deleted after shutdown. CEF can't start again in this process.
+/// The temporary cache directory is deleted after shutdown, or else at the next start of CEF.
+/// CEF can't start again in this process.
 pub fn shutdown() {
     profiling::function_scope!();
     let mut state = lock_state();
@@ -672,10 +674,8 @@ pub fn shutdown() {
     OPEN_BROWSERS.wait_until_closed(pump, SLOW_SHUTDOWN);
     cef::shutdown();
 
-    if let Some(dir) = temp_dir
-        && let Err(err) = dir.close()
-    {
-        log::warn!("egui_webview: failed to delete temporary CEF cache: {err}");
+    if let Some(dir) = temp_dir {
+        dir.close();
     }
     let elapsed = started.elapsed();
     if SLOW_SHUTDOWN <= elapsed {
@@ -704,19 +704,6 @@ fn lock_pages() -> std::sync::MutexGuard<'static, Vec<Weak<Context>>> {
     PAGES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// A new cache directory for this process, so that two running instances of an app don't share
-/// one. [`shutdown`] deletes it.
-fn temp_cache_dir() -> std::io::Result<TempDir> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix("egui_webview_");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-    }
-    builder.tempdir()
 }
 
 /// Points CEF at its resources in `cef_dir`.

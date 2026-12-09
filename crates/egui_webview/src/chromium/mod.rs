@@ -24,6 +24,7 @@ mod install;
 mod keys;
 mod layer;
 mod runtime;
+mod temp_cache;
 
 use std::sync::Arc;
 use std::sync::mpsc;
