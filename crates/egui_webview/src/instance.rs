@@ -455,8 +455,9 @@ impl WebViewInstance {
         self.backend.evaluate_script(&script.into());
     }
 
+    /// Replies on a port from [`WebViewEvent::PortMessage`], if it is still connected.
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn post_on_port(&mut self, port: Id, message: &str) {
+    pub fn post_on_port(&mut self, port: Id, message: &str) {
         self.backend.post_on_port(port, message);
     }
 

@@ -71,6 +71,10 @@ impl eframe::App for App {
             .inner;
 
         for event in page.events {
+            #[cfg(target_arch = "wasm32")]
+            if let WebViewEvent::PortMessage { port, message } = &event {
+                self.webview.post_on_port(*port, message);
+            }
             if let WebViewEvent::Message(message) = event {
                 self.messages.push(message);
             }
