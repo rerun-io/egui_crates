@@ -30,7 +30,9 @@ pub fn run(title: &str, create: eframe::AppCreator<'static>) -> eframe::Result {
 pub fn run(_title: &str, create: eframe::AppCreator<'static>) -> eframe::Result {
     use eframe::wasm_bindgen::JsCast as _;
 
-    eframe::WebLogger::init(log::LevelFilter::Debug).ok();
+    if let Err(err) = eframe::WebLogger::init(log::LevelFilter::Debug) {
+        log::warn!("Another logger was set, so `log` doesn't go to the console: {err}");
+    }
     let _runtime = egui_webview::Runtime::new();
 
     wasm_bindgen_futures::spawn_local(async move {

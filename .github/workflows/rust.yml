@@ -90,6 +90,13 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --all-features
 
+      # On macOS, `system-webview` and `cef` pick the backends.
+      - name: check egui_webview without backends
+        run: cargo check -p egui_webview --no-default-features --all-targets
+
+      - name: check egui_webview with only CEF
+        run: cargo check -p egui_webview --no-default-features --features cef --all-targets
+
       - name: Upload test snapshots
         uses: actions/upload-artifact@v4
         if: always()
@@ -120,6 +127,49 @@ jobs:
         env:
           CLIPPY_CONF_DIR: "scripts/clippy_wasm" # Use scripts/clippy_wasm/clippy.toml
         run: cargo clippy --workspace --exclude kittest_inspector --exclude egui_mcp --target wasm32-unknown-unknown --lib -- -D warnings
+
+  # ---------------------------------------------------------------------------
+
+  browser_tests:
+    name: Browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: crates/egui_webview/browser_tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: 1.95.0
+          override: true
+          target: wasm32-unknown-unknown
+
+      - name: Set up cargo cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Trunk
+        run: wget -qO- https://github.com/trunk-rs/trunk/releases/latest/download/trunk-x86_64-unknown-linux-gnu.tar.gz | tar -xzf- -C ~/.cargo/bin
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/egui_webview/browser_tests/package-lock.json
+
+      - name: Install Playwright
+        run: npm ci && npx playwright install --with-deps chromium
+
+      - name: Run browser tests
+        run: npx playwright test
+
+      - name: Upload Playwright traces
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-test-results
+          path: crates/egui_webview/browser_tests/test-results
 
   # ---------------------------------------------------------------------------
 

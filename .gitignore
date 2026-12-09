@@ -20,3 +20,8 @@ crates/egui_webview_demo/dist
 **/tests/snapshots/**/*.old.png
 
 .env
+
+# Playwright (crates/egui_webview/browser_tests)
+node_modules
+playwright-report
+test-results

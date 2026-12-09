@@ -1,5 +1,13 @@
 //! A demo of [`egui_webview::WebViewInstance`]: one page in the central panel, and more in egui
 //! windows above it, each with a browser bar.
+//!
+//! The menu bar names the backend that shows the pages. The target platform picks it: the
+//! system webview on macOS, an `<iframe>` on the web, and CEF elsewhere. CEF needs the `cef`
+//! feature. To use CEF on macOS:
+//!
+//! ```sh
+//! EGUI_WEBVIEW_BACKEND=cef cargo run -p egui_webview_demo --features cef
+//! ```
 
 // Hide the console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -123,10 +131,9 @@ impl Browser {
         source: &WebViewSource,
         style: PageStyle,
         embedded_views: &eframe::EmbeddedViews,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, egui_webview::Error> {
         let mut webview =
-            WebViewInstance::new(ctx, egui::Id::unique(&name), source, embedded_views)
-                .map_err(|err| format!("No webview: {err}"))?;
+            WebViewInstance::new(ctx, egui::Id::unique(&name), source, embedded_views)?;
         webview.set_page_style(ctx, style);
         let url = match source {
             WebViewSource::Url(url) => url.to_string(),
@@ -139,7 +146,7 @@ impl Browser {
     fn toolbar(&mut self, ui: &mut egui::Ui, log: &mut Vec<String>) {
         ui.horizontal(|ui| {
             self.nav_buttons(ui);
-            ui.menu_button("☰", |ui| self.page_menu(ui, log));
+            ui.menu_button("☰", |ui| self.page_menu(ui));
             self.url_field(ui, log);
         });
     }
@@ -169,20 +176,17 @@ impl Browser {
     }
 
     /// The items of the page menu, in the menu bar of the main page and under ☰ in a window.
-    fn page_menu(&mut self, ui: &mut egui::Ui, log: &mut Vec<String>) {
+    fn page_menu(&mut self, ui: &mut egui::Ui) {
         let webview = &mut self.webview;
         for (name, url) in SOURCES {
             if ui.button(name).clicked() {
-                report(log, webview.load(&source(url)));
+                webview.load(&source(url));
             }
         }
         ui.separator();
         if ui.button("Run script").clicked() {
-            report(
-                log,
-                webview.evaluate_script(
-                    "document.body.style.background = `hsl(${Math.random() * 360}, 60%, 85%)`",
-                ),
+            webview.evaluate_script(
+                "document.body.style.background = `hsl(${Math.random() * 360}, 60%, 85%)`",
             );
         }
         let reload = egui::Button::new("Reload").shortcut_text(ui.ctx().format_shortcut(&RELOAD));
@@ -204,7 +208,7 @@ impl Browser {
                 field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             if go_clicked || entered {
                 match self.url.parse() {
-                    Ok(url) => report(log, self.webview.load_url(url)),
+                    Ok(url) => self.webview.load_url(url),
                     Err(err) => log.push(format!("Invalid URL {:?}: {err}", self.url)),
                 }
             }
@@ -217,8 +221,8 @@ impl Browser {
             let line = match event {
                 WebViewEvent::Loading { url } => format!("Loading {}", short_url(&url)),
                 WebViewEvent::Loaded { url } => {
-                    // Don't show the URL of a page given as HTML (`about:srcdoc`,
-                    // `about:blank` or a `data:` URL) in the URL field.
+                    // Don't show the URL of a page given as HTML (`about:srcdoc` or a
+                    // `data:` URL) in the URL field.
                     if !matches!(url.scheme(), "about" | "data") {
                         self.url = url.to_string();
                     }
@@ -227,15 +231,18 @@ impl Browser {
                 WebViewEvent::LoadFailed { url, error } => {
                     format!("Failed to load {}: {error}", short_url(&url))
                 }
-                WebViewEvent::Crashed { reason } => format!("The page crashed: {reason}"),
+                WebViewEvent::Crashed { error } => error.to_string(),
                 WebViewEvent::NewWindowRequested { url, user_gesture } => {
                     // Open the page here, unless it is a popup that no click asked for.
                     if user_gesture {
-                        report(log, self.webview.load(&WebViewSource::Url(url.clone())));
+                        self.webview.load(&WebViewSource::Url(url.clone()));
                     }
                     format!("New window requested: {}", short_url(&url))
                 }
                 WebViewEvent::Message(message) => format!("Message: {message}"),
+                WebViewEvent::CommandFailed { command, error } => {
+                    format!("{command:?} failed: {error}")
+                }
                 other => format!("{other:?}"),
             };
             log.push(format!("{}: {line}", self.name));
@@ -244,7 +251,7 @@ impl Browser {
 }
 
 struct DemoApp {
-    main: Result<Browser, String>,
+    main: Result<Browser, egui_webview::Error>,
     windows: Vec<(egui::Id, Browser)>,
     opened: usize,
 
@@ -297,7 +304,7 @@ impl DemoApp {
             Ok(browser) => self
                 .windows
                 .push((egui::Id::unique(("browser window", self.opened)), browser)),
-            Err(err) => self.log.push(err),
+            Err(err) => self.log.push(format!("No webview: {err}")),
         }
     }
 }
@@ -318,7 +325,7 @@ impl eframe::App for DemoApp {
         let main = match main {
             Ok(main) => main,
             Err(err) => {
-                egui::CentralPanel::default().show(ui, |ui| ui.label(err.as_str()));
+                egui::CentralPanel::default().show(ui, |ui| ui.label(format!("No webview: {err}")));
                 return;
             }
         };
@@ -332,6 +339,8 @@ impl eframe::App for DemoApp {
             // The menu bar takes the whole row, so the browser controls go inside it.
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.strong("🌐 egui_webview");
+                ui.weak(main.webview.backend_name())
+                    .on_hover_text("The backend that shows the pages");
                 ui.menu_button("Windows", |ui| {
                     let new_window = egui::Button::new("New browser window")
                         .shortcut_text(ui.ctx().format_shortcut(&NEW_WINDOW));
@@ -342,7 +351,7 @@ impl eframe::App for DemoApp {
                         windows.clear();
                     }
                 });
-                ui.menu_button("Page", |ui| main.page_menu(ui, log));
+                ui.menu_button("Page", |ui| main.page_menu(ui));
                 ui.menu_button("Demo", |ui| {
                     if ui.button("Show modal…").clicked() {
                         *show_modal = true;
@@ -393,6 +402,7 @@ impl eframe::App for DemoApp {
             egui::Panel::bottom("log").resizable(true).show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .stick_to_bottom(true)
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
                         for line in log.iter() {
                             ui.monospace(line);
@@ -506,12 +516,6 @@ fn short_url(url: &egui_webview::Url) -> &str {
     }
 }
 
-fn report(log: &mut Vec<String>, result: Result<(), egui_webview::Error>) {
-    if let Err(err) = result {
-        log.push(format!("Error: {err}"));
-    }
-}
-
 // When compiling natively:
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
@@ -540,7 +544,9 @@ fn main() {
     use eframe::wasm_bindgen::JsCast as _;
 
     // Redirect `log` message to `console.log` and friends:
-    eframe::WebLogger::init(log::LevelFilter::Debug).ok();
+    if let Err(err) = eframe::WebLogger::init(log::LevelFilter::Debug) {
+        log::warn!("Another logger was set, so `log` doesn't go to the console: {err}");
+    }
 
     let _runtime = egui_webview::Runtime::new();
 

@@ -38,7 +38,9 @@ use egui::{
     Vec2, ViewportId, pos2,
 };
 
-use crate::{Backend, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource};
+use crate::{
+    Backend, CommandKind, Error, JavaScript, PageTrust, PageWidget, WebViewEvent, WebViewSource,
+};
 use context::Context;
 use handlers::MenuItem;
 
@@ -261,6 +263,21 @@ impl CefBackend {
             .main_frame()
             .ok_or_else(|| CefError::NoMainFrame.into())
     }
+
+    /// Runs `script` in the main frame.
+    fn run_script(&self, JavaScript(script): &JavaScript) -> Result<(), Error> {
+        self.main_frame()?
+            .execute_java_script(Some(&script.as_str().into()), None, 0);
+        Ok(())
+    }
+
+    /// Reports the error of a call to the page, if any, as a [`WebViewEvent::CommandFailed`].
+    fn report(&self, command: CommandKind, result: Result<(), Error>) {
+        if let Err(error) = result {
+            self.context
+                .send(WebViewEvent::CommandFailed { command, error });
+        }
+    }
 }
 
 /// The half of a CEF page that runs in egui's pass.
@@ -480,16 +497,19 @@ impl Context {
 }
 
 impl Backend for CefBackend {
-    fn load(&mut self, source: &WebViewSource) -> Result<(), Error> {
-        self.main_frame()?
-            .load_url(Some(&source_url(source).as_str().into()));
-        Ok(())
+    fn name(&self) -> &'static str {
+        "CEF (Chromium)"
     }
 
-    fn evaluate_script(&mut self, script: &str) -> Result<(), Error> {
-        self.main_frame()?
-            .execute_java_script(Some(&script.into()), None, 0);
-        Ok(())
+    fn load(&mut self, source: &WebViewSource) {
+        let result = self
+            .main_frame()
+            .map(|frame| frame.load_url(Some(&source_url(source).as_str().into())));
+        self.report(CommandKind::Load, result);
+    }
+
+    fn evaluate_script(&mut self, script: &JavaScript) {
+        self.report(CommandKind::EvaluateScript, self.run_script(script));
     }
 
     fn reload(&mut self) {
@@ -518,6 +538,10 @@ impl Backend for CefBackend {
 
     fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
         self.context.lock_state().document_start_script = script.cloned();
+    }
+
+    fn apply_style(&mut self, script: &JavaScript) {
+        self.report(CommandKind::Internal, self.run_script(script));
     }
 
     fn set_trust(&mut self, _trust: PageTrust) {
@@ -621,7 +645,7 @@ impl Backend for CefBackend {
             host.set_focus(1);
         }
         if let Some(script) = crate::backend::focus_script(direction) {
-            self.evaluate_script(&script).ok();
+            self.evaluate_script(&script);
         }
     }
 
@@ -670,15 +694,9 @@ fn context_menu_id(page: &egui::Response) -> egui::Id {
 
 /// The URL that loads `source`. CEF loads only URLs, so HTML becomes a base64 `data:` URL.
 fn source_url(source: &WebViewSource) -> String {
-    use base64::Engine as _;
-
     match source {
         WebViewSource::Url(url) => url.as_str().to_owned(),
-        WebViewSource::Html(html) => {
-            let mut url = String::from("data:text/html;charset=utf-8;base64,");
-            base64::engine::general_purpose::STANDARD.encode_string(html, &mut url);
-            url
-        }
+        WebViewSource::Html(html) => crate::backend::html_data_url(html),
     }
 }
 

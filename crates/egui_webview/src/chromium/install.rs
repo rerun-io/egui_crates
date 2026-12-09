@@ -63,7 +63,7 @@ pub fn reject(dir: PathBuf) {
 /// Where CEF for this build is, or gets installed, in the app's folder `cef_dir`:
 /// `<cef_dir>/<CEF version>/cef_<os>_<arch>`.
 ///
-/// The version is the one that the `cef` crate's bindings were made for, such as `158.0.6`.
+/// The version is the one that the `cef` crate's bindings were made for, such as `158.0.7`.
 fn versioned_dir(cef_dir: &Path) -> PathBuf {
     use std::env::consts::{ARCH, OS};
     let [major, minor, patch] = cef::sys::CefVersion::EXPECTED.cef;
