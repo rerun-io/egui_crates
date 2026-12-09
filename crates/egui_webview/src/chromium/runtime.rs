@@ -673,10 +673,7 @@ pub fn shutdown() {
     });
     OPEN_BROWSERS.wait_until_closed(pump, SLOW_SHUTDOWN);
     cef::shutdown();
-
-    if let Some(dir) = temp_dir {
-        dir.close();
-    }
+    drop(temp_dir);
     let elapsed = started.elapsed();
     if SLOW_SHUTDOWN <= elapsed {
         log::info!("egui_webview: CEF shutdown finished after {elapsed:?}");

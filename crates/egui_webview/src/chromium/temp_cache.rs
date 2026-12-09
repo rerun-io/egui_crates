@@ -1,13 +1,13 @@
 //! The temporary directory that CEF gets when the profile lives in memory.
 //!
-//! CEF still writes files there, such as shader caches. [`TempCacheDir::close`] deletes the
+//! CEF still writes files there, such as shader caches. Dropping the [`TempCacheDir`] deletes the
 //! directory at shutdown, but that can fail: on Windows, CEF's helper processes still have files
 //! open in it right after `cef::shutdown`, and after a crash nothing deletes it at all. So each
 //! directory holds a lock file, locked for as long as its process runs, and
 //! [`TempCacheDir::new`] first deletes the directories whose lock nobody holds.
 
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
@@ -21,11 +21,15 @@ const LOCK_FILE: &str = "egui_webview.lock";
 const ATTEMPTS: usize = 3;
 
 /// A cache directory in the system's temporary directory, for this process only.
+///
+/// Dropping it deletes the directory. If that fails, the next [`TempCacheDir::new`] in any process
+/// deletes it.
 pub struct TempCacheDir {
-    dir: TempDir,
+    path: PathBuf,
 
-    /// Locked until [`Self::close`], which tells other processes that `dir` is in use.
-    lock: File,
+    /// Locked until this is dropped, which tells other processes that `path` is in use.
+    /// Only `None` while dropping.
+    lock: Option<File>,
 }
 
 impl TempCacheDir {
@@ -41,26 +45,28 @@ impl TempCacheDir {
             // Then this waits until it has deleted `dir`.
             lock.lock()?;
             if lock_path.exists() || ATTEMPTS <= attempt {
-                return Ok(Self { dir, lock });
+                return Ok(Self {
+                    path: dir.keep(),
+                    lock: Some(lock),
+                });
             }
             attempt += 1;
         }
     }
 
     pub fn path(&self) -> &Path {
-        self.dir.path()
+        &self.path
     }
+}
 
-    /// Deletes the directory. If that fails, the next [`Self::new`] in any process deletes it.
-    pub fn close(self) {
-        let Self { dir, lock } = self;
+impl Drop for TempCacheDir {
+    fn drop(&mut self) {
         // Windows can't delete the file while it is open.
-        drop(lock);
-        let path = dir.path().to_owned();
-        if let Err(err) = dir.close() {
+        drop(self.lock.take());
+        if let Err(err) = std::fs::remove_dir_all(&self.path) {
             log::debug!(
                 "egui_webview: the temporary CEF cache {} is left for the next start to delete: {err}",
-                path.display()
+                self.path.display()
             );
         }
     }
@@ -135,8 +141,8 @@ mod tests {
 
         std::fs::remove_dir_all(&unknown).expect("can't delete");
         let paths = [in_use.path().to_owned(), next.path().to_owned()];
-        in_use.close();
-        next.close();
+        drop(in_use);
+        drop(next);
         for path in paths {
             assert!(!path.exists());
         }
