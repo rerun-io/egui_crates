@@ -178,7 +178,7 @@ pub(crate) enum Command {
     Forward,
     EvaluateScript(JavaScript),
     #[cfg(target_arch = "wasm32")]
-    PostOnPort(egui::Id, String),
+    PostMessage(String),
     ChangeFocus(FocusChange),
 }
 
@@ -192,7 +192,7 @@ impl Command {
             Self::Forward => Some(CommandKind::Forward),
             Self::EvaluateScript(_) => Some(CommandKind::EvaluateScript),
             #[cfg(target_arch = "wasm32")]
-            Self::PostOnPort(_, _) => None,
+            Self::PostMessage(_) => None,
             Self::ChangeFocus(_) => None,
         }
     }

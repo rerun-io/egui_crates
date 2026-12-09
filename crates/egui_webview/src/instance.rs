@@ -455,10 +455,11 @@ impl WebViewInstance {
         self.backend.evaluate_script(&script.into());
     }
 
-    /// Replies on a port from [`WebViewEvent::PortMessage`], if it is still connected.
+    /// Sends a string to the page if it supplied a message port.
+    /// A web view has one message queue. If a page supplies multiple ports, delivery is unspecified.
     #[cfg(target_arch = "wasm32")]
-    pub fn post_on_port(&mut self, port: Id, message: &str) {
-        self.backend.post_on_port(port, message);
+    pub fn post_message(&mut self, message: &str) {
+        self.backend.post_message(message);
     }
 
     /// Reloads the current page.

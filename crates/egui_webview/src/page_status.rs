@@ -64,8 +64,6 @@ impl PageStatus {
             WebViewEvent::NewWindowRequested { .. }
             | WebViewEvent::Message(_)
             | WebViewEvent::CommandFailed { .. } => {}
-            #[cfg(target_arch = "wasm32")]
-            WebViewEvent::PortMessage { .. } => {}
         }
     }
 }

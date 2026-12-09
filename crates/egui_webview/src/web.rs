@@ -141,7 +141,6 @@ struct Styles {
 /// Held until the page is replaced or the iframe is dropped.
 #[derive(Debug)]
 struct PagePort {
-    id: egui::Id,
     port: web_sys::MessagePort,
     _on_message: Closure<dyn FnMut(MessageEvent)>,
 }
@@ -282,35 +281,22 @@ impl IframeBackend {
                     .is_some_and(|(source, page)| JsValue::from(source) == JsValue::from(page));
                 if let Some(text) = event.data().as_string().filter(|_| from_page) {
                     if let Ok(channel) = event.ports().get(0).dyn_into::<web_sys::MessagePort>() {
-                        static NEXT_PORT: std::sync::atomic::AtomicU32 =
-                            std::sync::atomic::AtomicU32::new(1);
-                        let id = egui::Id::unique(
-                            NEXT_PORT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-                        );
                         let incoming = Rc::clone(&events);
                         let repaint = ctx.clone();
                         let on_port =
                             Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
                                 if let Some(message) = event.data().as_string() {
-                                    incoming
-                                        .borrow_mut()
-                                        .push(WebViewEvent::PortMessage { port: id, message });
+                                    incoming.borrow_mut().push(WebViewEvent::Message(message));
                                     repaint.request_repaint();
                                 }
                             });
                         channel.set_onmessage(Some(on_port.as_ref().unchecked_ref()));
                         *port.borrow_mut() = Some(PagePort {
-                            id,
                             port: channel,
                             _on_message: on_port,
                         });
-                        events.borrow_mut().push(WebViewEvent::PortMessage {
-                            port: id,
-                            message: text,
-                        });
-                    } else {
-                        events.borrow_mut().push(WebViewEvent::Message(text));
                     }
+                    events.borrow_mut().push(WebViewEvent::Message(text));
                     ctx.request_repaint();
                 }
             })
@@ -499,8 +485,8 @@ impl Backend for IframeBackend {
         self.run_script_for(CommandKind::EvaluateScript, script);
     }
 
-    fn post_on_port(&mut self, id: egui::Id, message: &str) {
-        if let Some(port) = self.port.borrow().as_ref().filter(|port| port.id == id) {
+    fn post_message(&mut self, message: &str) {
+        if let Some(port) = self.port.borrow().as_ref() {
             let _ = port.port.post_message(&JsValue::from_str(message));
         }
     }

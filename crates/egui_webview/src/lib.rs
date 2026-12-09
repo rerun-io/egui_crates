@@ -246,12 +246,9 @@ pub enum WebViewEvent {
     ///
     /// On the web, a page loaded from a URL has no `window.ipc`. It sends messages with
     /// `window.parent.postMessage(text, "*")` instead, and only string messages are reported.
+    /// A browser page can transfer a `MessagePort` with its first string to exchange subsequent messages.
+    /// A web view has one message queue. If a page supplies multiple ports, delivery is unspecified.
     Message(String),
-
-    /// A browser page sent a string and transferred a port, or sent a string on that port.
-    /// A new port replaces the previous one. Replies to a replaced port are discarded.
-    #[cfg(target_arch = "wasm32")]
-    PortMessage { port: egui::Id, message: String },
 
     /// Something that the page was asked to do failed, such as [`WebViewInstance::back`] on the
     /// web for a cross-origin page.

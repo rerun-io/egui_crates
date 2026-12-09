@@ -72,9 +72,9 @@ pub trait Backend: std::fmt::Debug {
     /// asynchronously, so exceptions it throws are not reported.
     fn evaluate_script(&mut self, script: &JavaScript);
 
-    /// Sends a string to a port from [`WebViewEvent::PortMessage`], if it is still connected.
+    /// Sends a string on the page’s message queue, if the page supplied a port.
     #[cfg(target_arch = "wasm32")]
-    fn post_on_port(&mut self, _port: egui::Id, _message: &str) {}
+    fn post_message(&mut self, _message: &str) {}
 
     /// Reloads the current page. See [`crate::WebViewInstance::reload`].
     fn reload(&mut self);
