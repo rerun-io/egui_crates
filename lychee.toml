@@ -74,6 +74,10 @@ exclude = [
   'https://fonts.gstatic.com/',    # Font API entrypoint, not a link.
   'https://tel.rerun.io/',         # Analytics endpoint.
 
+  # CEF's build server. `egui_webview` appends the archive's name to it. The root itself
+  # answers 403, and pages below it are still checked.
+  '^https://cef-builds\.spotifycdn\.com/?$',
+
   # GitHub media assets (videos/images) require auth and can be inaccessible to link checkers.
   'https://github.com/user-attachments',
 

@@ -38,15 +38,29 @@ default = ["system-webview"]
 #!
 #! For a CEF-only build, turn off the default features and enable `cef`.
 #!
-#! The `WKWebView` backend needs eframe's wgpu renderer. CEF downloads about 1 GB at build time,
-#! and on Windows and macOS requires CMake and Ninja.
+#! The `WKWebView` backend needs eframe's wgpu renderer. The CEF build doesn't download CEF. The
+#! app finds it at run time, or downloads it with `cef_install`.
 
 ## Build the CEF (Chromium) backend, which renders pages off screen into egui textures.
-cef = ["dep:base64", "dep:cef", "dep:parking_lot", "dep:tempfile", "dep:winit"]
+# `cef/runtime-linking` keeps the app from linking to CEF on Linux and Windows, so it starts
+# without it. On macOS, `cef` always loads CEF at run time.
+cef = [
+  "dep:base64",
+  "dep:cef",
+  "dep:dirs",
+  "dep:parking_lot",
+  "dep:tempfile",
+  "dep:winit",
+  "cef/runtime-linking",
+]
 
 ## Make Chromium's sandbox available to CEF's helper processes. On its own, it changes nothing:
 ## the app turns the sandbox on with `CefInitOptions::sandbox`.
 cef-sandbox = ["cef", "cef/sandbox"]
+
+## Let the app download CEF at run time, with `cef_install`. Nothing is downloaded unless the
+## app calls it.
+cef-download = ["cef", "dep:bzip2", "dep:sha1_smol", "dep:tar", "dep:ureq"]
 
 ## Build the system webview backend on macOS: a `WKWebView` below egui's surface. It does
 ## nothing on other platforms.
@@ -111,9 +125,15 @@ web-sys = { workspace = true, features = [
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 base64 = { workspace = true, optional = true }
+bzip2 = { workspace = true, optional = true }
 cef = { workspace = true, optional = true }
+# Finds the platform's cache folder, the default place for CEF.
+dirs = { workspace = true, optional = true }
 parking_lot = { workspace = true, optional = true }
+sha1_smol = { workspace = true, optional = true }
+tar = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
+ureq = { workspace = true, optional = true }
 # Converts egui keys to the platform scancodes that CEF expects, which egui's key events don't
 # carry.
 winit = { workspace = true, optional = true }

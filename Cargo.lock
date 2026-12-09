@@ -849,31 +849,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cef"
-version = "156.7.0+156.0.31"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "292ba28510070fe38679adb866cb0dc2f8b5ccced8fd29e56e561ccda98b8cfb"
-dependencies = [
- "cef-dll-sys",
- "libloading 0.9.0",
- "objc2 0.6.5",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "cef-dll-sys"
-version = "156.7.0+156.0.31"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdb47aa0db7e12990e90e37f5295ca7ec54446b35142ee8399442b53b9014f56"
-dependencies = [
- "anyhow",
- "cc",
- "cmake",
- "download-cef",
- "serde_json",
-]
-
-[[package]]
 name = "cesu8"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -959,15 +934,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "052af7878466feccda12ba7a6a67d019d712f296809559b47c12c8cc196d3a9a"
 dependencies = [
  "error-code",
-]
-
-[[package]]
-name = "cmake"
-version = "0.1.58"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
-dependencies = [
- "cc",
 ]
 
 [[package]]
@@ -1921,8 +1887,9 @@ name = "egui_webview"
 version = "0.1.0"
 dependencies = [
  "base64",
- "cef",
+ "bzip2",
  "cfg_aliases",
+ "dirs",
  "document-features",
  "eframe 0.38.0",
  "egui 0.38.0",
@@ -1938,8 +1905,12 @@ dependencies = [
  "parking_lot",
  "profiling",
  "raw-window-handle",
+ "re_cef",
+ "sha1_smol",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
+ "ureq",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -4568,6 +4539,32 @@ checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
+]
+
+[[package]]
+name = "re_cef"
+version = "0.1.0+158.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e4017e28028018f1c6b43abade93376c8f48a4eefe10c3a70c6c6e35aeea564"
+dependencies = [
+ "libloading 0.9.0",
+ "objc2 0.6.5",
+ "re_cef_dll_sys",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "re_cef_dll_sys"
+version = "0.1.0+158.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16e5c9fdac8a6eba0987b7d8f37795b35c2f2c8093f47a5796dc6a9d8f9563d7"
+dependencies = [
+ "anyhow",
+ "cfg_aliases",
+ "download-cef",
+ "libloading 0.9.0",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
