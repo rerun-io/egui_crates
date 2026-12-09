@@ -28,6 +28,18 @@ async function expectState(page: Page, expected: Partial<AppState>): Promise<voi
     .toMatchObject(expected);
 }
 
+/**
+ * Presses `key`, and expects the focus to move to `element` of the page.
+ *
+ * Checks egui's focus first. Checking the focus inside the page grants the page user activation,
+ * which lets the page focus its element even when it otherwise couldn't.
+ */
+async function pressToFocus(page: Page, key: "Tab" | "Shift+Tab", element: Locator): Promise<void> {
+  await page.keyboard.press(key);
+  await expectState(page, { eguiFocus: "page" });
+  await expect(element).toBeFocused();
+}
+
 const test = base.extend<{ frame: FrameLocator }>({
   frame: async ({ page }, use) => {
     const errors: Error[] = [];
@@ -55,35 +67,34 @@ test("Tab and Shift-Tab move the focus through egui and the page", async ({ page
   await page.mouse.click(EMPTY_CANVAS.x, EMPTY_CANVAS.y);
 
   const elements = ["#a", "#b", "#send"].map((selector) => frame.locator(selector));
-  async function tabToElement(key: "Tab" | "Shift+Tab", element: Locator) {
-    await page.keyboard.press(key);
-    await expect(element).toBeFocused();
-    await expectState(page, { eguiFocus: "page" });
-  }
 
   await page.keyboard.press("Tab");
   await expectState(page, { eguiFocus: "before" });
 
-  // On first entry the focus parks just outside the iframe for one Tab.
-  await page.keyboard.press("Tab");
-  await expectState(page, { eguiFocus: "page" });
-  await expect(frame.owner()).not.toBeFocused();
-
   for (const element of elements) {
-    await tabToElement("Tab", element);
+    await pressToFocus(page, "Tab", element);
   }
   await page.keyboard.press("Tab");
   await expectState(page, { eguiFocus: "after" });
   await expect(frame.owner()).not.toBeFocused();
 
   for (const element of elements.toReversed()) {
-    await tabToElement("Shift+Tab", element);
+    await pressToFocus(page, "Shift+Tab", element);
   }
   await page.keyboard.press("Shift+Tab");
   await expectState(page, { eguiFocus: "before" });
   await expect(frame.owner()).not.toBeFocused();
 
-  await tabToElement("Tab", elements[0]);
+  await pressToFocus(page, "Tab", elements[0]);
+});
+
+test("Shift-Tab into the page focuses its last element", async ({ page, frame }) => {
+  await page.mouse.click(EMPTY_CANVAS.x, EMPTY_CANVAS.y);
+
+  await page.keyboard.press("Shift+Tab");
+  await expectState(page, { eguiFocus: "after" });
+
+  await pressToFocus(page, "Shift+Tab", frame.locator("#send"));
 });
 
 test("clicking the iframe and the canvas transfers focus", async ({ page, frame }) => {

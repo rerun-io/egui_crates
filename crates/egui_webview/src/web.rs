@@ -548,34 +548,41 @@ impl Backend for IframeBackend {
     }
 
     fn focus(&mut self, direction: FocusDirection) {
-        // From an edge, the browser's next Tab (or Shift-Tab) moves the focus into the page,
-        // whatever its origin.
-        let [before, after] = &self.focus_edges;
-        let focused = match direction {
-            FocusDirection::Next => before.element.focus(),
-            FocusDirection::Previous => after.element.focus(),
-            _ => self.iframe.focus(),
-        };
-        if let Err(err) = focused {
-            self.report(CommandKind::Internal, js_error(err));
+        // In a page that runs the app's scripts, focus the element directly instead of parking
+        // the focus on an edge. Don't queue the script while the page loads, because the focus
+        // may have moved elsewhere by the time it runs.
+        let script = crate::backend::focus_script(direction)
+            .filter(|_| self.loaded.get() && runs_app_scripts(&self.iframe));
+        if let Some(script) = &script {
+            // Chromium ignores `focus()` in a cross-origin page, such as a sandboxed `srcdoc`
+            // page, unless its frame has the focus, or the user clicked or pressed a key in the
+            // page in the last few seconds. So focus the frame first.
+            if let Err(err) = self.iframe.focus() {
+                self.report(CommandKind::Internal, js_error(err));
+            }
+            if let Err(err) = run_script(&self.iframe, script) {
+                self.report(CommandKind::Internal, err);
+            }
+        } else {
+            // From an edge, the browser's next Tab (or Shift-Tab) moves the focus into the page,
+            // whatever its origin.
+            let [before, after] = &self.focus_edges;
+            let focused = match direction {
+                FocusDirection::Next => before.element.focus(),
+                FocusDirection::Previous => after.element.focus(),
+                _ => self.iframe.focus(),
+            };
+            if let Err(err) = focused {
+                self.report(CommandKind::Internal, js_error(err));
+            }
         }
         // If an edge's `focus` event fired, it was for this call, not for the focus leaving
         // the page.
         self.focus_left.set(None);
-        self.focus_parked.set(matches!(
-            direction,
-            FocusDirection::Next | FocusDirection::Previous
-        ));
-        // In a page that runs the app's scripts, focus the element directly instead of waiting
-        // for that Tab. Don't queue the script while the page loads, because the focus may
-        // have moved elsewhere by the time it runs.
-        if let Some(script) = crate::backend::focus_script(direction)
-            && self.loaded.get()
-            && runs_app_scripts(&self.iframe)
-            && let Err(err) = run_script(&self.iframe, &script)
-        {
-            self.report(CommandKind::Internal, err);
-        }
+        self.focus_parked.set(
+            script.is_none()
+                && matches!(direction, FocusDirection::Next | FocusDirection::Previous),
+        );
     }
 
     fn blur(&mut self) {
