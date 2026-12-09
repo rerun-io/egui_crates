@@ -59,6 +59,8 @@ log = { version = "0.4.35", features = ["std"] }
 parking_lot = "0.12.5" # 0.13 would duplicate the 0.12 that eframe, arboard, and others pull in. Bump once they move.
 profiling = { version = "1.0.18", default-features = false }
 ron = "0.12.3"
+# Only for `CryptoProvider::get_default`. The app picks the provider.
+rustls = { version = "0.23.46", default-features = false, features = ["std"] }
 rmcp = { version = "3.11", features = ["server", "macros", "transport-io", "schemars"] }
 schemars = "1.2"
 serde = { version = "1.0", features = ["derive"] }
@@ -78,7 +80,8 @@ tokio = { version = "1.54", features = [
   "signal",
 ] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-ureq = "3.5.1"
+# No TLS here: the `cef-download` features of egui_webview pick it.
+ureq = { version = "3.5.1", default-features = false }
 url = "2.5"
 vec1 = { version = "1.12", default-features = false }
 wasm-bindgen = "0.2.130"

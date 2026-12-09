@@ -78,7 +78,7 @@
 //!   to `Runtime::with_cef_options`. By default, nothing persists.
 //! - CEF is loaded when the first webview needs it. The app starts without CEF's files, which
 //!   are over 1 GiB. `cef_status` says whether they are on the machine, and
-//!   `CefInitOptions::cef_dir` says where they go. With the `cef-download` feature,
+//!   `CefInitOptions::cef_dir` says where they go. With a `cef-download` feature,
 //!   `cef_install` downloads them there. Ask the user first.
 //! - CEF's helper processes run without Chromium's sandbox, unless `CefInitOptions::sandbox` is
 //!   `true`, which needs the `cef-sandbox` feature. Without the sandbox, only show pages you
@@ -118,7 +118,7 @@ pub use chromium::{
     CefError, CefInitOptions, CefInstallError, CefInstallStatus, CefLogSeverity, CefOptions,
     CefProcess, run_subprocess as run_cef_subprocess, status as cef_status,
 };
-#[cfg(all(feature = "cef-download", cef_backend))]
+#[cfg(cef_download)]
 pub use chromium::{download_size as cef_download_size, install as cef_install};
 pub use code::{Css, JavaScript};
 pub use instance::{WebViewInstance, WebViewResponse};

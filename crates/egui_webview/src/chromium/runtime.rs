@@ -29,7 +29,7 @@ use egui::Ui;
 use self::open_browsers::OpenBrowsers;
 use super::context::Context;
 use super::error::CefError;
-#[cfg(feature = "cef-download")]
+#[cfg(cef_download)]
 use super::error::CefInstallError;
 use super::install::{self, CefInstallStatus};
 use super::temp_cache::TempCacheDir;
@@ -497,7 +497,7 @@ pub fn status() -> CefInstallStatus {
 /// CEF shows its page.
 ///
 /// Only call this after the user agreed to the download.
-#[cfg(feature = "cef-download")]
+#[cfg(cef_download)]
 pub fn install(ctx: &egui::Context) {
     if status().is_installed() {
         return;
@@ -512,13 +512,13 @@ pub fn install(ctx: &egui::Context) {
 /// The size in bytes of the archive that [`install()`] downloads.
 ///
 /// Show it before the user agrees to the download.
-#[cfg(feature = "cef-download")]
+#[cfg(cef_download)]
 pub fn download_size() -> u64 {
     cef::sys::ARCHIVE_SIZE
 }
 
 /// Why [`install()`] can't install CEF, if it can't.
-#[cfg(feature = "cef-download")]
+#[cfg(cef_download)]
 pub fn can_install() -> Result<(), CefInstallError> {
     install_target().map(|_| ())
 }
@@ -527,12 +527,17 @@ pub fn can_install() -> Result<(), CefInstallError> {
 /// are from the options of the [`Runtime`].
 ///
 /// `None` if CEF was found, so that there is nothing to install.
-#[cfg(feature = "cef-download")]
+#[cfg(cef_download)]
 fn install_target() -> Result<Option<(PathBuf, Option<Url>)>, CefInstallError> {
     match &*lock_state() {
         State::Unchecked => Err(CefInstallError::NoRuntime),
         State::Ready { options, .. } => {
             let cef_dir = options.cef_dir.clone().ok_or(CefInstallError::NoCefDir)?;
+            // Without a provider, ureq would panic on the download's thread.
+            #[cfg(tls_needs_provider)]
+            if rustls::crypto::CryptoProvider::get_default().is_none() {
+                return Err(CefInstallError::NoTlsProvider);
+            }
             Ok(Some((cef_dir, options.download_url.clone())))
         }
         State::Running { .. } | State::Failed(_) | State::ShutDown => Ok(None),
