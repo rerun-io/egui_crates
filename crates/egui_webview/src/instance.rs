@@ -455,6 +455,11 @@ impl WebViewInstance {
         self.backend.evaluate_script(&script.into());
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn post_on_port(&mut self, port: Id, message: &str) {
+        self.backend.post_on_port(port, message);
+    }
+
     /// Reloads the current page.
     ///
     /// A page given as [`WebViewSource::Html`] is loaded again from that HTML.

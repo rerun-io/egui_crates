@@ -248,6 +248,11 @@ pub enum WebViewEvent {
     /// `window.parent.postMessage(text, "*")` instead, and only string messages are reported.
     Message(String),
 
+    /// A browser page sent a string and transferred a port, or sent a string on that port.
+    /// A new port replaces the previous one. Replies to a replaced port are discarded.
+    #[cfg(target_arch = "wasm32")]
+    PortMessage { port: egui::Id, message: String },
+
     /// Something that the page was asked to do failed, such as [`WebViewInstance::back`] on the
     /// web for a cross-origin page.
     ///

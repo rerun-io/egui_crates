@@ -224,6 +224,8 @@ impl WebViews {
                 match command {
                     Command::Load(source) => instance.load(&source),
                     Command::EvaluateScript(script) => instance.evaluate_script(script),
+                    #[cfg(target_arch = "wasm32")]
+                    Command::PostOnPort(port, message) => instance.post_on_port(port, &message),
                     Command::Reload => instance.reload(),
                     Command::Back => instance.back(),
                     Command::Forward => instance.forward(),
@@ -569,6 +571,12 @@ impl WebView<'_> {
     /// Runs `script` in the page of `id`. See [`WebViewInstance::evaluate_script`].
     pub fn evaluate_script(ctx: &Context, id: impl Into<Id>, script: impl Into<JavaScript>) {
         push_command(ctx, id.into(), Command::EvaluateScript(script.into()));
+    }
+
+    /// Sends a string back on the port that delivered a [`WebViewEvent::PortMessage`].
+    #[cfg(target_arch = "wasm32")]
+    pub fn post_on_port(ctx: &Context, id: impl Into<Id>, port: Id, message: String) {
+        push_command(ctx, id.into(), Command::PostOnPort(port, message));
     }
 
     /// Reloads the page of `id`.
