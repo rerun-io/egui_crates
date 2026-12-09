@@ -487,7 +487,7 @@ impl<'a> WebView<'a> {
     /// If the page can't be created, this shows the error as text in the page's rect.
     ///
     /// If it can't be created because CEF isn't installed, this shows that, with a button
-    /// that downloads CEF if the `cef-download` feature is on, and then the progress. The page
+    /// that downloads CEF if a `cef-download` feature is on, and then the progress. The page
     /// appears when CEF is there.
     ///
     /// In both cases, [`WebViewResponse::error`] says why there is no page.
@@ -704,7 +704,7 @@ fn missing_cef_ui(ui: &mut Ui, rect: egui::Rect) {
 
 /// Tells the user that CEF is missing, and lets them install it. Returns the status it showed.
 ///
-/// - Not installed: a text, and a button that calls `cef_install`. The button needs the
+/// - Not installed: a text, and a button that calls `cef_install`. The button needs a
 ///   `cef-download` feature, and a `CefInitOptions::cef_dir` to install into.
 /// - Installing: the progress of the download.
 /// - Failed: the error, and a button to try again.
@@ -775,7 +775,7 @@ pub fn cef_install_ui(ui: &mut Ui) -> crate::CefInstallStatus {
 #[cfg(cef_backend)]
 fn install_button(ui: &mut Ui, text: &str) {
     cfg_select! {
-        feature = "cef-download" => {
+        cef_download => {
             match crate::chromium::can_install() {
                 Ok(()) => {
                     #[expect(clippy::cast_precision_loss)] // Mebibytes for a button text.

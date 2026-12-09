@@ -18,7 +18,7 @@ use super::runtime::CefInitOptions;
 pub enum CefInstallStatus {
     /// CEF's files weren't found. A webview can't show a page until they are there.
     ///
-    /// With the `cef-download` feature, `cef_install` downloads them.
+    /// With a `cef-download` feature, `cef_install` downloads them.
     NotInstalled,
 
     /// `cef_install` is downloading and unpacking CEF.
@@ -121,12 +121,12 @@ fn env_dir() -> Option<PathBuf> {
 }
 
 cfg_select! {
-    feature = "cef-download" => {
+    cef_download => {
         mod download;
         pub use download::{fail, install, status};
     }
     _ => {
-        /// No install can run without the `cef-download` feature, so there is never one to
+        /// No install can run without a `cef-download` feature, so there is never one to
         /// report.
         pub fn status() -> Option<CefInstallStatus> {
             None
