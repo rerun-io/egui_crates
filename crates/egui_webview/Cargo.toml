@@ -105,7 +105,6 @@ web-sys = { workspace = true, features = [
   "KeyboardEvent",
   "Location",
   "MessageEvent",
-  "MessagePort",
   "Node",
   "Window",
 ] }

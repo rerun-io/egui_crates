@@ -455,8 +455,8 @@ impl WebViewInstance {
         self.backend.evaluate_script(&script.into());
     }
 
-    /// Sends a string to the page if it supplied a message port.
-    /// A web view has one message queue. If a page supplies multiple ports, delivery is unspecified.
+    /// Posts a string to the iframe’s current document, which receives a `message` event.
+    /// Delivery is not bound to the document that sent an earlier request.
     #[cfg(target_arch = "wasm32")]
     pub fn post_message(&mut self, message: &str) {
         self.backend.post_message(message);

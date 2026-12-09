@@ -72,7 +72,7 @@ pub trait Backend: std::fmt::Debug {
     /// asynchronously, so exceptions it throws are not reported.
     fn evaluate_script(&mut self, script: &JavaScript);
 
-    /// Sends a string on the page’s message queue, if the page supplied a port.
+    /// Posts a string to the current page without executing JavaScript in it.
     #[cfg(target_arch = "wasm32")]
     fn post_message(&mut self, _message: &str) {}
 

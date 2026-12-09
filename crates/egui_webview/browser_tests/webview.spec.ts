@@ -102,23 +102,17 @@ test("the app gets the messages that the page posts", async ({ page, frame }) =>
   await expectState(page, { messages: ["clicked"] });
 });
 
-test("a sandboxed page exchanges messages on its transferred port", async ({ frame }) => {
-  const replies = await frame.locator("body").evaluate(async () => {
-    const { port1, port2 } = new MessageChannel();
-    const messages: string[] = [];
-    return await new Promise<string[]>((resolve) => {
-      port1.onmessage = ({ data }) => {
-        messages.push(data);
-        if (messages.length === 1) port1.postMessage("query");
-        else {
-          port1.close();
-          resolve(messages);
-        }
-      };
-      window.parent.postMessage("connect", "*", [port2]);
+test("a sandboxed page receives a reply from the app", async ({ frame }) => {
+  const reply = await frame.locator("body").evaluate(() => new Promise<string>((resolve) => {
+    window.addEventListener("message", function receive(event) {
+      if (event.source === window.parent && typeof event.data === "string") {
+        window.removeEventListener("message", receive);
+        resolve(event.data);
+      }
     });
-  });
-  expect(replies).toEqual(["connect", "query"]);
+    window.parent.postMessage("ping", "*");
+  }));
+  expect(reply).toBe("ping");
 });
 
 test("text typed in the page stays in the page", async ({ page, frame }) => {
