@@ -178,9 +178,6 @@ pub struct CefInitOptions {
     /// `https://cdn.example.com/cef`. With `None`, the default, it is CEF's build server,
     /// `https://cef-builds.spotifycdn.com`.
     ///
-    /// Use it to serve CEF from a server of your own. An app that you ship then doesn't
-    /// depend on how long CEF's build server keeps a build.
-    ///
     /// The archive is downloaded from `<download_url>/<archive name>`. The name is the one
     /// on CEF's build server, such as `cef_binary_158.0.7+…_linux64_minimal.tar.bz2`.
     ///
