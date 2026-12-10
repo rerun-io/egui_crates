@@ -1225,6 +1225,36 @@ mod tests {
     }
 
     #[test]
+    fn an_app_that_follows_the_page_late_does_not_load_it_again() {
+        let mut harness = Harness::new(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+
+        // The page goes to b, and on to c before the app follows it to b.
+        harness.events.borrow_mut().extend([
+            WebViewEvent::Loading {
+                url: example_url("b"),
+            },
+            WebViewEvent::Loading {
+                url: example_url("c"),
+            },
+        ]);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+        harness.log();
+
+        harness.frame(vec![], |ui| {
+            show(ui, "b");
+        });
+        harness.frame(vec![], |ui| {
+            show(ui, "c");
+        });
+        assert_eq!(harness.log(), ["place", "place"]);
+    }
+
+    #[test]
     fn a_page_that_could_not_be_created_is_not_created_again() {
         let mut harness = Harness::new(true);
         for _ in 0..5 {
