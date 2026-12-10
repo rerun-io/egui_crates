@@ -160,7 +160,6 @@ pub struct WebViewResponse {
 /// Apps that show UI of their own for one backend, such as a CEF install UI, use
 /// [`Self::current`] to learn which backend their pages get.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum DefaultBackend {
     /// The platform's own webview in an embedded view: an `<iframe>` on the web, and a
     /// `WKWebView` on macOS.
