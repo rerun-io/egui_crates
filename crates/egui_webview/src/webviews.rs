@@ -68,9 +68,11 @@ struct Page {
     /// The source that [`WebView::show`] last asked for.
     source: Option<Arc<WebViewSource>>,
 
-    /// The URL of the document in the page, from its latest load. It differs from `source`
-    /// once the user follows a link.
-    url: Option<Url>,
+    /// The URLs that the page loaded since it was last told to load something, oldest first.
+    /// The last one is where the page is. It differs from `source` once the user follows a link.
+    ///
+    /// An app that follows the page asks for these in order, frames after the page got there.
+    visited: Vec<Url>,
 
     /// The page, or why it couldn't be created. A failed page is tried again when the source
     /// changes, or when it failed because CEF was missing and CEF is installed now.
@@ -205,9 +207,13 @@ impl WebViews {
                 // The builder was told to show something else.
                 if let Ok(instance) = &mut page.instance {
                     // An app that follows the page, such as by showing the URL of a link that
-                    // the user clicked, asks for where the page already is.
-                    if !is_at(page.url.as_ref(), new) {
+                    // the user clicked, asks for where the page is or was on its way there.
+                    // The URLs before that one are behind it, so asking for them loads them.
+                    if let Some(index) = page.visited.iter().position(|url| is_at(url, new)) {
+                        page.visited.drain(..index);
+                    } else {
                         instance.load(new);
+                        page.visited.clear();
                     }
                 } else {
                     is_new_page = true;
@@ -222,7 +228,7 @@ impl WebViews {
                 id,
                 instance: create_page(create, ctx, id, source.as_deref(), trust),
                 source,
-                url: None,
+                visited: Vec::new(),
             })
         };
 
@@ -242,7 +248,10 @@ impl WebViews {
             let mut focus_change = None;
             for command in commands {
                 match command {
-                    Command::Load(source) => instance.load(&source),
+                    Command::Load(source) => {
+                        instance.load(&source);
+                        page.visited.clear();
+                    }
                     Command::EvaluateScript(script) => instance.evaluate_script(script),
                     Command::Reload => instance.reload(),
                     Command::Back => instance.back(),
@@ -266,7 +275,7 @@ impl WebViews {
             events = instance.take_events();
             for event in &events {
                 if let WebViewEvent::Loading { url } | WebViewEvent::Loaded { url } = event {
-                    page.url = Some(url.clone());
+                    page.visited.push(url.clone());
                 }
             }
 
@@ -336,8 +345,8 @@ fn cef_is_installed() -> bool {
 }
 
 /// Is the document at `url` the one that `source` asks for?
-fn is_at(url: Option<&Url>, source: &WebViewSource) -> bool {
-    matches!(source, WebViewSource::Url(wanted) if Some(wanted) == url)
+fn is_at(url: &Url, source: &WebViewSource) -> bool {
+    matches!(source, WebViewSource::Url(wanted) if wanted == url)
 }
 
 /// A web page, shown with one call:
@@ -1252,6 +1261,12 @@ mod tests {
             show(ui, "c");
         });
         assert_eq!(harness.log(), ["place", "place"]);
+
+        // b is behind the page now, so asking for it again is a navigation.
+        harness.frame(vec![], |ui| {
+            show(ui, "b");
+        });
+        assert_eq!(harness.log(), ["load https://b.example/", "place"]);
     }
 
     #[test]
