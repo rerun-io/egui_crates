@@ -200,6 +200,10 @@ impl WebBackend {
     fn from_env() -> Option<Self> {
         let name = std::env::var(Self::ENV_VAR).ok()?;
         if name == "cef" {
+            log::debug!(
+                "egui_webview: using the CEF backend because of {}={name:?}",
+                Self::ENV_VAR
+            );
             Some(Self::Cef)
         } else {
             log::warn!(
