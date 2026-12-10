@@ -7,7 +7,6 @@ use crate::{PageCrashError, PageLoadError, Url, WebViewEvent};
 /// It follows the page's [`WebViewEvent`]s, so it is only as good as what the backend reports.
 /// On the web, for example, a failed load is [`Self::Loaded`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum PageStatus {
     /// No document has started to load.
     ///

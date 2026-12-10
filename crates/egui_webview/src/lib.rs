@@ -185,7 +185,6 @@ impl From<Url> for WebViewSource {
 
 /// Events returned by the webview.
 #[derive(Clone, Debug)]
-#[non_exhaustive]
 pub enum WebViewEvent {
     /// A page started loading.
     Loading {
@@ -274,7 +273,6 @@ pub enum WebViewEvent {
 
 /// What the page was asked to do. See [`WebViewEvent::CommandFailed`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum CommandKind {
     /// [`WebViewInstance::back`], or [`WebView::back`].
     Back,
@@ -317,7 +315,6 @@ pub(crate) fn reported_url(url: &str) -> Option<Url> {
 ///
 /// It is cheap to clone.
 #[derive(Clone, Debug, thiserror::Error)]
-#[non_exhaustive]
 pub enum Error {
     /// No [`Runtime`] is running on this thread. Never happens on the web.
     #[error(

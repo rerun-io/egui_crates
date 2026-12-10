@@ -14,7 +14,6 @@ use super::runtime::CefInitOptions;
 
 /// Whether CEF is on this machine. See [`crate::cef_status`].
 #[derive(Clone, Debug)]
-#[non_exhaustive]
 pub enum CefInstallStatus {
     /// CEF's files weren't found. A webview can't show a page until they are there.
     ///

@@ -3,7 +3,6 @@
 /// An error from a backend built on [wry](https://github.com/tauri-apps/wry), such as the
 /// `WKWebView` backend on macOS.
 #[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
 pub enum WryError {
     /// A webview was created on another thread than the main thread.
     #[error("egui_webview: create webviews on the main thread")]
