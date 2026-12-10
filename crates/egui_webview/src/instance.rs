@@ -156,8 +156,12 @@ pub struct WebViewResponse {
 }
 
 /// The backends that [`WebViewInstance::new`] chooses from.
+///
+/// Apps that show UI of their own for one backend, such as a CEF install UI, use
+/// [`Self::current`] to learn which backend their pages get.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DefaultBackend {
+#[non_exhaustive]
+pub enum DefaultBackend {
     /// The platform's own webview in an embedded view: an `<iframe>` on the web, and a
     /// `WKWebView` on macOS.
     Platform,
@@ -168,15 +172,27 @@ enum DefaultBackend {
 
 impl DefaultBackend {
     /// The environment variable that overrides [`Self::FOR_TARGET`] at run time.
-    const ENV_VAR: &str = "EGUI_WEBVIEW_BACKEND";
+    ///
+    /// The only value it takes is `cef`.
+    pub const ENV_VAR: &str = "EGUI_WEBVIEW_BACKEND";
 
     /// The backend of the target platform and features, chosen at compile time: CEF where the
     /// build has no system webview.
-    const FOR_TARGET: Self = if cfg!(platform_backend) {
+    ///
+    /// [`Self::ENV_VAR`] can override it; see [`Self::current`].
+    pub const FOR_TARGET: Self = if cfg!(platform_backend) {
         Self::Platform
     } else {
         Self::Cef
     };
+
+    /// The backend that [`WebViewInstance::new`] and [`crate::WebViews`] use for new pages.
+    ///
+    /// That is [`Self::FOR_TARGET`], unless [`Self::ENV_VAR`] is set. It doesn't say whether
+    /// the backend is in this build; see [`crate::is_supported`].
+    pub fn current() -> Self {
+        Self::from_env().unwrap_or(Self::FOR_TARGET)
+    }
 
     /// The backend that [`Self::ENV_VAR`] names, if it is set to a known one.
     fn from_env() -> Option<Self> {
@@ -190,11 +206,6 @@ impl DefaultBackend {
             );
             None
         }
-    }
-
-    /// The backend that [`WebViewInstance::new`] uses.
-    fn pick() -> Self {
-        Self::from_env().unwrap_or(Self::FOR_TARGET)
     }
 }
 
@@ -229,7 +240,7 @@ impl WebViewInstance {
     ) -> Result<Self, Error> {
         #[cfg(not(target_arch = "wasm32"))]
         crate::Runtime::engine()?;
-        match DefaultBackend::pick() {
+        match DefaultBackend::current() {
             DefaultBackend::Cef => {
                 _ = embedded_views;
                 cfg_select! {
@@ -264,7 +275,7 @@ impl WebViewInstance {
     /// its rect, so this is known before the page exists. A CEF page has nothing to paint
     /// before it exists.
     pub(crate) fn default_widget() -> Option<Arc<dyn PageWidget>> {
-        match DefaultBackend::pick() {
+        match DefaultBackend::current() {
             DefaultBackend::Platform => Some(Arc::new(crate::EmbeddedWidget)),
             DefaultBackend::Cef => None,
         }

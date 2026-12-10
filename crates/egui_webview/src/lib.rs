@@ -121,7 +121,7 @@ pub use chromium::{
 #[cfg(cef_download)]
 pub use chromium::{download_size as cef_download_size, install as cef_install};
 pub use code::{Css, JavaScript};
-pub use instance::{WebViewInstance, WebViewResponse};
+pub use instance::{DefaultBackend, WebViewInstance, WebViewResponse};
 pub use page_error::{PageCrashError, PageCrashKind, PageLoadError, PageLoadErrorKind};
 pub use page_status::PageStatus;
 pub use runtime::Runtime;
