@@ -160,7 +160,7 @@ pub struct WebViewResponse {
 /// Apps that show UI of their own for one backend, such as a CEF install UI, use
 /// [`Self::current`] to learn which backend their pages get.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DefaultBackend {
+pub enum WebBackend {
     /// The platform's own webview in an embedded view: an `<iframe>` on the web, and a
     /// `WKWebView` on macOS.
     Platform,
@@ -169,7 +169,7 @@ pub enum DefaultBackend {
     Cef,
 }
 
-impl DefaultBackend {
+impl WebBackend {
     /// The environment variable that overrides [`Self::FOR_TARGET`] at run time.
     ///
     /// The only value it takes is `cef`.
@@ -192,7 +192,7 @@ impl DefaultBackend {
     ///
     /// The environment variable is read only once, so this is cheap to call every frame.
     pub fn current() -> Self {
-        static CURRENT: std::sync::OnceLock<DefaultBackend> = std::sync::OnceLock::new();
+        static CURRENT: std::sync::OnceLock<WebBackend> = std::sync::OnceLock::new();
         *CURRENT.get_or_init(|| Self::from_env().unwrap_or(Self::FOR_TARGET))
     }
 
@@ -242,8 +242,8 @@ impl WebViewInstance {
     ) -> Result<Self, Error> {
         #[cfg(not(target_arch = "wasm32"))]
         crate::Runtime::engine()?;
-        match DefaultBackend::current() {
-            DefaultBackend::Cef => {
+        match WebBackend::current() {
+            WebBackend::Cef => {
                 _ = embedded_views;
                 cfg_select! {
                     cef_backend => { Self::new_cef(ctx, id, source) }
@@ -253,7 +253,7 @@ impl WebViewInstance {
                     }
                 }
             }
-            DefaultBackend::Platform => {
+            WebBackend::Platform => {
                 cfg_select! {
                     platform_backend => {
                         let backend = PlatformBackend::new(ctx, source, embedded_views)?;
@@ -277,9 +277,9 @@ impl WebViewInstance {
     /// its rect, so this is known before the page exists. A CEF page has nothing to paint
     /// before it exists.
     pub(crate) fn default_widget() -> Option<Arc<dyn PageWidget>> {
-        match DefaultBackend::current() {
-            DefaultBackend::Platform => Some(Arc::new(crate::EmbeddedWidget)),
-            DefaultBackend::Cef => None,
+        match WebBackend::current() {
+            WebBackend::Platform => Some(Arc::new(crate::EmbeddedWidget)),
+            WebBackend::Cef => None,
         }
     }
 
