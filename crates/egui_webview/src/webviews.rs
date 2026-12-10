@@ -19,6 +19,14 @@ type Create = Box<dyn FnMut(&Context, Id, &WebViewSource) -> Result<WebViewInsta
 #[cfg(cef_backend)]
 const MIB: u64 = 1024 * 1024;
 
+/// For how many passes a URL that the page has left still counts as where the page is.
+///
+/// An app that follows the page learns of a load in the next frame, and may only ask for its
+/// URL in the frame after, such as when it applies changes to its state at the start of a
+/// frame. Each frame is up to two passes with egui's default `max_passes`, and this is twice
+/// that. It is still too short for a user to ask for an earlier URL on purpose.
+const FOLLOW_LAG_PASSES: u64 = 8;
+
 /// Owns the pages of every [`WebView`] in an app.
 ///
 /// Keep one in your app, and call [`Self::update`] from [`eframe::App::output_hook`]:
@@ -68,15 +76,35 @@ struct Page {
     /// The source that [`WebView::show`] last asked for.
     source: Option<Arc<WebViewSource>>,
 
-    /// The URLs that the page loaded since it was last told to load something, oldest first.
-    /// The last one is where the page is. It differs from `source` once the user follows a link.
+    /// Where the page is, and where it was in the last [`FOLLOW_LAG_PASSES`] passes, oldest
+    /// first. Only the loads since the page was last told to load something count.
     ///
+    /// The last one is where the page is. It differs from `source` once the user follows a link.
     /// An app that follows the page asks for these in order, frames after the page got there.
-    visited: Vec<Url>,
+    visited: Vec<Visit>,
 
     /// The page, or why it couldn't be created. A failed page is tried again when the source
     /// changes, or when it failed because CEF was missing and CEF is installed now.
     instance: Result<WebViewInstance, Error>,
+}
+
+/// A document that a page loaded.
+struct Visit {
+    url: Url,
+
+    /// The number of the root viewport's next pass when the page reported the load.
+    pass: u64,
+}
+
+impl Page {
+    /// Forgets the URLs that the page left more than [`FOLLOW_LAG_PASSES`] passes ago.
+    /// `pass` is the number of the root viewport's next pass.
+    fn forget_old_visits(&mut self, pass: u64) {
+        let current = self.visited.pop();
+        self.visited
+            .retain(|visit| pass <= visit.pass + FOLLOW_LAG_PASSES);
+        self.visited.extend(current);
+    }
 }
 
 impl std::fmt::Debug for WebViews {
@@ -201,6 +229,7 @@ impl WebViews {
             if let Ok(instance) = &mut page.instance {
                 instance.set_trust(trust);
             }
+            page.forget_old_visits(pass);
             if let Some(new) = &source
                 && page.source.as_ref() != Some(new)
             {
@@ -209,7 +238,8 @@ impl WebViews {
                     // An app that follows the page, such as by showing the URL of a link that
                     // the user clicked, asks for where the page is or was on its way there.
                     // The URLs before that one are behind it, so asking for them loads them.
-                    if let Some(index) = page.visited.iter().position(|url| is_at(url, new)) {
+                    let followed = page.visited.iter().position(|visit| is_at(&visit.url, new));
+                    if let Some(index) = followed {
                         page.visited.drain(..index);
                     } else {
                         instance.load(new);
@@ -274,8 +304,14 @@ impl WebViews {
             pending_focus_change = instance.poll_focus();
             events = instance.take_events();
             for event in &events {
-                if let WebViewEvent::Loading { url } | WebViewEvent::Loaded { url } = event {
-                    page.visited.push(url.clone());
+                // A document reports both events, and only counts once.
+                if let WebViewEvent::Loading { url } | WebViewEvent::Loaded { url } = event
+                    && page.visited.last().map(|visit| &visit.url) != Some(url)
+                {
+                    page.visited.push(Visit {
+                        url: url.clone(),
+                        pass,
+                    });
                 }
             }
 
@@ -1263,6 +1299,35 @@ mod tests {
         assert_eq!(harness.log(), ["place", "place"]);
 
         // b is behind the page now, so asking for it again is a navigation.
+        harness.frame(vec![], |ui| {
+            show(ui, "b");
+        });
+        assert_eq!(harness.log(), ["load https://b.example/", "place"]);
+    }
+
+    #[test]
+    fn asking_for_a_url_that_the_page_left_long_ago_loads_it() {
+        let mut harness = Harness::new(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+
+        // The page goes to b, and on to c. The app doesn't follow it.
+        harness.events.borrow_mut().extend([
+            WebViewEvent::Loading {
+                url: example_url("b"),
+            },
+            WebViewEvent::Loading {
+                url: example_url("c"),
+            },
+        ]);
+        for _ in 0..=FOLLOW_LAG_PASSES {
+            harness.frame(vec![], |ui| {
+                show(ui, "a");
+            });
+        }
+        harness.log();
+
         harness.frame(vec![], |ui| {
             show(ui, "b");
         });
