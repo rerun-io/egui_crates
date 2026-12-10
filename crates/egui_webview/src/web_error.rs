@@ -4,7 +4,6 @@
 ///
 /// It is in [`crate::Error::Backend`].
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
 pub enum WebError {
     /// The [`eframe::EmbeddedViews`] aren't attached to a canvas, so there is no place for
     /// the page.

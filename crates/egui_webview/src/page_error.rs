@@ -17,7 +17,6 @@ pub struct PageLoadError {
 
 /// What went wrong when a page failed to load. See [`PageLoadError`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum PageLoadErrorKind {
     /// The server's certificate is not valid, for example because it expired.
     Certificate,
@@ -65,7 +64,6 @@ pub struct PageCrashError {
 
 /// How the process that runs a page ended. See [`PageCrashError`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum PageCrashKind {
     /// The process exited with an error code.
     AbnormalExit,

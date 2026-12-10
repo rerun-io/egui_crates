@@ -12,7 +12,6 @@ const MIB: u64 = 1024 * 1024;
 ///
 /// It is `Clone` because the first failure to start CEF is kept, and every later page reports it.
 #[derive(Clone, Debug, thiserror::Error)]
-#[non_exhaustive]
 pub enum CefError {
     /// A webview was created on another thread than the one that created the
     /// [`crate::Runtime`].
@@ -130,7 +129,6 @@ pub enum CefError {
 ///
 /// It is `Clone` because the app reads the status in every frame.
 #[derive(Clone, Debug, thiserror::Error)]
-#[non_exhaustive]
 pub enum CefInstallError {
     /// There is no [`crate::Runtime`], whose options say where to install CEF.
     #[error(
