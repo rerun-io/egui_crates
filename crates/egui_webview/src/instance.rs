@@ -189,8 +189,11 @@ impl DefaultBackend {
     ///
     /// That is [`Self::FOR_TARGET`], unless [`Self::ENV_VAR`] is set. It doesn't say whether
     /// the backend is in this build; see [`crate::is_supported`].
+    ///
+    /// The environment variable is read only once, so this is cheap to call every frame.
     pub fn current() -> Self {
-        Self::from_env().unwrap_or(Self::FOR_TARGET)
+        static CURRENT: std::sync::OnceLock<DefaultBackend> = std::sync::OnceLock::new();
+        *CURRENT.get_or_init(|| Self::from_env().unwrap_or(Self::FOR_TARGET))
     }
 
     /// The backend that [`Self::ENV_VAR`] names, if it is set to a known one.
