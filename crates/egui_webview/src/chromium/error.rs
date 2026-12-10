@@ -156,7 +156,7 @@ pub enum CefInstallError {
     Spawn(Arc<std::io::Error>),
 
     /// The thread that installs CEF ended without a result, so it panicked.
-    #[error("The CEF install stopped unexpectedly. Try again")]
+    #[error("The CEF install stopped unexpectedly")]
     Stopped,
 
     /// A file or folder of the install couldn't be created, written, renamed or removed.
@@ -194,7 +194,7 @@ pub enum CefInstallError {
 
     /// The server closed the connection before the whole archive had arrived.
     #[error(
-        "The CEF download stopped after {} of {} MiB. Try again. URL: {url}",
+        "The CEF download stopped after {} of {} MiB. URL: {url}",
         downloaded / MIB,
         total / MIB
     )]
