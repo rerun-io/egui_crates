@@ -11,7 +11,7 @@ use std::rc::Rc;
 use egui::Context;
 use raw_window_handle::HasWindowHandle;
 
-use crate::{CommandKind, Error, JavaScript, WebViewEvent, WebViewSource, reported_url};
+use crate::{CommandKind, Error, JavaScript, Url, WebViewEvent, WebViewSource, reported_url};
 
 /// Reports a [`WebViewEvent`] of the page, and wakes egui to pick it up.
 pub type SendEvent = Rc<dyn Fn(WebViewEvent)>;
@@ -48,6 +48,9 @@ impl std::fmt::Debug for WryPage {
 impl WryPage {
     /// Creates a webview that loads `source`, as a child of `parent`.
     ///
+    /// On Windows, the webview starts hidden, since it is a child window that would otherwise
+    /// show at its default bounds until the first placement.
+    ///
     /// # Errors
     /// If `source` is a URL that the platform's webview can't parse, or if wry fails to create
     /// the webview.
@@ -70,27 +73,35 @@ impl WryPage {
             move |text| send_event(WebViewEvent::Message(text))
         });
         let builder = wry::WebViewBuilder::new()
-            // Otherwise wry activates the app when it creates the webview.
+            // Otherwise wry activates the app (macOS) or focuses the page (Windows) when it
+            // creates the webview.
             .with_focused(false)
+            .with_visible(cfg!(not(target_os = "windows")))
             .with_on_page_load_handler({
                 let send_event = Rc::clone(&send_event);
                 move |event, url| {
                     let Some(url) = reported_url(&url) else {
                         return;
                     };
-                    send_event(match event {
-                        wry::PageLoadEvent::Started => WebViewEvent::Loading { url },
-                        wry::PageLoadEvent::Finished => WebViewEvent::Loaded { url },
-                    });
+                    match event {
+                        wry::PageLoadEvent::Started => send_event(WebViewEvent::Loading { url }),
+                        // On Windows, wry also reports a failed load as finished. The backend
+                        // tells them apart, and sends the event.
+                        wry::PageLoadEvent::Finished if cfg!(target_os = "windows") => {}
+                        wry::PageLoadEvent::Finished => send_event(WebViewEvent::Loaded { url }),
+                    }
                 }
-            })
-            .with_new_window_req_handler({
+            });
+        // On Windows, wry doesn't tell whether a user action asked for the new window, so the
+        // backend reports the new windows itself. Without a handler, wry opens none there.
+        let builder = if cfg!(target_os = "windows") {
+            builder
+        } else {
+            builder.with_new_window_req_handler({
                 let send_event = Rc::clone(&send_event);
                 move |url, _features| {
-                    // `window.open()` without a URL asks for an empty page.
-                    let url = if url.is_empty() { "about:blank" } else { &url };
-                    if let Some(url) = reported_url(url) {
-                        // The backend makes the engine block the requests that no user
+                    if let Some(url) = new_window_url(&url) {
+                        // The macOS backend makes `WebKit` block the requests that no user
                         // action asked for.
                         send_event(WebViewEvent::NewWindowRequested {
                             url,
@@ -99,12 +110,13 @@ impl WryPage {
                     }
                     wry::NewWindowResponse::Deny
                 }
-            });
+            })
+        };
         let webview = {
             profiling::scope!("build_as_child");
             ipc::prepare(builder, &on_message)
                 .build_as_child(parent)
-                .map_err(WryError::from)?
+                .map_err(WryError::from_build)?
         };
         let ipc = ipc::Ipc::new(&webview, on_message);
         let page = Self {
@@ -197,6 +209,12 @@ impl WryPage {
     pub fn take_events(&self) -> Vec<WebViewEvent> {
         self.events.take()
     }
+}
+
+/// Parses the URL of a new window that the page asks for.
+pub fn new_window_url(url: &str) -> Option<Url> {
+    // `window.open()` without a URL asks for an empty page.
+    reported_url(if url.is_empty() { "about:blank" } else { url })
 }
 
 /// Returns an error for a URL that the platform's webview can't parse.

@@ -12,8 +12,11 @@ use crate::{
 };
 
 cfg_select! {
-    wry_backend => {
+    all(wry_backend, target_os = "macos") => {
         use crate::macos::WryBackend as PlatformBackend;
+    }
+    all(wry_backend, target_os = "windows") => {
+        use crate::win32::WryBackend as PlatformBackend;
     }
     target_arch = "wasm32" => {
         use crate::web::IframeBackend as PlatformBackend;
@@ -161,11 +164,11 @@ pub struct WebViewResponse {
 /// [`Self::current`] to learn which backend their pages get.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WebBackend {
-    /// The platform's own webview in an embedded view: an `<iframe>` on the web, and a
-    /// `WKWebView` on macOS.
+    /// The platform's own webview in an embedded view: an `<iframe>` on the web, a
+    /// `WKWebView` on macOS, and a `WebView2` on Windows.
     Platform,
 
-    /// CEF, which renders the page off screen. On macOS, it requires the `cef` feature.
+    /// CEF, which renders the page off screen. It requires the `cef` feature.
     Cef,
 }
 
@@ -223,8 +226,11 @@ impl WebViewInstance {
     /// - On the web: an `<iframe>` below egui's canvas.
     /// - On macOS with the `system-webview` feature: a `WKWebView` below egui's surface. It
     ///   needs eframe's wgpu renderer.
-    /// - Elsewhere: CEF, as with `Self::new_cef`. That is on Linux and Windows, on macOS without
-    ///   the `system-webview` feature, and on macOS with the `cef` feature when the
+    /// - On Windows with the `system-webview` feature: a `WebView2` below egui's surface. It
+    ///   needs eframe's wgpu renderer, configured with `platform::win32::apply_wgpu_configuration`,
+    ///   and a transparent window.
+    /// - Elsewhere: CEF, as with `Self::new_cef`. That is on Linux, on macOS and Windows without
+    ///   the `system-webview` feature, and on macOS and Windows with the `cef` feature when the
     ///   `EGUI_WEBVIEW_BACKEND` environment variable is `cef`.
     ///
     /// The page lives in the root window. Only call [`Self::ui`] in the root viewport, and call
@@ -277,7 +283,7 @@ impl WebViewInstance {
 
     /// The widget of the pages that [`Self::new`] creates, if it is the same for all of them.
     ///
-    /// A page in an embedded view (web, macOS) needs nothing from the page to reserve
+    /// A page in an embedded view (web, macOS, Windows) needs nothing from the page to reserve
     /// its rect, so this is known before the page exists. A CEF page has nothing to paint
     /// before it exists.
     pub(crate) fn default_widget() -> Option<Arc<dyn PageWidget>> {
@@ -291,8 +297,8 @@ impl WebViewInstance {
     ///
     /// This works with every egui renderer (wgpu on Vulkan, Metal or DX12, or glow) on every
     /// native platform. [`Self::new`] uses it in builds without a system webview, such as on
-    /// Linux, and on macOS when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`. It
-    /// requires the `cef` feature, and a running [`crate::Runtime`].
+    /// Linux, and on macOS and Windows when the `EGUI_WEBVIEW_BACKEND` environment variable is
+    /// `cef`. It requires the `cef` feature, and a running [`crate::Runtime`].
     ///
     /// `id` must be unique in `ctx`.
     ///

@@ -1,6 +1,7 @@
 //! wry's own message handler.
 //!
-//! Only for platforms where wry reports the messages of the main frame alone.
+//! Only for platforms where wry reports the messages of the main frame alone. `WebView2` only
+//! raises `WebMessageReceived` for messages from the top-level document.
 
 use std::rc::Rc;
 

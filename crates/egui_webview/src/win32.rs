@@ -1,0 +1,565 @@
+//! The Windows backend: a `WebView2`, created through wry, below egui's surface.
+//!
+//! wry shows the page in a child window of egui's window. Child windows are drawn over their
+//! parent's client area, so egui presents into a `DirectComposition` visual that wgpu places
+//! above them ([`apply_wgpu_configuration`]). egui clears the visible rect of each webview to
+//! transparent ([`egui::Shape::Clear`]), so the page shows through egui's surface, and the egui
+//! layers above the webview, such as windows and popups, blend over it.
+//!
+//! A child window still receives all mouse input inside its rect. Each page's window therefore
+//! gets a window region ([`SetWindowRgn`]) of the parts where the page gets the mouse input
+//! ([`EmbeddedViewOutput::view_input_areas`]), and the mouse input elsewhere goes to egui's
+//! window. The region also clips what the page draws. egui paints over most of what the region
+//! leaves out, such as its windows and menus, but not their transparent rounded corners, where
+//! the page doesn't show. Under a tooltip, which takes no input, the page shows.
+//!
+//! `WebView2` can focus the page's first or last element itself ([`MoveFocus`]), and it raises
+//! `MoveFocusRequested` when Tab leaves the page.
+//!
+//! [`MoveFocus`]: webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller::MoveFocus
+
+#![expect(unsafe_code)] // Win32
+
+mod page_events;
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use egui::{Context, EmbeddedViewOutput, FocusDirection, Rect, Theme};
+use raw_window_handle::RawWindowHandle;
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_MOVE_FOCUS_REASON, COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT,
+    COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+};
+use webview2_com::{
+    AddScriptToExecuteOnDocumentCreatedCompletedHandler, FocusChangedEventHandler,
+    MoveFocusRequestedEventHandler,
+};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRectRgn, CreateRectRgnIndirect, RGN_ERROR, RGN_OR, SetWindowRgn,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::core::{HSTRING, Owned};
+use wry::WebViewExtWindows as _;
+
+use crate::wry_page::{WryError, WryPage};
+use crate::{
+    Backend, CommandKind, EmbeddedWidget, Error, JavaScript, PageTrust, PageWidget, WebViewEvent,
+    WebViewSource,
+};
+
+/// Whether the app called [`apply_wgpu_configuration`].
+static WGPU_CONFIGURATION_APPLIED: AtomicBool = AtomicBool::new(false);
+
+/// Configures wgpu so that egui draws over the pages. Apply it to eframe's
+/// `NativeOptions::wgpu_options` before [`crate::WebViewInstance::new`] creates a page.
+///
+/// Selects wgpu's DX12 backend and makes it present into a `DirectComposition` visual above the
+/// window's child windows ([`wgpu::Dx12SwapchainKind::DxgiFromTopmostVisual`]).
+///
+/// It can only configure a wgpu instance that eframe creates
+/// ([`egui_wgpu::WgpuSetup::CreateNew`]). For any other `config.wgpu_setup` it logs a warning,
+/// and the app must create its instance with these two settings.
+///
+/// The window must also be transparent (`ViewportBuilder::with_transparent(true)`), so that the
+/// pages show where egui clears its surface.
+pub fn apply_wgpu_configuration(config: &mut egui_wgpu::WgpuConfiguration) {
+    WGPU_CONFIGURATION_APPLIED.store(true, Ordering::Relaxed);
+    if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
+        let descriptor = &mut setup.instance_descriptor;
+        descriptor.backends = wgpu::Backends::DX12;
+        descriptor.backend_options.dx12.presentation_system =
+            wgpu::Dx12SwapchainKind::DxgiFromTopmostVisual;
+    } else {
+        log::warn!(
+            "egui_webview: can't configure a wgpu instance that the app created. egui only \
+             draws over the pages if the app created the instance with `wgpu::Backends::DX12` \
+             and `wgpu::Dx12SwapchainKind::DxgiFromTopmostVisual`"
+        );
+    }
+}
+
+/// Logs an error, once, if the app didn't call [`apply_wgpu_configuration`].
+///
+/// The backend can't see how egui renders, so it can't tell whether the page will cover egui.
+/// An app that configures wgpu itself still calls [`apply_wgpu_configuration`], so the missing
+/// call is the best sign of a wrong setup.
+fn check_wgpu_configuration() {
+    static CHECK: std::sync::Once = std::sync::Once::new();
+
+    CHECK.call_once(|| {
+        if !WGPU_CONFIGURATION_APPLIED.load(Ordering::Relaxed) {
+            log::error!(
+                "egui_webview: wgpu isn't configured for web pages, so the pages will cover \
+                 egui's windows and popups. Before `eframe::run_native`: call \
+                 `egui_webview::platform::win32::apply_wgpu_configuration` on \
+                 `NativeOptions::wgpu_options`, set `NativeOptions::renderer` to \
+                 `eframe::Renderer::Wgpu`, and make the window transparent with \
+                 `ViewportBuilder::with_transparent(true)`"
+            );
+        }
+    });
+}
+
+/// Where the page goes, in physical pixels.
+#[derive(Clone, Debug, PartialEq)]
+struct Placement {
+    /// The page's rect, relative to the client area of egui's window.
+    bounds: RECT,
+
+    /// The window region of the page, relative to [`Self::bounds`]: the parts where the page
+    /// shows and gets the mouse input.
+    region: Vec<RECT>,
+
+    /// Whether the page gets the mouse input in [`Self::region`]. If not, egui takes all the
+    /// input, as under a modal.
+    takes_input: bool,
+}
+
+/// The script that `WebView2` runs at the start of every document.
+#[derive(Debug, Default)]
+struct DocumentStartScript {
+    /// Counts the calls to [`Backend::set_document_start_script`], so that a script that
+    /// `WebView2` finishes adding after a later call is known to be outdated.
+    generation: u64,
+
+    /// The ID that `WebView2` gave the script, once it has added it.
+    id: Option<HSTRING>,
+}
+
+/// Shows the page in a `WebView2` under egui's surface.
+#[derive(Debug)]
+pub struct WryBackend {
+    page: WryPage,
+
+    /// Whether the `WebView2` controller has the keyboard focus, set by its `GotFocus` and
+    /// `LostFocus` events.
+    focused: Rc<Cell<bool>>,
+
+    /// The direction in which Tab left the page since the last [`Backend::poll_focus_left`],
+    /// set by `MoveFocusRequested`.
+    focus_left: Rc<Cell<Option<FocusDirection>>>,
+
+    /// The placement last applied to the page's window. `None` while hidden, which is how the
+    /// page starts.
+    last: Option<Placement>,
+
+    /// The outer rect of egui's window when last checked, to detect when the window moves.
+    last_window_rect: Option<Rect>,
+
+    /// A [`Backend::focus`] deferred until the page is shown, because a hidden `WebView2`
+    /// doesn't take the focus.
+    ///
+    /// Also set when a focused page is hidden, so that it gets the focus back when shown again.
+    pending_focus: Option<FocusDirection>,
+
+    document_start_script: Rc<RefCell<DocumentStartScript>>,
+}
+
+impl WryBackend {
+    /// Creates a hidden page that loads `source`, in a child window of `window`.
+    ///
+    /// # Errors
+    /// If `window` has no Win32 window handle, or if the webview can't be created, for example
+    /// because the `WebView2` Runtime isn't installed.
+    pub fn new(
+        ctx: &Context,
+        source: &WebViewSource,
+        window: &impl raw_window_handle::HasWindowHandle,
+    ) -> Result<Self, Error> {
+        profiling::function_scope!();
+        let handle = window.window_handle().map_err(WryError::from)?;
+        if !matches!(handle.as_raw(), RawWindowHandle::Win32(_)) {
+            return Err(Error::UnsupportedWindow("it has no Win32 window handle"));
+        }
+        check_wgpu_configuration();
+
+        let page = WryPage::new(ctx, source, &handle)?;
+
+        page_events::install(&page.webview.webview(), &page.send_event).map_err(WryError::from)?;
+
+        let focused = Rc::new(Cell::new(false));
+        let focus_left = Rc::new(Cell::new(None));
+        let controller = page.webview.controller();
+        let mut token = 0;
+        // SAFETY: `controller` is a live `ICoreWebView2Controller`, and `token` is a valid
+        // out-pointer for each call. The controller keeps its own reference to each handler.
+        unsafe {
+            controller
+                .add_GotFocus(
+                    &FocusChangedEventHandler::create(Box::new({
+                        let (ctx, focused) = (ctx.clone(), Rc::clone(&focused));
+                        move |_, _| {
+                            focused.set(true);
+                            ctx.request_repaint();
+                            Ok(())
+                        }
+                    })),
+                    &raw mut token,
+                )
+                .map_err(WryError::from)?;
+            controller
+                .add_LostFocus(
+                    &FocusChangedEventHandler::create(Box::new({
+                        let focused = Rc::clone(&focused);
+                        move |_, _| {
+                            focused.set(false);
+                            Ok(())
+                        }
+                    })),
+                    &raw mut token,
+                )
+                .map_err(WryError::from)?;
+            controller
+                .add_MoveFocusRequested(
+                    &MoveFocusRequestedEventHandler::create(Box::new({
+                        let (ctx, focus_left) = (ctx.clone(), Rc::clone(&focus_left));
+                        move |_, args| {
+                            let Some(args) = args else {
+                                return Ok(());
+                            };
+                            let mut reason = COREWEBVIEW2_MOVE_FOCUS_REASON::default();
+                            args.Reason(&raw mut reason)?;
+                            let direction = if reason == COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS {
+                                FocusDirection::Previous
+                            } else {
+                                FocusDirection::Next
+                            };
+                            focus_left.set(Some(direction));
+                            ctx.request_repaint();
+                            // `WebView2` keeps the focus until the webview calls `blur`, which
+                            // gives it to egui.
+                            args.SetHandled(true)
+                        }
+                    })),
+                    &raw mut token,
+                )
+                .map_err(WryError::from)?;
+        }
+
+        Ok(Self {
+            page,
+            focused,
+            focus_left,
+            last: None,
+            last_window_rect: None,
+            pending_focus: None,
+            document_start_script: Rc::default(),
+        })
+    }
+
+    /// Reports the error of a call to wry or `WebView2` for the webview's own work, if any, as a
+    /// [`WebViewEvent::CommandFailed`].
+    fn report_internal(&self, result: Result<(), impl Into<WryError>>) {
+        self.page.report(
+            CommandKind::Internal,
+            result.map_err(|err| err.into().into()),
+        );
+    }
+
+    /// Notifies `WebView2` when egui's window has moved, so that the page's popups, such as
+    /// `<select>` dropdowns, open at the right screen position.
+    fn track_window(&mut self, ctx: &Context) {
+        let window_rect = ctx.input(|input| input.viewport().outer_rect);
+        if window_rect != self.last_window_rect {
+            self.last_window_rect = window_rect;
+            // SAFETY: A COM call without arguments on a live controller.
+            self.report_internal(unsafe {
+                self.page
+                    .webview
+                    .controller()
+                    .NotifyParentWindowPositionChanged()
+            });
+        }
+    }
+
+    /// Converts `output` from ui points to physical pixels.
+    fn placement(ctx: &Context, output: &EmbeddedViewOutput) -> Placement {
+        let scale = ctx.pixels_per_point();
+        #[expect(clippy::cast_possible_truncation)]
+        let pixels = |x: f32| (x * scale).round() as i32;
+        let bounds = RECT {
+            left: pixels(output.rect.min.x),
+            top: pixels(output.rect.min.y),
+            right: pixels(output.rect.max.x),
+            bottom: pixels(output.rect.max.y),
+        };
+        let relative = |rect: Rect| RECT {
+            left: pixels(rect.min.x) - bounds.left,
+            top: pixels(rect.min.y) - bounds.top,
+            right: pixels(rect.max.x) - bounds.left,
+            bottom: pixels(rect.max.y) - bounds.top,
+        };
+
+        let input_areas = output.view_input_areas();
+        let takes_input = !input_areas.is_empty();
+        let region = if takes_input {
+            input_areas.into_iter().map(relative).collect()
+        } else {
+            // The region clips drawing as well as input, so an empty region would also hide the
+            // page, such as under the backdrop of a modal. The window is disabled instead.
+            vec![relative(output.visible)]
+        };
+        Placement {
+            bounds,
+            region,
+            takes_input,
+        }
+    }
+
+    /// Applies the parts of `placement` that differ from [`Self::last`].
+    ///
+    /// While scrolling, often only the bounds change, since the region is relative to them.
+    fn show(&self, placement: &Placement) {
+        let Placement {
+            bounds,
+            region,
+            takes_input,
+        } = placement;
+        let last = self.last.as_ref();
+        let hwnd = self.page.webview.hwnd();
+
+        if last.map(|last| &last.bounds) != Some(bounds) {
+            self.report_internal(
+                self.page.webview.set_bounds(wry::Rect {
+                    position: wry::dpi::PhysicalPosition::new(bounds.left, bounds.top).into(),
+                    size: wry::dpi::PhysicalSize::new(
+                        bounds.right - bounds.left,
+                        bounds.bottom - bounds.top,
+                    )
+                    .into(),
+                }),
+            );
+        }
+        if last.map(|last| &last.region) != Some(region) {
+            self.report_internal(set_window_region(hwnd, region));
+        }
+        if last.map(|last| last.takes_input) != Some(*takes_input) {
+            // Windows sends the mouse input of a disabled child window to its parent: egui's
+            // window.
+            // SAFETY: `hwnd` is the live window of the page.
+            let _was_disabled = unsafe { EnableWindow(hwnd, *takes_input) };
+        }
+        if last.is_none() {
+            self.report_internal(self.page.webview.set_visible(true));
+        }
+    }
+}
+
+/// Sets the window region of `hwnd` to the union of `rects`, which are in window coordinates.
+///
+/// # Errors
+/// If Windows fails to create the region, or to give it to the window.
+fn set_window_region(hwnd: HWND, rects: &[RECT]) -> Result<(), WryError> {
+    // SAFETY: GDI calls on regions that `Owned` deletes, except for the one that `SetWindowRgn`
+    // takes ownership of when it succeeds.
+    unsafe {
+        let region = Owned::new(CreateRectRgn(0, 0, 0, 0));
+        if region.is_invalid() {
+            return Err(WryError::WindowRegion);
+        }
+        for rect in rects {
+            let rect = Owned::new(CreateRectRgnIndirect(rect));
+            if rect.is_invalid()
+                || CombineRgn(Some(*region), Some(*region), Some(*rect), RGN_OR) == RGN_ERROR
+            {
+                return Err(WryError::WindowRegion);
+            }
+        }
+        if SetWindowRgn(hwnd, Some(*region), true) == 0 {
+            return Err(WryError::WindowRegion);
+        }
+        #[expect(clippy::mem_forget, reason = "The window owns the region now")]
+        std::mem::forget(region);
+    }
+    Ok(())
+}
+
+impl Backend for WryBackend {
+    fn name(&self) -> &'static str {
+        "wry (WebView2)"
+    }
+
+    fn load(&mut self, source: &WebViewSource) {
+        self.page.report(CommandKind::Load, self.page.load(source));
+    }
+
+    fn evaluate_script(&mut self, script: &JavaScript) {
+        self.page.report(
+            CommandKind::EvaluateScript,
+            self.page.evaluate_script(script),
+        );
+    }
+
+    fn reload(&mut self) {
+        self.page.reload();
+    }
+
+    fn back(&mut self) {
+        self.page.back();
+    }
+
+    fn forward(&mut self) {
+        self.page.forward();
+    }
+
+    fn can_go_back(&self) -> bool {
+        self.page.can_go_back()
+    }
+
+    fn can_go_forward(&self) -> bool {
+        self.page.can_go_forward()
+    }
+
+    fn widget(&self) -> Arc<dyn PageWidget> {
+        Arc::new(EmbeddedWidget)
+    }
+
+    fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
+        let webview = self.page.webview.webview();
+        let generation = {
+            let mut state = self.document_start_script.borrow_mut();
+            state.generation += 1;
+            if let Some(id) = state.id.take() {
+                // SAFETY: A COM call with a valid string on a live webview.
+                self.report_internal(unsafe {
+                    webview.RemoveScriptToExecuteOnDocumentCreated(&id)
+                });
+            }
+            state.generation
+        };
+        let Some(JavaScript(source)) = script else {
+            return;
+        };
+        // `WebView2` runs the script in every frame, also in the `<iframe>`s of other sites.
+        let source = format!("if (window === window.top) {{\n{source}\n}}");
+
+        // `WebView2` adds the script asynchronously, and only then tells its ID.
+        let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new({
+            let webview = webview.clone();
+            let state = Rc::clone(&self.document_start_script);
+            let send_event = Rc::clone(&self.page.send_event);
+            move |result, id| {
+                let result = result.and_then(|()| {
+                    let id = HSTRING::from(id);
+                    let mut state = state.borrow_mut();
+                    if state.generation == generation {
+                        state.id = Some(id);
+                        Ok(())
+                    } else {
+                        // A later call replaced this script while `WebView2` added it.
+                        // SAFETY: A COM call with a valid string on a live webview.
+                        unsafe { webview.RemoveScriptToExecuteOnDocumentCreated(&id) }
+                    }
+                });
+                // `WebView2` drops the error that the handler returns.
+                if let Err(err) = result {
+                    send_event(WebViewEvent::CommandFailed {
+                        command: CommandKind::Internal,
+                        error: WryError::from(err).into(),
+                    });
+                }
+                Ok(())
+            }
+        }));
+        // SAFETY: A COM call with a valid string and handler on a live webview.
+        self.report_internal(unsafe {
+            webview.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(source), &handler)
+        });
+    }
+
+    fn apply_style(&mut self, script: &JavaScript) {
+        self.page
+            .report(CommandKind::Internal, self.page.evaluate_script(script));
+    }
+
+    fn set_trust(&mut self, _trust: PageTrust) {
+        // `WebView2` keeps every page in a process apart from the app.
+    }
+
+    fn set_theme(&mut self, theme: Theme) {
+        // This sets `PreferredColorScheme` of the `WebView2` profile, which the page sees as its
+        // `prefers-color-scheme`. Pages that share the profile all get the theme.
+        self.report_internal(self.page.webview.set_theme(match theme {
+            Theme::Dark => wry::Theme::Dark,
+            Theme::Light => wry::Theme::Light,
+        }));
+    }
+
+    fn place(&mut self, ctx: &Context, output: Option<&EmbeddedViewOutput>) {
+        profiling::function_scope!();
+        self.page.set_zoom(ctx.zoom_factor());
+        let placement = output.map(|output| Self::placement(ctx, output));
+        if placement.is_some() {
+            self.track_window(ctx);
+        }
+        if self.last == placement {
+            return;
+        }
+        if let Some(placement) = &placement {
+            self.show(placement);
+        } else {
+            // A hidden page keeps the keyboard focus and keeps receiving key events. Give the
+            // focus to egui, and give it back to the page when the page is shown again.
+            if self.focused.get() {
+                self.blur();
+                self.pending_focus = Some(FocusDirection::None);
+            }
+            self.report_internal(self.page.webview.set_visible(false));
+        }
+        self.last = placement;
+        if self.last.is_some()
+            && let Some(direction) = self.pending_focus.take()
+        {
+            self.focus(direction);
+        }
+    }
+
+    fn focus(&mut self, direction: FocusDirection) {
+        if self.last.is_none() {
+            self.pending_focus = Some(direction);
+            return;
+        }
+        let reason = match direction {
+            FocusDirection::Next => COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT,
+            FocusDirection::Previous => COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS,
+            _ => COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+        };
+        // SAFETY: A COM call with a valid enum value on a live controller.
+        self.report_internal(unsafe { self.page.webview.controller().MoveFocus(reason) });
+    }
+
+    fn blur(&mut self) {
+        self.pending_focus = None;
+        if self.focused.get() {
+            self.report_internal(self.page.webview.focus_parent());
+            // Clear the flag now: `LostFocus` arrives later, and until then the webview would
+            // read the stale `true` as the page taking the focus back.
+            self.focused.set(false);
+        }
+    }
+
+    fn has_focus(&self) -> bool {
+        self.focused.get()
+    }
+
+    fn poll_focus_left(&mut self) -> Option<FocusDirection> {
+        self.focus_left.take()
+    }
+
+    fn take_events(&mut self) -> Vec<WebViewEvent> {
+        self.page.take_events()
+    }
+}
+
+impl Drop for WryBackend {
+    fn drop(&mut self) {
+        profiling::function_scope!();
+        // Destroying the focused window leaves no window with the keyboard focus, so give the
+        // focus to egui's window first.
+        self.blur();
+    }
+}
