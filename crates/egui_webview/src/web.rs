@@ -153,7 +153,7 @@ pub struct IframeBackend {
 
     /// Scripts that wait for the `load` event, and the commands that they are for, such as
     /// [`Backend::evaluate_script`].
-    pending_scripts: Rc<RefCell<Vec<(CommandKind, String)>>>,
+    pending_scripts: Rc<RefCell<Vec<(CommandKind, JavaScript)>>>,
 
     events: Rc<RefCell<Vec<WebViewEvent>>>,
 
@@ -225,7 +225,7 @@ impl IframeBackend {
         container.append_child(&after.element).map_err(js_error)?;
 
         let loaded = Rc::new(Cell::new(false));
-        let pending_scripts = Rc::new(RefCell::new(Vec::<(CommandKind, String)>::new()));
+        let pending_scripts = Rc::new(RefCell::new(Vec::<(CommandKind, JavaScript)>::new()));
         let events = Rc::new(RefCell::new(Vec::new()));
 
         let on_load = {
@@ -419,11 +419,11 @@ impl IframeBackend {
     }
 
     /// Runs `script` for `command`, or queues it until the page has loaded.
-    fn run_script_for(&self, command: CommandKind, script: &str) {
+    fn run_script_for(&self, command: CommandKind, script: &JavaScript) {
         if !self.loaded.get() {
             self.pending_scripts
                 .borrow_mut()
-                .push((command, script.to_owned()));
+                .push((command, script.clone()));
         } else if let Err(err) = run_script(&self.iframe, script) {
             self.report(command, err);
         }
@@ -446,7 +446,7 @@ impl Backend for IframeBackend {
         self.load_for(CommandKind::Load, source);
     }
 
-    fn evaluate_script(&mut self, script: &str) {
+    fn evaluate_script(&mut self, script: &JavaScript) {
         self.run_script_for(CommandKind::EvaluateScript, script);
     }
 
@@ -457,11 +457,11 @@ impl Backend for IframeBackend {
     }
 
     fn back(&mut self) {
-        self.run_script_for(CommandKind::Back, "history.back()");
+        self.run_script_for(CommandKind::Back, &JavaScript::from("history.back()"));
     }
 
     fn forward(&mut self) {
-        self.run_script_for(CommandKind::Forward, "history.forward()");
+        self.run_script_for(CommandKind::Forward, &JavaScript::from("history.forward()"));
     }
 
     fn can_go_back(&self) -> bool {
@@ -515,7 +515,7 @@ impl Backend for IframeBackend {
     fn apply_style(&mut self, script: &JavaScript) {
         if self.loaded.get()
             && runs_app_scripts(&self.iframe)
-            && let Err(err) = run_script(&self.iframe, &script.0)
+            && let Err(err) = run_script(&self.iframe, script)
         {
             self.report(CommandKind::Internal, err);
         }
@@ -548,34 +548,41 @@ impl Backend for IframeBackend {
     }
 
     fn focus(&mut self, direction: FocusDirection) {
-        // From an edge, the browser's next Tab (or Shift-Tab) moves the focus into the page,
-        // whatever its origin.
-        let [before, after] = &self.focus_edges;
-        let focused = match direction {
-            FocusDirection::Next => before.element.focus(),
-            FocusDirection::Previous => after.element.focus(),
-            _ => self.iframe.focus(),
-        };
-        if let Err(err) = focused {
-            self.report(CommandKind::Internal, js_error(err));
+        // In a page that runs the app's scripts, focus the element directly instead of parking
+        // the focus on an edge. Don't queue the script while the page loads, because the focus
+        // may have moved elsewhere by the time it runs.
+        let script = crate::backend::focus_script(direction)
+            .filter(|_| self.loaded.get() && runs_app_scripts(&self.iframe));
+        if let Some(script) = &script {
+            // Chromium ignores `focus()` in a cross-origin page, such as a sandboxed `srcdoc`
+            // page, unless its frame has the focus, or the user clicked or pressed a key in the
+            // page in the last few seconds. So focus the frame first.
+            if let Err(err) = self.iframe.focus() {
+                self.report(CommandKind::Internal, js_error(err));
+            }
+            if let Err(err) = run_script(&self.iframe, script) {
+                self.report(CommandKind::Internal, err);
+            }
+        } else {
+            // From an edge, the browser's next Tab (or Shift-Tab) moves the focus into the page,
+            // whatever its origin.
+            let [before, after] = &self.focus_edges;
+            let focused = match direction {
+                FocusDirection::Next => before.element.focus(),
+                FocusDirection::Previous => after.element.focus(),
+                _ => self.iframe.focus(),
+            };
+            if let Err(err) = focused {
+                self.report(CommandKind::Internal, js_error(err));
+            }
         }
         // If an edge's `focus` event fired, it was for this call, not for the focus leaving
         // the page.
         self.focus_left.set(None);
-        self.focus_parked.set(matches!(
-            direction,
-            FocusDirection::Next | FocusDirection::Previous
-        ));
-        // In a page that runs the app's scripts, focus the element directly instead of waiting
-        // for that Tab. Don't queue the script while the page loads, because the focus may
-        // have moved elsewhere by the time it runs.
-        if let Some(script) = crate::backend::focus_script(direction)
-            && self.loaded.get()
-            && runs_app_scripts(&self.iframe)
-            && let Err(err) = run_script(&self.iframe, &script)
-        {
-            self.report(CommandKind::Internal, err);
-        }
+        self.focus_parked.set(
+            script.is_none()
+                && matches!(direction, FocusDirection::Next | FocusDirection::Previous),
+        );
     }
 
     fn blur(&mut self) {
@@ -655,14 +662,19 @@ fn runs_app_scripts(iframe: &HtmlIFrameElement) -> bool {
 /// # Errors
 /// If the `<iframe>` has no page, the page is cross-origin, or the script throws in a
 /// same-origin page.
-fn run_script(iframe: &HtmlIFrameElement, script: &str) -> Result<(), Error> {
+fn run_script(iframe: &HtmlIFrameElement, script: &JavaScript) -> Result<(), Error> {
+    let JavaScript(script) = script;
     let page = iframe.content_window().ok_or(WebError::NoPage)?;
     if iframe.has_attribute("srcdoc") {
         // A `srcdoc` page has an opaque origin, so post the script to the prelude, which
         // evaluates it.
         let message = js_sys::Object::new();
-        js_sys::Reflect::set(&message, &"__egui_webview_eval".into(), &script.into())
-            .map_err(js_error)?;
+        js_sys::Reflect::set(
+            &message,
+            &"__egui_webview_eval".into(),
+            &script.as_str().into(),
+        )
+        .map_err(js_error)?;
         page.post_message(&message, "*").map_err(js_error)
     } else {
         // Reading `eval` from a cross-origin window throws a `SecurityError`.
@@ -670,7 +682,7 @@ fn run_script(iframe: &HtmlIFrameElement, script: &str) -> Result<(), Error> {
             .map_err(js_error)?
             .dyn_into()
             .map_err(js_error)?;
-        eval.call1(&page, &script.into())
+        eval.call1(&page, &script.as_str().into())
             .map(drop)
             .map_err(js_error)
     }

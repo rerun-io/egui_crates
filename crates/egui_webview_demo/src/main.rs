@@ -243,7 +243,6 @@ impl Browser {
                 WebViewEvent::CommandFailed { command, error } => {
                     format!("{command:?} failed: {error}")
                 }
-                other => format!("{other:?}"),
             };
             log.push(format!("{}: {line}", self.name));
         }

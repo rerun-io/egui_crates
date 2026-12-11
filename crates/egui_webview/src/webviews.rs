@@ -9,11 +9,15 @@ use crate::error_page;
 use crate::instance::show_widget;
 use crate::mailbox::{Command, Mailbox};
 use crate::{
-    Error, PageStatus, PageStyle, PageTrust, PageWidget, Url, WebViewEvent, WebViewInstance,
-    WebViewResponse, WebViewSource,
+    Error, JavaScript, PageStatus, PageStyle, PageTrust, PageWidget, Url, WebViewEvent,
+    WebViewInstance, WebViewResponse, WebViewSource,
 };
 
 type Create = Box<dyn FnMut(&Context, Id, &WebViewSource) -> Result<WebViewInstance, Error>>;
+
+/// Bytes in a mebibyte, for the sizes that the CEF install UI shows.
+#[cfg(cef_backend)]
+const MIB: u64 = 1024 * 1024;
 
 /// Owns the pages of every [`WebView`] in an app.
 ///
@@ -69,7 +73,7 @@ struct Page {
     url: Option<Url>,
 
     /// The page, or why it couldn't be created. A failed page is tried again when the source
-    /// changes, and not before.
+    /// changes, or when it failed because CEF was missing and CEF is installed now.
     instance: Result<WebViewInstance, Error>,
 }
 
@@ -144,14 +148,26 @@ impl WebViews {
         // Dropping a page closes it.
         self.pages.retain(|page| alive.contains(&page.id));
 
+        // CEF is there for every page that waits for it, or for none. Finding out takes a look
+        // at the file system, so ask once.
+        let waits_for_cef = |page: &Page| matches!(&page.instance, Err(err) if is_cef_missing(err));
+        let cef_arrived = self.pages.iter().any(waits_for_cef) && cef_is_installed();
+
         for id in alive {
-            self.update_page(ctx, id, pass, views);
+            self.update_page(ctx, id, pass, views, cef_arrived);
         }
     }
 
     /// Does one page's work for this frame. `pass` is the number of the root viewport's next
-    /// pass.
-    fn update_page(&mut self, ctx: &Context, id: Id, pass: u64, views: &[EmbeddedViewOutput]) {
+    /// pass. `cef_arrived` is whether CEF is now there for the pages that wait for it.
+    fn update_page(
+        &mut self,
+        ctx: &Context,
+        id: Id,
+        pass: u64,
+        views: &[EmbeddedViewOutput],
+        cef_arrived: bool,
+    ) {
         let Self {
             mailbox,
             create,
@@ -176,6 +192,10 @@ impl WebViews {
         let mut is_new_page = false;
 
         let page = if let Some(page) = pages.iter_mut().find(|page| page.id == id) {
+            if cef_arrived && matches!(&page.instance, Err(err) if is_cef_missing(err)) {
+                is_new_page = true;
+                page.instance = create_page(create, ctx, id, page.source.as_deref(), trust);
+            }
             if let Ok(instance) = &mut page.instance {
                 instance.set_trust(trust);
             }
@@ -223,7 +243,7 @@ impl WebViews {
             for command in commands {
                 match command {
                     Command::Load(source) => instance.load(&source),
-                    Command::EvaluateScript(script) => instance.evaluate_script(&script),
+                    Command::EvaluateScript(script) => instance.evaluate_script(script),
                     Command::Reload => instance.reload(),
                     Command::Back => instance.back(),
                     Command::Forward => instance.forward(),
@@ -300,6 +320,21 @@ fn create_page(
     Ok(instance)
 }
 
+/// Whether a page couldn't be created because CEF's files aren't on this machine.
+fn is_cef_missing(err: &Error) -> bool {
+    matches!(err, Error::CefNotInstalled { .. })
+}
+
+/// Whether CEF's files are on this machine now.
+fn cef_is_installed() -> bool {
+    cfg_select! {
+        cef_backend => {
+            crate::cef_status().is_installed()
+        }
+        _ => { false }
+    }
+}
+
 /// Is the document at `url` the one that `source` asks for?
 fn is_at(url: Option<&Url>, source: &WebViewSource) -> bool {
     matches!(source, WebViewSource::Url(wanted) if Some(wanted) == url)
@@ -327,6 +362,9 @@ fn is_at(url: Option<&Url>, source: &WebViewSource) -> bool {
 ///
 /// Everything here takes effect after the pass, when the app calls [`WebViews::update`]. So
 /// what the page does in return, such as its events, arrives in the next pass.
+///
+/// A command such as [`Self::load`] does nothing if the page doesn't exist. A page that waits
+/// for CEF to be installed doesn't exist yet, so check `cef_status` before you send one.
 #[must_use = "Call `show` to add the page to the ui"]
 #[derive(Clone, Copy, Debug)]
 pub struct WebView<'a> {
@@ -446,8 +484,15 @@ impl<'a> WebView<'a> {
     ///
     /// The page takes part in egui's keyboard focus, as with [`WebViewInstance::ui`].
     ///
-    /// If the page can't be created, this shows the error as text in the page's rect. If the
-    /// page failed to load, or crashed, this shows an error page in its place. See
+    /// If the page can't be created, this shows the error as text in the page's rect.
+    ///
+    /// If it can't be created because CEF isn't installed, this shows that, with a button
+    /// that downloads CEF if a `cef-download` feature is on, and then the progress. The page
+    /// appears when CEF is there.
+    ///
+    /// In both cases, [`WebViewResponse::error`] says why there is no page.
+    ///
+    /// If the page failed to load, or crashed, this shows an error page in its place. See
     /// [`Self::error_page_on_failure`].
     pub fn show(self, ui: &mut Ui) -> WebViewResponse {
         let Self {
@@ -499,7 +544,18 @@ impl<'a> WebView<'a> {
 
         let widget = match page {
             Some(Ok(widget)) => widget,
-            Some(Err(err)) => return placeholder(ui, id, size, Some(&err.to_string()), events),
+            Some(Err(failed)) => {
+                // A missing CEF gets the install UI in place of the error's text.
+                let offer_install = cfg!(cef_backend) && is_cef_missing(&failed);
+                let text = (!offer_install).then(|| failed.to_string());
+                let mut response = placeholder(ui, id, size, text.as_deref(), events);
+                #[cfg(cef_backend)]
+                if offer_install {
+                    missing_cef_ui(ui, response.response.rect);
+                }
+                response.error = Some(failed);
+                return response;
+            }
             // The page doesn't exist yet. `WebViews::update` creates it after this pass.
             None => return placeholder(ui, id, size, None, events),
         };
@@ -512,6 +568,7 @@ impl<'a> WebView<'a> {
                 events,
                 status,
                 response: shown.response,
+                error: None,
             };
         }
 
@@ -529,6 +586,7 @@ impl<'a> WebView<'a> {
             events,
             status,
             response: shown.response,
+            error: None,
         }
     }
 }
@@ -567,7 +625,7 @@ impl WebView<'_> {
     }
 
     /// Runs `script` in the page of `id`. See [`WebViewInstance::evaluate_script`].
-    pub fn evaluate_script(ctx: &Context, id: impl Into<Id>, script: impl Into<String>) {
+    pub fn evaluate_script(ctx: &Context, id: impl Into<Id>, script: impl Into<JavaScript>) {
         push_command(ctx, id.into(), Command::EvaluateScript(script.into()));
     }
 
@@ -606,18 +664,149 @@ fn placeholder(
     if let Some(text) = text
         && ui.is_rect_visible(rect)
     {
-        ui.painter_at(rect).text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            text,
+        // Wrapped, because an error with a path in it is often wider than the page.
+        let galley = ui.painter().layout(
+            text.to_owned(),
             egui::TextStyle::Body.resolve(ui.style()),
             ui.visuals().error_fg_color,
+            rect.width(),
         );
+        let pos = rect.center() - galley.size() / 2.0;
+        ui.painter_at(rect)
+            .galley(pos, galley, ui.visuals().error_fg_color);
     }
     WebViewResponse {
         events,
         status: PageStatus::default(),
         response,
+        error: None,
+    }
+}
+
+/// Shows [`cef_install_ui`] in the middle of `rect`, the rect of a page that waits for CEF.
+#[cfg(cef_backend)]
+fn missing_cef_ui(ui: &mut Ui, rect: egui::Rect) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let layout = egui::Layout::top_down(egui::Align::Center);
+    let mut ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink(8.0))
+            .layout(layout),
+    );
+    ui.add_space((rect.height() * 0.4 - 24.0).max(0.0));
+    if cef_install_ui(&mut ui).is_installed() {
+        // The page is created after this pass.
+        ui.spinner();
+    }
+}
+
+/// Tells the user that CEF is missing, and lets them install it. Returns the status it showed.
+///
+/// - Not installed: a text, and a button that calls `cef_install`. The button needs a
+///   `cef-download` feature, and a `CefInitOptions::cef_dir` to install into.
+/// - Installing: the progress of the download.
+/// - Failed: the error, and a button to try again.
+/// - Installed: nothing.
+///
+/// A [`WebView`] shows this by itself in place of a page that waits for CEF. Use it with a
+/// [`WebViewInstance`], or anywhere else in your app. The `minimal_instance` example is a whole
+/// app that does this:
+///
+/// ```ignore
+/// // In `eframe::App::ui`:
+/// match &mut self.webview {
+///     Some(webview) => {
+///         webview.ui(ui, ui.available_size());
+///     }
+///     None => {
+///         egui_webview::cef_install_ui(ui);
+///     }
+/// }
+///
+/// // In `eframe::App::output_hook`. `WebViewInstance::new` fails with
+/// // `Error::CefNotInstalled` until CEF is there.
+/// if self.webview.is_none() && egui_webview::cef_status().is_installed() {
+///     self.webview = WebViewInstance::new(ctx, id, &source, &embedded_views).ok();
+/// }
+/// ```
+#[cfg(cef_backend)]
+pub fn cef_install_ui(ui: &mut Ui) -> crate::CefInstallStatus {
+    use crate::CefInstallStatus;
+
+    let status = crate::cef_status();
+    match &status {
+        CefInstallStatus::Installing { downloaded, total } => {
+            #[expect(clippy::cast_precision_loss)] // Mebibytes for a progress text.
+            let (downloaded, total) = (
+                *downloaded as f32 / MIB as f32,
+                total.map(|total| total as f32 / MIB as f32),
+            );
+            ui.label("Downloading Chromium (CEF)…");
+            if let Some(total) = total.filter(|total| 0.0 < *total) {
+                let text = format!("{downloaded:.0} of {total:.0} MiB");
+                ui.add(
+                    egui::ProgressBar::new(downloaded / total)
+                        .desired_width(240.0_f32.min(ui.available_width()))
+                        .text(text),
+                );
+            } else {
+                ui.spinner();
+            }
+        }
+        CefInstallStatus::InstallFailed(err) => {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                format!("Chromium (CEF) couldn't be installed. {err}"),
+            );
+            install_button(ui, "Try again");
+        }
+        CefInstallStatus::Installed => {}
+        CefInstallStatus::NotInstalled => {
+            ui.label("The webview needs Chromium (CEF), which isn't installed.");
+            install_button(ui, "Download Chromium");
+        }
+    }
+    status
+}
+
+/// A button that starts the CEF download, if this build can download.
+#[cfg(cef_backend)]
+fn install_button(ui: &mut Ui, text: &str) {
+    cfg_select! {
+        cef_download => {
+            match crate::chromium::can_install() {
+                Ok(()) => {
+                    #[expect(clippy::cast_precision_loss)] // Mebibytes for a button text.
+                    let mebibytes = crate::cef_download_size() as f64 / MIB as f64;
+                    let text = format!("{text} ({mebibytes:.0} MiB)");
+
+                    // The one thing the user can do here, so make it stand out.
+                    ui.add_space(8.0);
+                    let visuals = ui.visuals();
+                    let text = egui::RichText::new(text)
+                        .size(1.5 * egui::TextStyle::Button.resolve(ui.style()).size)
+                        .color(visuals.selection.stroke.color)
+                        .strong();
+                    let button = egui::Button::new(text)
+                        .fill(visuals.selection.bg_fill)
+                        .corner_radius(8.0)
+                        .min_size(egui::vec2(240.0, 48.0));
+                    if ui.add(button).clicked() {
+                        crate::cef_install(ui.ctx());
+                    }
+                }
+                // A button could only fail. Only the app's developer can change that, so the
+                // text is for them.
+                Err(err) => {
+                    ui.weak(err.to_string());
+                }
+            }
+        }
+        _ => {
+            _ = (ui, text);
+        }
     }
 }
 
@@ -630,8 +819,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        Backend, CommandKind, EmbeddedWidget, JavaScript, PageCrashError, PageCrashKind,
-        PageLoadError, PageLoadErrorKind,
+        Backend, CommandKind, EmbeddedWidget, PageCrashError, PageCrashKind, PageLoadError,
+        PageLoadErrorKind,
     };
 
     type Log = Rc<RefCell<Vec<String>>>;
@@ -671,7 +860,7 @@ mod tests {
             self.told(CommandKind::Load, format!("load {}", describe(source)));
         }
 
-        fn evaluate_script(&mut self, script: &str) {
+        fn evaluate_script(&mut self, JavaScript(script): &JavaScript) {
             self.told(CommandKind::EvaluateScript, format!("script {script}"));
         }
 
@@ -1009,6 +1198,44 @@ mod tests {
     }
 
     #[test]
+    fn asking_for_where_the_page_already_is_does_not_load_it_again() {
+        let mut harness = Harness::new(false);
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+
+        // The user follows a link to b.
+        harness.events.borrow_mut().push(WebViewEvent::Loading {
+            url: example_url("b"),
+        });
+        harness.frame(vec![], |ui| {
+            show(ui, "a");
+        });
+        harness.log();
+
+        harness.frame(vec![], |ui| {
+            show(ui, "b");
+        });
+        assert_eq!(harness.log(), ["place"]);
+
+        harness.frame(vec![], |ui| {
+            show(ui, "c");
+        });
+        assert_eq!(harness.log(), ["load https://c.example/", "place"]);
+    }
+
+    #[test]
+    fn a_page_that_could_not_be_created_is_not_created_again() {
+        let mut harness = Harness::new(true);
+        for _ in 0..5 {
+            harness.frame(vec![], |ui| {
+                show(ui, "a");
+            });
+        }
+        assert_eq!(harness.log(), ["create https://a.example/"]);
+    }
+
+    #[test]
     fn a_page_that_could_not_be_created_fails_its_commands() {
         let mut harness = Harness::new(true);
         harness.frame(vec![], |ui| {
@@ -1133,33 +1360,6 @@ mod tests {
             show(ui, "b");
         });
         assert_eq!(harness.log(), ["load https://b.example/", "place"]);
-    }
-
-    #[test]
-    fn asking_for_where_the_page_already_is_does_not_load_it_again() {
-        let mut harness = Harness::new(false);
-        harness.frame(vec![], |ui| {
-            show(ui, "a");
-        });
-
-        // The user follows a link to b.
-        harness.events.borrow_mut().push(WebViewEvent::Loading {
-            url: example_url("b"),
-        });
-        harness.frame(vec![], |ui| {
-            show(ui, "a");
-        });
-        harness.log();
-
-        harness.frame(vec![], |ui| {
-            show(ui, "b");
-        });
-        assert_eq!(harness.log(), ["place"]);
-
-        harness.frame(vec![], |ui| {
-            show(ui, "c");
-        });
-        assert_eq!(harness.log(), ["load https://c.example/", "place"]);
     }
 
     #[test]
@@ -1364,6 +1564,19 @@ mod tests {
             show(ui, "b");
         });
         assert_eq!(harness.log(), ["create https://b.example/"]);
+    }
+
+    #[test]
+    fn a_page_that_cannot_be_created_says_why() {
+        let mut harness = Harness::new(true);
+        let failed = Cell::new(false);
+        for _ in 0..2 {
+            harness.frame(vec![], |ui| {
+                let response = show(ui, "a");
+                failed.set(matches!(response.error.as_ref(), Some(Error::Unsupported)));
+            });
+        }
+        assert!(failed.get());
     }
 
     #[test]

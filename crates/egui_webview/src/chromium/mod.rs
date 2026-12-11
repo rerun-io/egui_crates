@@ -20,9 +20,11 @@ mod context;
 mod error;
 mod handlers;
 mod input;
+mod install;
 mod keys;
 mod layer;
 mod runtime;
+mod temp_cache;
 
 use std::sync::Arc;
 use std::sync::mpsc;
@@ -43,8 +45,13 @@ use crate::{
 use context::Context;
 use handlers::MenuItem;
 
-pub use error::CefError;
-pub use runtime::{CefInitOptions, CefLogSeverity, CefProcess, init, run_subprocess, shutdown};
+pub use error::{CefError, CefInstallError};
+pub use install::CefInstallStatus;
+pub use runtime::{
+    CefInitOptions, CefLogSeverity, CefProcess, init, run_subprocess, shutdown, status,
+};
+#[cfg(cef_download)]
+pub use runtime::{can_install, download_size, install};
 
 /// How CEF renders a page. Pass it to [`crate::WebViewInstance::new_cef_with_options`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,9 +266,9 @@ impl CefBackend {
     }
 
     /// Runs `script` in the main frame.
-    fn run_script(&self, script: &str) -> Result<(), Error> {
+    fn run_script(&self, JavaScript(script): &JavaScript) -> Result<(), Error> {
         self.main_frame()?
-            .execute_java_script(Some(&script.into()), None, 0);
+            .execute_java_script(Some(&script.as_str().into()), None, 0);
         Ok(())
     }
 
@@ -502,7 +509,7 @@ impl Backend for CefBackend {
         self.report(CommandKind::Load, result);
     }
 
-    fn evaluate_script(&mut self, script: &str) {
+    fn evaluate_script(&mut self, script: &JavaScript) {
         self.report(CommandKind::EvaluateScript, self.run_script(script));
     }
 
@@ -535,7 +542,7 @@ impl Backend for CefBackend {
     }
 
     fn apply_style(&mut self, script: &JavaScript) {
-        self.report(CommandKind::Internal, self.run_script(&script.0));
+        self.report(CommandKind::Internal, self.run_script(script));
     }
 
     fn set_trust(&mut self, _trust: PageTrust) {

@@ -73,8 +73,8 @@ impl eframe::App for MyApp {
 Natively:
 
 ```sh
-cargo run -p egui_webview --example minimal
-cargo run -p egui_webview --example minimal_instance
+cargo run -p egui_webview --features cef-download --example minimal
+cargo run -p egui_webview --features cef-download --example minimal_instance
 ```
 
 The examples run on the web with [Trunk](https://github.com/trunk-rs/trunk):
@@ -86,6 +86,17 @@ trunk serve --example minimal_instance
 ```
 
 `crates/egui_webview_demo` is a bigger demo, with a browser bar, pages in egui windows and a log of the pages' events.
+
+## Browser tests
+
+The tests in `browser_tests/` check the web backend in a real browser. [Playwright](https://playwright.dev) builds `examples/browser_test.rs` once with Trunk, serves the build with Python 3, and drives it in Chromium with real keys and clicks.
+
+```sh
+cd crates/egui_webview/browser_tests
+npm ci
+npx playwright install chromium
+npx playwright test
+```
 
 ## Backends
 
@@ -174,9 +185,8 @@ The native backends ignore the trust: there the engine keeps every page apart fr
 
 ## CEF
 
-The [`cef`](https://crates.io/crates/cef) crate downloads CEF (about 1 GB) the first time it is built.
-On Windows and macOS it also builds a small C++ wrapper library, which requires CMake and Ninja; on Linux it links `libcef.so` directly.
-Set `CEF_PATH` to share one download between projects.
+The bindings come from [`re_cef`](https://crates.io/crates/re_cef), our fork of the [`cef`](https://crates.io/crates/cef) crate. Its library is still called `cef`.
+The build needs nothing from CEF, so it downloads nothing and needs no C++ tools. The app finds CEF at run time, or downloads it with `cef_install`.
 
 CEF launches its helper processes (renderer, GPU, …) from the app's own executable, so `main` also runs in each of them. That is why `egui_webview::Runtime::new` must run at the start of `main`, before anything but logging: in a helper process, it hands the process over to CEF and exits when the helper is done. In the app's own process, it returns the `Runtime`.
 
@@ -185,6 +195,64 @@ Creating the `Runtime` is cheap. It starts no engine, process, or thread. CEF it
 `egui_webview::Runtime::with_cef_options` takes `CefInitOptions`, which apply to the whole process. By default, nothing persists: the browser profile (cookies, `localStorage`, the HTTP cache) lives in memory. Set `CefInitOptions::cache_dir` to keep the profile in a directory across restarts. Only one running process can use a directory at a time.
 
 `egui_webview::run_cef_subprocess` does the same as `Runtime::with_cef_options` without exiting. It returns `CefProcess::Helper` with the helper's exit code, or `CefProcess::App` with the `Runtime`.
+
+### Shipping an app without CEF
+
+CEF is over 1 GiB unpacked, so you may not want it in your installer.
+The app starts without CEF's files, and CEF is loaded when the first webview needs it.
+
+* `CefInitOptions::cef_dir` is the folder for CEF. By default it is `egui_webview/cef` in the platform's cache folder. CEF for this build goes in `<cef_dir>/<CEF version>/cef_<os>_<arch>`. CEF is also found next to the executable. A CEF of another version than the one the app was built with is skipped, as if it wasn't there.
+* `egui_webview::cef_status` says whether CEF is there.
+* With a `cef-download` feature, `egui_webview::cef_install` downloads the CEF build that the crate was built with into `cef_dir`, on its own thread. It is a few hundred MiB. Nothing is downloaded unless you call it, so ask the user first. It needs `cef_dir`. With `None`, the install fails, and the webview offers no download. The download comes from CEF's build server, and is checked against the SHA-1 that the `cef` crate has for it. Set `CefInitOptions::download_url` to serve the same archive from a server of your own.
+* The download uses rustls with Mozilla's root certificates. The `cef-download` feature brings ring as rustls's crypto provider, unless the app installs its own with `rustls::crypto::CryptoProvider::install_default`. To build without ring, use `cef-download-rustls-no-provider` instead, and install a provider, such as aws-lc-rs, before the download. Without one, the install fails with `CefInstallError::NoTlsProvider`.
+* A `WebView` whose page can't be created because CEF is missing says so in the page's place, offers the download, shows its progress, and shows the page once CEF is there. `WebViewResponse::error` says why there is no page.
+* `WebViewInstance::new` returns `Error::CefNotInstalled`. Show `egui_webview::cef_install_ui`, which is the UI that `WebView` shows, and create the page once `cef_status().is_installed()`. The `minimal_instance` example does this.
+
+The helper processes look for CEF in the same places, so pass the same `cef_dir` in every run of `main`.
+
+An app update that comes with a newer CEF installs it next to the old one, and the old one stays. Another version of your app, or another app that shares the default folder, may still need it. Each version takes up to 1.5 GiB, so remove the folders of versions that you no longer need.
+
+On macOS, an app with the hardened runtime, which notarization requires, only loads libraries that Apple or your own team signed. The downloaded CEF is signed by neither. Give the app the `com.apple.security.cs.disable-library-validation` entitlement, or it fails to load the CEF that it downloaded.
+
+#### Where to put CEF
+
+By default, CEF goes in `egui_webview/cef` in the platform's cache folder. That is `$XDG_CACHE_HOME` or `~/.cache` on Linux, `~/Library/Caches` on macOS, and `%LOCALAPPDATA%` on Windows. CEF can be downloaded again, so it belongs in the cache folder. Every app that keeps the default shares the folder, so CEF is only downloaded once for all of them.
+
+To keep CEF to your app, so that it is clear who owns the files and what to delete on uninstall, use a folder of your own:
+
+```rust
+let cef_dir = dirs::cache_dir().map(|dir| dir.join("my_app").join("cef"));
+let _runtime = egui_webview::Runtime::with_cef_options(egui_webview::CefInitOptions {
+    cef_dir,
+    ..Default::default()
+});
+```
+
+#### `cef_dir` and `CEF_PATH`
+
+They are two different things:
+
+* `CefInitOptions::cef_dir` is your app's folder, set in code, or the default one. It is searched first, and it is the only place `cef_install` writes to.
+* `CEF_PATH` is an environment variable of the `cef` crate. At run time it is searched last, as a help for development.
+
+The build doesn't download CEF. So during development, an app finds CEF where it would on a user's machine, and the first run offers the download.
+
+There is one exception. On Windows and Linux, if `CEF_PATH` has a CEF at build time, the `cef` crate copies CEF's files into `target/<profile>`. A binary that runs from that folder finds CEF next to itself, and offers no download. An example runs from `target/<profile>/examples`, so it still offers the download.
+
+Both use the same layout. CEF is in `<folder>/<CEF version>/cef_<os>_<arch>`, or directly in the folder. So an app finds the CEF of a build if its `cef_dir` is the build's `CEF_PATH`.
+
+Don't let `cef_install` write into the build's `CEF_PATH`, though. It only unpacks the files that CEF needs at run time. A later build that finds that folder fails, because it is not the complete CEF that a build needs.
+
+#### Trying the download
+
+```sh
+cargo run -p egui_webview --features cef-download --example minimal
+```
+
+* On macOS, the default `system-webview` feature shows the page with `WKWebView`. Set `EGUI_WEBVIEW_BACKEND=cef` to use CEF.
+* The first run shows "Download Chromium". Click it.
+* The files land in the default folder, such as `~/.cache/egui_webview/cef/158.0.7/cef_linux_x86_64` on Linux, or `%LOCALAPPDATA%\egui_webview\cef\158.0.7\cef_windows_x86_64` on Windows. Delete that version's folder to try again.
+* On Linux, `XDG_CACHE_HOME=/tmp/some_folder` moves the cache folder for one run. It moves every cache of the process, so fonts and shaders are cached there again, and the first run starts a bit slower.
 
 ### Sandbox
 

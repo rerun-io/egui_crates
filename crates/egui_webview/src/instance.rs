@@ -149,11 +149,21 @@ pub struct WebViewResponse {
     /// The response for the page's rect. [`Response::has_focus`] is `true` while the page has
     /// the keyboard focus.
     pub response: Response,
+
+    /// Why there is no page, if [`crate::WebView::show`] couldn't create it. The page's rect
+    /// then shows the error, or the CEF install UI.
+    ///
+    /// [`Error::CefNotInstalled`] means CEF's files are missing. Always `None` from
+    /// [`WebViewInstance::ui`], because a [`WebViewInstance`] has its page.
+    pub error: Option<Error>,
 }
 
 /// The backends that [`WebViewInstance::new`] chooses from.
+///
+/// Apps that show UI of their own for one backend, such as a CEF install UI, use
+/// [`Self::current`] to learn which backend their pages get.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DefaultBackend {
+pub enum WebBackend {
     /// The platform's own webview in an embedded view: an `<iframe>` on the web, a
     /// `WKWebView` on macOS, and a `WebView2` on Windows.
     Platform,
@@ -162,22 +172,41 @@ enum DefaultBackend {
     Cef,
 }
 
-impl DefaultBackend {
+impl WebBackend {
     /// The environment variable that overrides [`Self::FOR_TARGET`] at run time.
-    const ENV_VAR: &str = "EGUI_WEBVIEW_BACKEND";
+    ///
+    /// The only value it takes is `cef`.
+    pub const ENV_VAR: &str = "EGUI_WEBVIEW_BACKEND";
 
     /// The backend of the target platform and features, chosen at compile time: CEF where the
     /// build has no system webview.
-    const FOR_TARGET: Self = if cfg!(platform_backend) {
+    ///
+    /// [`Self::ENV_VAR`] can override it; see [`Self::current`].
+    pub const FOR_TARGET: Self = if cfg!(platform_backend) {
         Self::Platform
     } else {
         Self::Cef
     };
 
+    /// The backend that [`WebViewInstance::new`] and [`crate::WebViews`] use for new pages.
+    ///
+    /// That is [`Self::FOR_TARGET`], unless [`Self::ENV_VAR`] is set. It doesn't say whether
+    /// the backend is in this build; see [`crate::is_supported`].
+    ///
+    /// The environment variable is read only once, so this is cheap to call every frame.
+    pub fn current() -> Self {
+        static CURRENT: std::sync::OnceLock<WebBackend> = std::sync::OnceLock::new();
+        *CURRENT.get_or_init(|| Self::from_env().unwrap_or(Self::FOR_TARGET))
+    }
+
     /// The backend that [`Self::ENV_VAR`] names, if it is set to a known one.
     fn from_env() -> Option<Self> {
         let name = std::env::var(Self::ENV_VAR).ok()?;
         if name == "cef" {
+            log::debug!(
+                "egui_webview: using the CEF backend because of {}={name:?}",
+                Self::ENV_VAR
+            );
             Some(Self::Cef)
         } else {
             log::warn!(
@@ -186,11 +215,6 @@ impl DefaultBackend {
             );
             None
         }
-    }
-
-    /// The backend that [`WebViewInstance::new`] uses.
-    fn pick() -> Self {
-        Self::from_env().unwrap_or(Self::FOR_TARGET)
     }
 }
 
@@ -217,7 +241,8 @@ impl WebViewInstance {
     /// # Errors
     /// [`Error::NoRuntime`] natively without a running [`crate::Runtime`],
     /// [`Error::Unsupported`] if no backend supports this platform,
-    /// [`Error::UnsupportedWindow`] if the backend can't use the window of `embedded_views`, and
+    /// [`Error::UnsupportedWindow`] if the backend can't use the window of `embedded_views`,
+    /// [`Error::CefNotInstalled`] as with `Self::new_cef`, and
     /// [`Error::Backend`] if the backend fails to create the page.
     pub fn new(
         ctx: &Context,
@@ -227,8 +252,8 @@ impl WebViewInstance {
     ) -> Result<Self, Error> {
         #[cfg(not(target_arch = "wasm32"))]
         crate::Runtime::engine()?;
-        match DefaultBackend::pick() {
-            DefaultBackend::Cef => {
+        match WebBackend::current() {
+            WebBackend::Cef => {
                 _ = embedded_views;
                 cfg_select! {
                     cef_backend => { Self::new_cef(ctx, id, source) }
@@ -238,7 +263,7 @@ impl WebViewInstance {
                     }
                 }
             }
-            DefaultBackend::Platform => {
+            WebBackend::Platform => {
                 cfg_select! {
                     platform_backend => {
                         let backend = PlatformBackend::new(ctx, source, embedded_views)?;
@@ -262,9 +287,9 @@ impl WebViewInstance {
     /// its rect, so this is known before the page exists. A CEF page has nothing to paint
     /// before it exists.
     pub(crate) fn default_widget() -> Option<Arc<dyn PageWidget>> {
-        match DefaultBackend::pick() {
-            DefaultBackend::Platform => Some(Arc::new(crate::EmbeddedWidget)),
-            DefaultBackend::Cef => None,
+        match WebBackend::current() {
+            WebBackend::Platform => Some(Arc::new(crate::EmbeddedWidget)),
+            WebBackend::Cef => None,
         }
     }
 
@@ -278,8 +303,13 @@ impl WebViewInstance {
     /// `id` must be unique in `ctx`.
     ///
     /// # Errors
-    /// [`Error::NoRuntime`] without a running [`crate::Runtime`], and [`Error::Backend`] if CEF
-    /// fails to initialize or to create the browser.
+    /// [`Error::NoRuntime`] without a running [`crate::Runtime`].
+    ///
+    /// [`Error::CefNotInstalled`] if CEF's files aren't on this machine. Show
+    /// `egui_webview::cef_install_ui` or a UI of your own, and call this again once
+    /// `egui_webview::cef_status().is_installed()`.
+    ///
+    /// [`Error::Backend`] if CEF fails to initialize or to create the browser.
     #[cfg(cef_backend)]
     pub fn new_cef(
         ctx: &Context,
@@ -457,8 +487,8 @@ impl WebViewInstance {
     /// If the script can't be passed to the page, such as on the web for a cross-origin page,
     /// the next events have a [`WebViewEvent::CommandFailed`]. Most engines run the script
     /// asynchronously, so exceptions it throws aren't reported.
-    pub fn evaluate_script(&mut self, script: &str) {
-        self.backend.evaluate_script(script);
+    pub fn evaluate_script(&mut self, script: impl Into<JavaScript>) {
+        self.backend.evaluate_script(&script.into());
     }
 
     /// Reloads the current page.
@@ -541,6 +571,7 @@ impl WebViewInstance {
             events,
             status: self.status.clone(),
             response,
+            error: None,
         }
     }
 

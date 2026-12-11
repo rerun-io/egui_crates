@@ -236,7 +236,7 @@ impl Backend for WryBackend {
         self.page.report(CommandKind::Load, self.page.load(source));
     }
 
-    fn evaluate_script(&mut self, script: &str) {
+    fn evaluate_script(&mut self, script: &JavaScript) {
         self.page.report(
             CommandKind::EvaluateScript,
             self.page.evaluate_script(script),
@@ -300,7 +300,7 @@ impl Backend for WryBackend {
 
     fn apply_style(&mut self, script: &JavaScript) {
         self.page
-            .report(CommandKind::Internal, self.page.evaluate_script(&script.0));
+            .report(CommandKind::Internal, self.page.evaluate_script(script));
     }
 
     fn set_trust(&mut self, _trust: PageTrust) {

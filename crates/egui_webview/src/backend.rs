@@ -70,7 +70,7 @@ pub trait Backend: std::fmt::Debug {
     /// If the script can't be delivered to the page, such as on the web for a cross-origin
     /// page, report a [`WebViewEvent::CommandFailed`]. Most engines run the script
     /// asynchronously, so exceptions it throws are not reported.
-    fn evaluate_script(&mut self, script: &str);
+    fn evaluate_script(&mut self, script: &JavaScript);
 
     /// Reloads the current page. See [`crate::WebViewInstance::reload`].
     fn reload(&mut self);
@@ -194,13 +194,13 @@ pub trait Backend: std::fmt::Debug {
 /// [`FocusDirection::Next`]: egui::FocusDirection::Next
 /// [`FocusDirection::Previous`]: egui::FocusDirection::Previous
 #[cfg(any(cef_backend, target_arch = "wasm32"))]
-pub fn focus_script(direction: egui::FocusDirection) -> Option<String> {
+pub fn focus_script(direction: egui::FocusDirection) -> Option<JavaScript> {
     let index = match direction {
         egui::FocusDirection::Next => 0,
         egui::FocusDirection::Previous => -1,
         _ => return None,
     };
-    Some(format!(
+    Some(JavaScript(format!(
         r#"(() => {{
     const candidates = document.querySelectorAll(
         "a[href], area[href], button, input, select, textarea, iframe, summary, " +
@@ -216,7 +216,7 @@ pub fn focus_script(direction: egui::FocusDirection) -> Option<String> {
     ];
     order.at({index})?.focus();
 }})();"#
-    ))
+    )))
 }
 
 /// Returns a base64 `data:` URL of the HTML document `html`.
