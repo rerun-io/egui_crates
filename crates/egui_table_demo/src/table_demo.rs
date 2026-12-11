@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use egui::{Align2, Context, Id, Margin, NumExt as _, Sense, Ui, Vec2};
+use egui::{Align2, Context, Id, NumExt as _, Sense, Ui, Vec2};
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(default)]
@@ -28,7 +28,7 @@ impl Default for TableDemo {
                 .range(10.0..=300.0)
                 .resizable(true),
             auto_size_mode: egui_table::AutoSizeMode::default(),
-            top_row_height: 24.0,
+            top_row_height: 21.0,
             row_height: 20.0,
             highlight_hovered_row: true,
             is_row_expanded: Default::default(),
@@ -43,54 +43,6 @@ impl TableDemo {
         self.prefetched
             .iter()
             .any(|info| info.visible_rows.contains(&row_nr))
-    }
-
-    fn cell_content_ui(&mut self, row_nr: u64, col_nr: usize, ui: &mut egui::Ui) {
-        assert!(
-            self.was_row_prefetched(row_nr),
-            "Was asked to show row {row_nr} which was not prefetched! This is a bug in egui_table."
-        );
-
-        let is_expanded = self
-            .is_row_expanded
-            .get(&row_nr)
-            .copied()
-            .unwrap_or_default();
-        let expandedness = ui.animate_bool(Id::unique(row_nr), is_expanded);
-
-        ui.vertical(|ui| {
-            if col_nr == 0 {
-                ui.horizontal(|ui| {
-                    // Button to expand/collapse row:
-                    let (_, response) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::click());
-                    egui::collapsing_header::paint_default_icon(ui, expandedness, &response);
-                    if response.clicked() {
-                        // Toggle.
-                        // Note: we use a map instead of a set so that we can animate opening and closing of each column.
-                        self.is_row_expanded.insert(row_nr, !is_expanded);
-                    }
-
-                    ui.label(row_nr.to_string());
-                });
-            } else {
-                ui.horizontal(|ui| {
-                    ui.label(format!("({row_nr}, {col_nr})"));
-
-                    if (row_nr + col_nr as u64).is_multiple_of(27) {
-                        if !ui.is_sizing_pass() {
-                            // During a sizing pass we don't truncate!
-                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                        }
-                        ui.label("Extra long cell that will be truncated with an ellipsis character because it is so long");
-                    }
-                });
-
-                if 0.0 < expandedness {
-                    ui.label("Expanded content");
-                    ui.label("Blah blah blah…");
-                }
-            }
-        });
     }
 }
 
@@ -113,59 +65,45 @@ impl egui_table::TableDelegate for TableDemo {
             ..
         } = cell_inf;
 
-        let margin = 4;
+        if *row_nr == 0 {
+            if 0 < col_range.start {
+                // Our special grouped column, with its title kept in view while scrolling:
+                let text = format!("This is group {group_index}");
+                let font_id = egui::TextStyle::Heading.resolve(ui.style());
+                let text_color = ui.visuals().text_color();
+                let galley = ui
+                    .painter()
+                    .layout(text, font_id, text_color, f32::INFINITY);
 
-        egui::Frame::NONE
-            .inner_margin(Margin::symmetric(margin, 0))
-            .show(ui, |ui| {
-                #[expect(clippy::collapsible_else_if)]
-                if *row_nr == 0 {
-                    if 0 < col_range.start {
-                        // Our special grouped column.
-                        let sticky = true;
-                        let text = format!("This is group {group_index}");
-                        if sticky {
-                            let font_id = egui::TextStyle::Heading.resolve(ui.style());
-                            let text_color = ui.visuals().text_color();
-                            let galley =
-                                ui.painter()
-                                    .layout(text, font_id, text_color, f32::INFINITY);
+                // Put the text leftmost in the clip rect (so it is always visible)
+                let mut pos = Align2::LEFT_CENTER
+                    .anchor_size(
+                        (ui.clip_rect() - ui.visuals().table.cell_margin).left_center(),
+                        galley.size(),
+                    )
+                    .min;
 
-                            // Put the text leftmost in the clip rect (so it is always visible)
-                            let mut pos = Align2::LEFT_CENTER
-                                .anchor_size(
-                                    ui.clip_rect().shrink(margin as _).left_center(),
-                                    galley.size(),
-                                )
-                                .min;
+                // … but not so far to the right that it doesn't fit.
+                pos.x = pos.x.at_most(ui.max_rect().right() - galley.size().x);
 
-                            // … but not so far to the right that it doesn't fit.
-                            pos.x = pos.x.at_most(ui.max_rect().right() - galley.size().x);
-
-                            ui.put(
-                                egui::Rect::from_min_size(pos, galley.size()),
-                                egui::Label::new(galley),
-                            );
-                        } else {
-                            ui.heading(text);
-                        }
-                    }
-                } else {
-                    if col_range.start == 0 {
-                        egui::Sides::new().height(ui.available_height()).show(
-                            ui,
-                            |ui| {
-                                ui.heading("Row");
-                            },
-                            |ui| {
-                                ui.label("⬇");
-                            },
-                        );
-                    } else {
-                        ui.heading(format!("Column {group_index}"));
-                    }
-                }
-            });
+                ui.put(
+                    egui::Rect::from_min_size(pos, galley.size()),
+                    egui::Label::new(galley),
+                );
+            }
+        } else if col_range.start == 0 {
+            egui::Sides::new().height(ui.available_height()).show(
+                ui,
+                |ui| {
+                    ui.heading("Row");
+                },
+                |ui| {
+                    ui.label("⬇");
+                },
+            );
+        } else {
+            ui.heading(format!("Column {group_index}"));
+        }
     }
 
     // You can use row_ui to add some style or interaction to the entire row.
@@ -190,20 +128,62 @@ impl egui_table::TableDelegate for TableDemo {
     fn cell_ui(&mut self, ui: &mut egui::Ui, cell_info: &egui_table::CellInfo) {
         let egui_table::CellInfo { row_nr, col_nr, .. } = *cell_info;
 
-        egui::Frame::NONE
-            .inner_margin(Margin::symmetric(4, 0))
-            .show(ui, |ui| {
-                self.cell_content_ui(row_nr, col_nr, ui);
+        assert!(
+            self.was_row_prefetched(row_nr),
+            "Was asked to show row {row_nr} which was not prefetched! This is a bug in egui_table."
+        );
+
+        let is_expanded = self
+            .is_row_expanded
+            .get(&row_nr)
+            .copied()
+            .unwrap_or_default();
+        let expandedness = ui.animate_bool(Id::unique(row_nr), is_expanded);
+
+        // Center the first line vertically in the unexpanded row height:
+        let first_line_size = Vec2::new(ui.available_width(), self.row_height);
+        let first_line_layout = egui::Layout::left_to_right(egui::Align::Center);
+
+        ui.vertical(|ui| {
+            ui.allocate_ui_with_layout(first_line_size, first_line_layout, |ui| {
+                if col_nr == 0 {
+                    // Button to expand/collapse row:
+                    let (_, response) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::click());
+                    egui::collapsing_header::paint_default_icon(ui, expandedness, &response);
+                    if response.clicked() {
+                        // Toggle.
+                        // Note: we use a map instead of a set so that we can animate opening and closing of each column.
+                        self.is_row_expanded.insert(row_nr, !is_expanded);
+                    }
+
+                    ui.label(row_nr.to_string());
+                } else {
+                    ui.label(format!("({row_nr}, {col_nr})"));
+
+                    if (row_nr + col_nr as u64).is_multiple_of(27) {
+                        if !ui.is_sizing_pass() {
+                            // During a sizing pass we don't truncate!
+                            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        }
+                        ui.label("Extra long cell that will be truncated with an ellipsis character because it is so long");
+                    }
+                }
             });
+
+            if 0 < col_nr && 0.0 < expandedness {
+                ui.label("Expanded content");
+                ui.label("Blah blah blah…");
+            }
+        });
     }
 
-    fn row_top_offset(&self, ctx: &Context, _table_id: Id, row_nr: u64) -> f32 {
+    fn row_top_offset(&self, ui: &Ui, _table_id: Id, row_nr: u64) -> f32 {
         let fully_expanded_row_height = 48.0;
 
         self.is_row_expanded
             .range(0..row_nr)
             .map(|(expanded_row_nr, expanded)| {
-                let how_expanded = ctx.animate_bool(Id::unique(expanded_row_nr), *expanded);
+                let how_expanded = ui.animate_bool(Id::unique(expanded_row_nr), *expanded);
                 how_expanded * fully_expanded_row_height
             })
             .sum::<f32>()

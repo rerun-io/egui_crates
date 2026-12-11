@@ -2,10 +2,17 @@
 
 use egui::Rangef;
 
+/// A column of a [`crate::Table`].
+///
+/// The widths are inner widths (see [`crate::Table`]).
 #[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
 pub struct Column {
+    /// The inner width, excluding the cell margins.
     pub current: f32,
+
+    /// The allowed range of [`Self::current`].
     pub range: Rangef,
+
     pub id: Option<egui::Id>,
     pub resizable: bool,
     pub auto_size_this_frame: bool,

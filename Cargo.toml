@@ -83,7 +83,6 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # No TLS here: the `cef-download` features of egui_webview pick it.
 ureq = { version = "3.5.1", default-features = false }
 url = "2.5"
-vec1 = { version = "1.12", default-features = false }
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.64"
 web-sys = "0.3.91"
