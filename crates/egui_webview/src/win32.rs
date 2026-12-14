@@ -135,19 +135,9 @@ fn warn_no_blending_over_pages() {
 /// The widget of the pages that [`WryBackend::new`] creates: the widget of the last page that
 /// was created, or of a page below egui before the first one.
 pub(crate) fn default_widget() -> Arc<dyn PageWidget> {
-    Arc::new(page_widget(PAGES_ABOVE_EGUI.load(Ordering::Relaxed)))
-}
-
-/// The widget of a page, above or below egui's surface.
-///
-/// A page above egui doesn't have its rect cleared to transparent, so egui's own background
-/// shows where the page is cut out or hidden.
-fn page_widget(above_egui: bool) -> EmbeddedWidget {
-    if above_egui {
-        EmbeddedWidget::ABOVE
-    } else {
-        EmbeddedWidget::BELOW
-    }
+    Arc::new(EmbeddedWidget::new(
+        PAGES_ABOVE_EGUI.load(Ordering::Relaxed),
+    ))
 }
 
 /// Where the page goes, in physical pixels.
@@ -502,7 +492,7 @@ impl Backend for WryBackend {
     }
 
     fn widget(&self) -> Arc<dyn PageWidget> {
-        Arc::new(page_widget(self.above_egui))
+        Arc::new(EmbeddedWidget::new(self.above_egui))
     }
 
     fn set_document_start_script(&mut self, script: Option<&JavaScript>) {

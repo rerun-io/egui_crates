@@ -101,10 +101,8 @@ pub fn install(webview: &ICoreWebView2, send_event: &SendEvent) -> windows::core
             &NavigationCompletedEventHandler::create(Box::new({
                 let send_event = Rc::clone(send_event);
                 move |webview, args| {
-                    if let (Some(webview), Some(args)) = (webview, args)
-                        && let Some(event) = load_end(&webview, &args)?
-                    {
-                        send_event(event);
+                    if let (Some(webview), Some(args)) = (webview, args) {
+                        send_or_log(&send_event, load_end(&webview, &args), "the end of a load");
                     }
                     Ok(())
                 }
@@ -115,10 +113,10 @@ pub fn install(webview: &ICoreWebView2, send_event: &SendEvent) -> windows::core
             &ProcessFailedEventHandler::create(Box::new({
                 let send_event = Rc::clone(send_event);
                 move |_, args| {
-                    if let Some(args) = args
-                        && let Some(error) = crash_error(&args)?
-                    {
-                        send_event(WebViewEvent::Crashed { error });
+                    if let Some(args) = args {
+                        let event = crash_error(&args)
+                            .map(|error| error.map(|error| WebViewEvent::Crashed { error }));
+                        send_or_log(&send_event, event, "a crash");
                     }
                     Ok(())
                 }
@@ -129,10 +127,8 @@ pub fn install(webview: &ICoreWebView2, send_event: &SendEvent) -> windows::core
             &NewWindowRequestedEventHandler::create(Box::new({
                 let send_event = Rc::clone(send_event);
                 move |_, args| {
-                    if let Some(args) = args
-                        && let Some(event) = new_window_request(&args)?
-                    {
-                        send_event(event);
+                    if let Some(args) = args {
+                        send_or_log(&send_event, new_window_request(&args), "a new window");
                     }
                     Ok(())
                 }
@@ -141,6 +137,22 @@ pub fn install(webview: &ICoreWebView2, send_event: &SendEvent) -> windows::core
         )?;
     }
     Ok(())
+}
+
+/// Sends the event that a handler read from `WebView2`, or logs why it couldn't read it.
+///
+/// `WebView2` drops the error that a handler returns, so the app would never hear of the event,
+/// and nobody would hear why.
+fn send_or_log(
+    send_event: &SendEvent,
+    event: windows::core::Result<Option<WebViewEvent>>,
+    what: &str,
+) {
+    match event {
+        Ok(Some(event)) => send_event(event),
+        Ok(None) => {}
+        Err(err) => log::warn!("egui_webview: can't read {what} from WebView2: {err}"),
+    }
 }
 
 /// The event for a load of the main frame that ended, if the app should hear of it.

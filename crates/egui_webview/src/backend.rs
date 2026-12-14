@@ -39,6 +39,14 @@ pub struct EmbeddedWidget {
 }
 
 impl EmbeddedWidget {
+    /// The widget of a view above egui's surface if `above_egui`, otherwise below it.
+    ///
+    /// egui doesn't clear the rect of a view above it to transparent, so egui's own background
+    /// shows where such a view is cut out or hidden.
+    pub const fn new(above_egui: bool) -> Self {
+        if above_egui { Self::ABOVE } else { Self::BELOW }
+    }
+
     /// The widget of a view below egui's surface.
     pub const BELOW: Self = Self {
         placement: egui::EmbeddedViewPlacement::Below,
