@@ -7,11 +7,13 @@
 //! layers above the webview, such as windows and popups, blend over it.
 //!
 //! A child window still receives all mouse input inside its rect. Each page's window therefore
-//! gets a window region ([`SetWindowRgn`]) of the parts where the page gets the mouse input
-//! ([`EmbeddedViewOutput::view_input_areas`]), and the mouse input elsewhere goes to egui's
-//! window. The region also clips what the page draws. egui paints over most of what the region
-//! leaves out, such as its windows and menus, but not their transparent rounded corners, where
-//! the page doesn't show. Under a tooltip, which takes no input, the page shows.
+//! gets a window region ([`SetWindowRgn`]): the rectangles outside of which a window neither
+//! shows nor gets the mouse input, which then goes to egui's window. Since the region hides the
+//! page as well, it only leaves out where egui both takes the input and paints, such as egui's
+//! windows and menus. Where egui takes the input without painting, the page shows and gets the
+//! input: in the resize margins around egui's windows, egui's windows can therefore only be
+//! resized from inside their edge. Under a tooltip, which takes no input, the page shows too.
+//! Under the transparent rounded corners of egui's windows, it doesn't.
 //!
 //! `WebView2` can focus the page's first or last element itself ([`MoveFocus`]), and it raises
 //! `MoveFocusRequested` when Tab leaves the page.
@@ -109,7 +111,7 @@ struct Placement {
     bounds: RECT,
 
     /// The window region of the page, relative to [`Self::bounds`]: the parts where the page
-    /// shows and gets the mouse input.
+    /// shows and gets the mouse input, everything but where egui takes the input and paints.
     region: Vec<RECT>,
 
     /// Whether the page gets the mouse input in [`Self::region`]. If not, egui takes all the
@@ -292,7 +294,21 @@ impl WryBackend {
             bottom: pixels(rect.max.y) - bounds.top,
         };
 
-        let input_areas = output.view_input_areas();
+        // Leaving out every part where egui takes the input would also hide the page where egui
+        // paints nothing, leaving holes in the page, such as the resize margins around egui's
+        // windows. So leave out only where egui both takes the input and paints.
+        let egui_areas: Vec<Rect> = output
+            .egui_input_areas
+            .iter()
+            .flat_map(|input| {
+                output
+                    .egui_paint_areas
+                    .iter()
+                    .map(move |paint| input.intersect(*paint))
+            })
+            .filter(|rect| rect.is_positive())
+            .collect();
+        let input_areas = output.visible.subtract(&egui_areas);
         let takes_input = !input_areas.is_empty();
         let region = if takes_input {
             input_areas.into_iter().map(relative).collect()
