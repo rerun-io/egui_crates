@@ -226,9 +226,10 @@ impl WebViewInstance {
     /// - On the web: an `<iframe>` below egui's canvas.
     /// - On macOS with the `system-webview` feature: a `WKWebView` below egui's surface. It
     ///   needs eframe's wgpu renderer.
-    /// - On Windows with the `system-webview` feature: a `WebView2` below egui's surface. It
+    /// - On Windows with the `system-webview` feature: a `WebView2` below egui's surface. That
     ///   needs eframe's wgpu renderer, configured with `platform::win32::apply_wgpu_configuration`,
-    ///   and a transparent window.
+    ///   and a transparent window. Otherwise the page goes above egui, cut out where egui paints
+    ///   over it, without egui's shadows and rounded corners over the page.
     /// - Elsewhere: CEF, as with `Self::new_cef`. That is on Linux, on macOS and Windows without
     ///   the `system-webview` feature, and on macOS and Windows with the `cef` feature when the
     ///   `EGUI_WEBVIEW_BACKEND` environment variable is `cef`.
@@ -288,7 +289,10 @@ impl WebViewInstance {
     /// before it exists.
     pub(crate) fn default_widget() -> Option<Arc<dyn PageWidget>> {
         match WebBackend::current() {
-            WebBackend::Platform => Some(Arc::new(crate::EmbeddedWidget)),
+            WebBackend::Platform => cfg_select! {
+                all(wry_backend, target_os = "windows") => { Some(crate::win32::default_widget()) }
+                _ => { Some(Arc::new(crate::EmbeddedWidget::BELOW)) }
+            },
             WebBackend::Cef => None,
         }
     }

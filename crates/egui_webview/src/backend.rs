@@ -32,11 +32,31 @@ pub trait PageWidget: Send + Sync + std::fmt::Debug {
 ///
 /// The view lives in the root window, so only show it in the root viewport.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct EmbeddedWidget;
+pub struct EmbeddedWidget {
+    /// Whether the view is below egui's surface, where it shows through the rect that egui
+    /// clears, or above it, where egui leaves the rect alone. Default: below.
+    pub placement: egui::EmbeddedViewPlacement,
+}
+
+impl EmbeddedWidget {
+    /// The widget of a view below egui's surface.
+    pub const BELOW: Self = Self {
+        placement: egui::EmbeddedViewPlacement::Below,
+    };
+
+    /// The widget of a view above egui's surface.
+    pub const ABOVE: Self = Self {
+        placement: egui::EmbeddedViewPlacement::Above,
+    };
+}
 
 impl PageWidget for EmbeddedWidget {
     fn allocate(&self, ui: &mut Ui, id: Id, size: Vec2) -> Response {
-        ui.add(egui::EmbeddedView::new(id).size(size))
+        ui.add(
+            egui::EmbeddedView::new(id)
+                .size(size)
+                .placement(self.placement),
+        )
     }
 }
 

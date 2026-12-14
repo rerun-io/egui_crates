@@ -264,7 +264,7 @@ impl Backend for WryBackend {
     }
 
     fn widget(&self) -> Arc<dyn PageWidget> {
-        Arc::new(EmbeddedWidget)
+        Arc::new(EmbeddedWidget::BELOW)
     }
 
     fn set_document_start_script(&mut self, script: Option<&JavaScript>) {

@@ -15,6 +15,14 @@
 //! resized from inside their edge. Under a tooltip, which takes no input, the page shows too.
 //! Under the transparent rounded corners of egui's windows, it doesn't.
 //!
+//! Without that `DirectComposition` visual, as with eframe's glow renderer or a wgpu instance
+//! that the app created without DX12, the page windows cover egui. The backend notices this when
+//! it creates a page ([`egui_presents_above_child_windows`]) and logs a warning. It then puts
+//! the page above egui's surface ([`egui::EmbeddedViewPlacement::Above`]), and its region leaves
+//! out everything egui paints over it, such as windows and popups. Their shadows and rounded
+//! corners don't show over the page, and the page is hidden while egui covers it, or takes all
+//! of its input, as under the backdrop of a modal.
+//!
 //! `WebView2` can focus the page's first or last element itself ([`MoveFocus`]), and it raises
 //! `MoveFocusRequested` when Tab leaves the page.
 //!
@@ -39,7 +47,8 @@ use webview2_com::{
     AddScriptToExecuteOnDocumentCreatedCompletedHandler, FocusChangedEventHandler,
     MoveFocusRequestedEventHandler,
 };
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED, HWND, RECT};
+use windows::Win32::Graphics::DirectComposition::{DCompositionCreateDevice2, IDCompositionDevice};
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, CreateRectRgnIndirect, RGN_ERROR, RGN_OR, SetWindowRgn,
 };
@@ -53,8 +62,9 @@ use crate::{
     WebViewSource,
 };
 
-/// Whether the app called [`apply_wgpu_configuration`].
-static WGPU_CONFIGURATION_APPLIED: AtomicBool = AtomicBool::new(false);
+/// Whether the last page found egui's surface below the page windows, so that pages go above
+/// egui. [`default_widget`] reads it, since it can't see a window.
+static PAGES_ABOVE_EGUI: AtomicBool = AtomicBool::new(false);
 
 /// Configures wgpu so that egui draws over the pages. Apply it to eframe's
 /// `NativeOptions::wgpu_options` before [`crate::WebViewInstance::new`] creates a page.
@@ -70,7 +80,6 @@ static WGPU_CONFIGURATION_APPLIED: AtomicBool = AtomicBool::new(false);
 /// The window must also be transparent (`ViewportBuilder::with_transparent(true)`), so that the
 /// pages show where egui clears its surface.
 pub fn apply_wgpu_configuration(config: &mut egui_wgpu::WgpuConfiguration) {
-    WGPU_CONFIGURATION_APPLIED.store(true, Ordering::Relaxed);
     config.present_above_child_windows = true;
     if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
         setup.instance_descriptor.backends = wgpu::Backends::DX12;
@@ -82,26 +91,66 @@ pub fn apply_wgpu_configuration(config: &mut egui_wgpu::WgpuConfiguration) {
     }
 }
 
-/// Logs an error, once, if the app didn't call [`apply_wgpu_configuration`].
+/// Whether egui presents its surface above the child windows of `hwnd`, its window, which are the
+/// page windows.
 ///
-/// The backend can't see how egui renders, so it can't tell whether the page will cover egui.
-/// An app that configures wgpu itself still calls [`apply_wgpu_configuration`], so the missing
-/// call is the best sign of a wrong setup.
-fn check_wgpu_configuration() {
-    static CHECK: std::sync::Once = std::sync::Once::new();
-
-    CHECK.call_once(|| {
-        if !WGPU_CONFIGURATION_APPLIED.load(Ordering::Relaxed) {
-            log::error!(
-                "egui_webview: wgpu isn't configured for web pages, so the pages will cover \
-                 egui's windows and popups. Before `eframe::run_native`: call \
-                 `egui_webview::platform::win32::apply_wgpu_configuration` on \
-                 `NativeOptions::wgpu_options`, set `NativeOptions::renderer` to \
-                 `eframe::Renderer::Wgpu`, and make the window transparent with \
-                 `ViewportBuilder::with_transparent(true)`"
-            );
+/// egui-wgpu does that with a topmost `DirectComposition` target of the window
+/// ([`egui_wgpu::WgpuConfiguration::present_above_child_windows`]). A window has at most one
+/// topmost target, so creating another one fails exactly when egui-wgpu has one. The target
+/// created here is dropped right away, before anything is shown in it, which leaves the window
+/// as it was.
+fn egui_presents_above_child_windows(hwnd: HWND) -> bool {
+    let topmost = true;
+    // SAFETY: COM calls on the device created here, and on a live window. Without a rendering
+    // device, `DCompositionCreateDevice2` creates a device that hosts swap chains.
+    let target = unsafe {
+        DCompositionCreateDevice2::<_, IDCompositionDevice>(None::<&windows::core::IUnknown>)
+            .and_then(|device| device.CreateTargetForHwnd(hwnd, topmost))
+    };
+    match target {
+        Ok(_target) => false,
+        Err(err) if err.code() == DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED => true,
+        Err(err) => {
+            log::debug!("egui_webview: can't tell how egui presents: {err}");
+            false
         }
+    }
+}
+
+/// Logs a warning, once, that the pages go above egui.
+fn warn_pages_above_egui() {
+    static WARN: std::sync::Once = std::sync::Once::new();
+
+    WARN.call_once(|| {
+        log::warn!(
+            "egui_webview: egui doesn't present above the web pages, so the pages go above \
+             egui, cut out where egui paints over them. egui's shadows and rounded corners \
+             don't show over the pages, and a page is hidden while egui covers it, as under a \
+             modal. To show egui over the pages: set `NativeOptions::renderer` to \
+             `eframe::Renderer::Wgpu`, call \
+             `egui_webview::platform::win32::apply_wgpu_configuration` on \
+             `NativeOptions::wgpu_options`, and make the window transparent with \
+             `ViewportBuilder::with_transparent(true)`"
+        );
     });
+}
+
+/// The widget of the pages that [`WryBackend::new`] creates: the widget of the last page that
+/// was created, or of a page below egui before the first one.
+pub(crate) fn default_widget() -> Arc<dyn PageWidget> {
+    Arc::new(page_widget(PAGES_ABOVE_EGUI.load(Ordering::Relaxed)))
+}
+
+/// The widget of a page, above or below egui's surface.
+///
+/// A page above egui doesn't have its rect cleared to transparent, so egui's own background
+/// shows where the page is cut out or hidden.
+fn page_widget(above_egui: bool) -> EmbeddedWidget {
+    if above_egui {
+        EmbeddedWidget::ABOVE
+    } else {
+        EmbeddedWidget::BELOW
+    }
 }
 
 /// Where the page goes, in physical pixels.
@@ -111,7 +160,8 @@ struct Placement {
     bounds: RECT,
 
     /// The window region of the page, relative to [`Self::bounds`]: the parts where the page
-    /// shows and gets the mouse input, everything but where egui takes the input and paints.
+    /// shows and gets the mouse input. Below egui, that is everything but where egui takes the
+    /// input and paints. Above egui, it is everything but where egui paints.
     region: Vec<RECT>,
 
     /// Whether the page gets the mouse input in [`Self::region`]. If not, egui takes all the
@@ -134,6 +184,9 @@ struct DocumentStartScript {
 #[derive(Debug)]
 pub struct WryBackend {
     page: WryPage,
+
+    /// Whether the page is above egui's surface, because egui can't present above it.
+    above_egui: bool,
 
     /// Whether the `WebView2` controller has the keyboard focus, set by its `GotFocus` and
     /// `LostFocus` events.
@@ -172,10 +225,15 @@ impl WryBackend {
     ) -> Result<Self, Error> {
         profiling::function_scope!();
         let handle = window.window_handle().map_err(WryError::from)?;
-        if !matches!(handle.as_raw(), RawWindowHandle::Win32(_)) {
+        let RawWindowHandle::Win32(win32_handle) = handle.as_raw() else {
             return Err(Error::UnsupportedWindow("it has no Win32 window handle"));
+        };
+        let egui_window = HWND(win32_handle.hwnd.get() as *mut core::ffi::c_void);
+        let above_egui = !egui_presents_above_child_windows(egui_window);
+        PAGES_ABOVE_EGUI.store(above_egui, Ordering::Relaxed);
+        if above_egui {
+            warn_pages_above_egui();
         }
-        check_wgpu_configuration();
 
         let page = WryPage::new(ctx, source, &handle)?;
 
@@ -242,6 +300,7 @@ impl WryBackend {
 
         Ok(Self {
             page,
+            above_egui,
             focused,
             focus_left,
             last: None,
@@ -276,8 +335,9 @@ impl WryBackend {
         }
     }
 
-    /// Converts `output` from ui points to physical pixels.
-    fn placement(ctx: &Context, output: &EmbeddedViewOutput) -> Placement {
+    /// Where the page goes for `output`, in physical pixels. `None` if the page is above egui and
+    /// egui covers it, or takes all of its input.
+    fn placement(&self, ctx: &Context, output: &EmbeddedViewOutput) -> Option<Placement> {
         let scale = ctx.pixels_per_point();
         #[expect(clippy::cast_possible_truncation)]
         let pixels = |x: f32| (x * scale).round() as i32;
@@ -293,6 +353,22 @@ impl WryBackend {
             right: pixels(rect.max.x) - bounds.left,
             bottom: pixels(rect.max.y) - bounds.top,
         };
+
+        if self.above_egui {
+            // The region clips input as well as drawing, so the page also gets the input where
+            // egui takes it without painting, such as in the resize margins around egui's
+            // windows. Hide the page under a modal, whose backdrop egui may not paint over all
+            // of it.
+            let region = output.view_paint_areas();
+            if region.is_empty() || output.view_input_areas().is_empty() {
+                return None;
+            }
+            return Some(Placement {
+                bounds,
+                region: region.into_iter().map(relative).collect(),
+                takes_input: true,
+            });
+        }
 
         // Leaving out every part where egui takes the input would also hide the page where egui
         // paints nothing, leaving holes in the page, such as the resize margins around egui's
@@ -317,11 +393,11 @@ impl WryBackend {
             // page, such as under the backdrop of a modal. The window is disabled instead.
             vec![relative(output.visible)]
         };
-        Placement {
+        Some(Placement {
             bounds,
             region,
             takes_input,
-        }
+        })
     }
 
     /// Applies the parts of `placement` that differ from [`Self::last`].
@@ -429,7 +505,7 @@ impl Backend for WryBackend {
     }
 
     fn widget(&self) -> Arc<dyn PageWidget> {
-        Arc::new(EmbeddedWidget)
+        Arc::new(page_widget(self.above_egui))
     }
 
     fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
@@ -506,7 +582,7 @@ impl Backend for WryBackend {
     fn place(&mut self, ctx: &Context, output: Option<&EmbeddedViewOutput>) {
         profiling::function_scope!();
         self.page.set_zoom(ctx.zoom_factor());
-        let placement = output.map(|output| Self::placement(ctx, output));
+        let placement = output.and_then(|output| self.placement(ctx, output));
         if placement.is_some() {
             self.track_window(ctx);
         }
