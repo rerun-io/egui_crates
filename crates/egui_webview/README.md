@@ -105,7 +105,7 @@ npx playwright test
   It needs eframe's wgpu renderer, and the `system-webview` feature, which is on by default.
 * Windows: a `WebView2`, created through wry, below egui's surface.
   It needs eframe's wgpu renderer, set up with `egui_webview::platform::win32::apply_wgpu_configuration`, a transparent window (`ViewportBuilder::with_transparent(true)`), and the `system-webview` feature, which is on by default.
-  Without that setup, such as with eframe's glow renderer, the page goes above egui instead, cut out where egui paints over it: egui's shadows and rounded corners don't show over the page, and the page is hidden while egui covers it, as under a modal.
+  Without that setup, such as with eframe's glow renderer, egui can't blend over the page: shadows and rounded corners are missing over it, and modals hide it instead of dimming it.
 * Other native platforms, such as Linux, and macOS and Windows without `system-webview`: Chromium, through [CEF](https://github.com/chromiumembedded/cef), renders the page off screen into an egui texture, so it works with every egui renderer.
   It needs the `cef` feature.
   On macOS and Windows with `system-webview`, the `cef` feature builds it too, and `WebViewInstance::new` uses it when the `EGUI_WEBVIEW_BACKEND` environment variable is `cef`.

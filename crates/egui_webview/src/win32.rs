@@ -117,20 +117,17 @@ fn egui_presents_above_child_windows(hwnd: HWND) -> bool {
     }
 }
 
-/// Logs a warning, once, that the pages go above egui.
-fn warn_pages_above_egui() {
+/// Logs a warning, once, that egui can't blend over the pages.
+fn warn_no_blending_over_pages() {
     static WARN: std::sync::Once = std::sync::Once::new();
 
     WARN.call_once(|| {
         log::warn!(
-            "egui_webview: egui doesn't present above the web pages, so the pages go above \
-             egui, cut out where egui paints over them. egui's shadows and rounded corners \
-             don't show over the pages, and a page is hidden while egui covers it, as under a \
-             modal. To show egui over the pages: set `NativeOptions::renderer` to \
-             `eframe::Renderer::Wgpu`, call \
-             `egui_webview::platform::win32::apply_wgpu_configuration` on \
-             `NativeOptions::wgpu_options`, and make the window transparent with \
-             `ViewportBuilder::with_transparent(true)`"
+            "egui_webview: with this renderer setup, egui can't blend over web pages: shadows \
+             and rounded corners are missing over pages, and modals hide pages instead of \
+             dimming them. To fix it, use eframe's wgpu renderer, call \
+             `egui_webview::platform::win32::apply_wgpu_configuration`, and make the window \
+             transparent."
         );
     });
 }
@@ -232,7 +229,7 @@ impl WryBackend {
         let above_egui = !egui_presents_above_child_windows(egui_window);
         PAGES_ABOVE_EGUI.store(above_egui, Ordering::Relaxed);
         if above_egui {
-            warn_pages_above_egui();
+            warn_no_blending_over_pages();
         }
 
         let page = WryPage::new(ctx, source, &handle)?;

@@ -228,8 +228,8 @@ impl WebViewInstance {
     ///   needs eframe's wgpu renderer.
     /// - On Windows with the `system-webview` feature: a `WebView2` below egui's surface. That
     ///   needs eframe's wgpu renderer, configured with `platform::win32::apply_wgpu_configuration`,
-    ///   and a transparent window. Otherwise the page goes above egui, cut out where egui paints
-    ///   over it, without egui's shadows and rounded corners over the page.
+    ///   and a transparent window. Otherwise egui can't blend over the page: shadows and rounded
+    ///   corners are missing over it, and modals hide it instead of dimming it.
     /// - Elsewhere: CEF, as with `Self::new_cef`. That is on Linux, on macOS and Windows without
     ///   the `system-webview` feature, and on macOS and Windows with the `cef` feature when the
     ///   `EGUI_WEBVIEW_BACKEND` environment variable is `cef`.
