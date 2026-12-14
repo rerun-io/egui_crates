@@ -1483,8 +1483,7 @@ dependencies = [
 [[package]]
 name = "ecolor"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa37fe156f296ffe69bb2a132b513cbe06075b3f8f8157179c06f9ea7b274c05"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 dependencies = [
  "bytemuck",
  "color-hex",
@@ -1530,8 +1529,7 @@ dependencies = [
 [[package]]
 name = "eframe"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b97e2e4b2c3b6322927d71869d13046eccaf0e7c8dd6f41da503a4d5aca5278"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1562,7 +1560,7 @@ dependencies = [
  "wasm-bindgen",
  "web-sys",
  "web-time",
- "wgpu 30.0.1",
+ "wgpu 30.0.2",
  "windows-sys 0.61.2",
  "winit",
 ]
@@ -1588,8 +1586,7 @@ dependencies = [
 [[package]]
 name = "egui"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31ec8afef9124ff0d878187fc02023e61af8823e328bbefd4a4c2b112ca438b"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 dependencies = [
  "accesskit 0.25.2",
  "ahash",
@@ -1629,8 +1626,7 @@ dependencies = [
 [[package]]
 name = "egui-wgpu"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa5855839e41b3c9728fe509daa35e0c4f765216d60f93eef9c5b48290eaf63e"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -1642,7 +1638,8 @@ dependencies = [
  "thiserror 2.0.21",
  "type-map",
  "web-time",
- "wgpu 30.0.1",
+ "wgpu 30.0.2",
+ "windows",
  "winit",
 ]
 
@@ -1670,8 +1667,7 @@ dependencies = [
 [[package]]
 name = "egui-winit"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "716ad746afba4b2d6ce5983692f33289f0b2d262fcf9a6ba08f10a420c0aa8bf"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 dependencies = [
  "accesskit_winit 0.34.2",
  "arboard",
@@ -1696,8 +1692,7 @@ dependencies = [
 [[package]]
 name = "egui_demo_lib"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98c28d09fa23ab08749d04759e66112b1d74d529d422ab177b557e22869affdb"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 dependencies = [
  "egui 0.38.0",
  "egui_extras",
@@ -1708,8 +1703,7 @@ dependencies = [
 [[package]]
 name = "egui_extras"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "415c7371df0c92b5ec5212afc03cf24fafc9bf1ff018cd8f6313ebef1cc6259d"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 dependencies = [
  "ahash",
  "egui 0.38.0",
@@ -1739,8 +1733,7 @@ dependencies = [
 [[package]]
 name = "egui_glow"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9a5431dcfd4e6df7a1fe48c2f00ecb7b82c330eb13ce38f0acc1f00bf53b696"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 dependencies = [
  "bytemuck",
  "egui 0.38.0",
@@ -1753,8 +1746,7 @@ dependencies = [
 [[package]]
 name = "egui_inspection"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e747c490d7fb9f638dbed179447cb4262ef42b396a501548dd566e35617ad344"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 dependencies = [
  "egui 0.38.0",
  "rmp-serde",
@@ -1804,8 +1796,7 @@ dependencies = [
 [[package]]
 name = "egui_kittest"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e17972e71994772bd2be825ab57b6578b3d8d133878d703034fb0e7fc3b4f354"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 dependencies = [
  "dify",
  "eframe 0.38.0",
@@ -1819,7 +1810,7 @@ dependencies = [
  "serde",
  "tempfile",
  "toml",
- "wgpu 30.0.1",
+ "wgpu 30.0.2",
 ]
 
 [[package]]
@@ -1843,8 +1834,7 @@ dependencies = [
 [[package]]
 name = "egui_system_font_provider"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d0e435ac741aba189ed957a7b8bea58fec696bc06ff719d15e3d37833c987cd"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 dependencies = [
  "epaint 0.38.0",
  "fontique",
@@ -1918,7 +1908,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "webview2-com",
- "wgpu 30.0.1",
+ "wgpu 30.0.2",
  "windows",
  "winit",
  "wry",
@@ -1955,8 +1945,7 @@ dependencies = [
 [[package]]
 name = "emath"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38818ee44b05cd130535c99758d0c991286c052ffaccf4104d2a096698c7c906"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 dependencies = [
  "bytemuck",
  "serde",
@@ -2077,8 +2066,7 @@ dependencies = [
 [[package]]
 name = "epaint"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21e2d10b3623c6d8f717d1aade61137eda2a4c40d99d4ddb06395712d3a560ac"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 dependencies = [
  "ahash",
  "bytemuck",
@@ -2109,8 +2097,7 @@ source = "git+https://github.com/emilk/egui?branch=lucas%2Fkittest-inspect#0cefd
 [[package]]
 name = "epaint_default_fonts"
 version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0ae6efb3ef44405ea764cb736c6886414b9b9dc4cc0ffb6fb0fb68dbc42da64"
+source = "git+https://github.com/emilk/egui.git?branch=emilk%2Fwindows-present-above-child-windows#8492e4d408d71861d7357e840226daeb8452c239"
 
 [[package]]
 name = "equivalent"
@@ -3456,8 +3443,9 @@ dependencies = [
 
 [[package]]
 name = "naga"
-version = "30.0.1"
-source = "git+https://github.com/lucasmerlin/wgpu.git?branch=lucas%2Fdcomp-topmost#754df687807cdc617cf3e11c3c0dcdb10850f905"
+version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd0dd362bf26c0ffdd143df6da66a25d287e196eff482f117771010b207ad163"
 dependencies = [
  "arrayvec",
  "bit-set 0.10.0",
@@ -3481,8 +3469,9 @@ dependencies = [
 
 [[package]]
 name = "naga-types"
-version = "30.0.1"
-source = "git+https://github.com/lucasmerlin/wgpu.git?branch=lucas%2Fdcomp-topmost#754df687807cdc617cf3e11c3c0dcdb10850f905"
+version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14474170feb673cfb18b3565111a9869797cc1d290fb9ec969c53f5e1e231c6d"
 dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
@@ -6464,8 +6453,9 @@ dependencies = [
 
 [[package]]
 name = "wgpu"
-version = "30.0.1"
-source = "git+https://github.com/lucasmerlin/wgpu.git?branch=lucas%2Fdcomp-topmost#754df687807cdc617cf3e11c3c0dcdb10850f905"
+version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "146fc3d654250e6207921a66c87534c621bc886c70df83dcf466c1d66813810e"
 dependencies = [
  "arrayvec",
  "bitflags 2.13.2",
@@ -6476,7 +6466,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "js-sys",
  "log",
- "naga 30.0.1",
+ "naga 30.0.2",
  "parking_lot",
  "portable-atomic",
  "profiling",
@@ -6486,9 +6476,9 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "wgpu-core 30.0.1",
- "wgpu-hal 30.0.1",
- "wgpu-types 30.0.1",
+ "wgpu-core 30.0.2",
+ "wgpu-hal 30.0.2",
+ "wgpu-types 30.0.2",
 ]
 
 [[package]]
@@ -6527,8 +6517,9 @@ dependencies = [
 
 [[package]]
 name = "wgpu-core"
-version = "30.0.1"
-source = "git+https://github.com/lucasmerlin/wgpu.git?branch=lucas%2Fdcomp-topmost#754df687807cdc617cf3e11c3c0dcdb10850f905"
+version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad661da2ee99f208c30090b585284b2ab5b8bf2358ddf2d2215592808ec62f1a"
 dependencies = [
  "arrayvec",
  "bit-set 0.10.0",
@@ -6540,7 +6531,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "log",
- "naga 30.0.1",
+ "naga 30.0.2",
  "naga-types",
  "once_cell",
  "parking_lot",
@@ -6550,13 +6541,13 @@ dependencies = [
  "rustc-hash 1.1.0",
  "smallvec",
  "thiserror 2.0.21",
- "wgpu-core-deps-apple 30.0.1",
- "wgpu-core-deps-emscripten 30.0.1",
- "wgpu-core-deps-wasm 30.0.1",
- "wgpu-core-deps-windows-linux-android 30.0.1",
- "wgpu-hal 30.0.1",
- "wgpu-naga-bridge 30.0.1",
- "wgpu-types 30.0.1",
+ "wgpu-core-deps-apple 30.0.2",
+ "wgpu-core-deps-emscripten 30.0.2",
+ "wgpu-core-deps-wasm 30.0.2",
+ "wgpu-core-deps-windows-linux-android 30.0.2",
+ "wgpu-hal 30.0.2",
+ "wgpu-naga-bridge 30.0.2",
+ "wgpu-types 30.0.2",
 ]
 
 [[package]]
@@ -6570,10 +6561,11 @@ dependencies = [
 
 [[package]]
 name = "wgpu-core-deps-apple"
-version = "30.0.1"
-source = "git+https://github.com/lucasmerlin/wgpu.git?branch=lucas%2Fdcomp-topmost#754df687807cdc617cf3e11c3c0dcdb10850f905"
+version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d3f2f24aee039ffe9ef527300daf6b7428c58edeefdaa1700f4fa0fd754df16"
 dependencies = [
- "wgpu-hal 30.0.1",
+ "wgpu-hal 30.0.2",
 ]
 
 [[package]]
@@ -6587,10 +6579,11 @@ dependencies = [
 
 [[package]]
 name = "wgpu-core-deps-emscripten"
-version = "30.0.1"
-source = "git+https://github.com/lucasmerlin/wgpu.git?branch=lucas%2Fdcomp-topmost#754df687807cdc617cf3e11c3c0dcdb10850f905"
+version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "55ccf093bd215ae9dc4f96df293e675513ac1f2569f8293a2911cc34ca3505d1"
 dependencies = [
- "wgpu-hal 30.0.1",
+ "wgpu-hal 30.0.2",
 ]
 
 [[package]]
@@ -6604,10 +6597,11 @@ dependencies = [
 
 [[package]]
 name = "wgpu-core-deps-wasm"
-version = "30.0.1"
-source = "git+https://github.com/lucasmerlin/wgpu.git?branch=lucas%2Fdcomp-topmost#754df687807cdc617cf3e11c3c0dcdb10850f905"
+version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b20f43aeb9962d05e61e3ccb717e2e27ba1b04e979d4ca7e361384f8ee03db56"
 dependencies = [
- "wgpu-hal 30.0.1",
+ "wgpu-hal 30.0.2",
 ]
 
 [[package]]
@@ -6621,10 +6615,11 @@ dependencies = [
 
 [[package]]
 name = "wgpu-core-deps-windows-linux-android"
-version = "30.0.1"
-source = "git+https://github.com/lucasmerlin/wgpu.git?branch=lucas%2Fdcomp-topmost#754df687807cdc617cf3e11c3c0dcdb10850f905"
+version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1331b08fa2362c5d454eccc4448e6e4f01eccfea569a00e310adbfc4415f2bdc"
 dependencies = [
- "wgpu-hal 30.0.1",
+ "wgpu-hal 30.0.2",
 ]
 
 [[package]]
@@ -6683,8 +6678,9 @@ dependencies = [
 
 [[package]]
 name = "wgpu-hal"
-version = "30.0.1"
-source = "git+https://github.com/lucasmerlin/wgpu.git?branch=lucas%2Fdcomp-topmost#754df687807cdc617cf3e11c3c0dcdb10850f905"
+version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -6704,7 +6700,7 @@ dependencies = [
  "libc",
  "libloading 0.8.9",
  "log",
- "naga 30.0.1",
+ "naga 30.0.2",
  "naga-types",
  "ndk-sys",
  "objc2 0.6.5",
@@ -6729,8 +6725,8 @@ dependencies = [
  "wasm-bindgen",
  "wayland-sys",
  "web-sys",
- "wgpu-naga-bridge 30.0.1",
- "wgpu-types 30.0.1",
+ "wgpu-naga-bridge 30.0.2",
+ "wgpu-types 30.0.2",
  "windows",
  "windows-core",
  "windows-result",
@@ -6748,11 +6744,12 @@ dependencies = [
 
 [[package]]
 name = "wgpu-naga-bridge"
-version = "30.0.1"
-source = "git+https://github.com/lucasmerlin/wgpu.git?branch=lucas%2Fdcomp-topmost#754df687807cdc617cf3e11c3c0dcdb10850f905"
+version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44a62ead68aad7cd40ac9e2cd2b8ec64f32dfbad2765f429b9fb74b8b735869f"
 dependencies = [
- "naga 30.0.1",
- "wgpu-types 30.0.1",
+ "naga 30.0.2",
+ "wgpu-types 30.0.2",
 ]
 
 [[package]]
@@ -6771,8 +6768,9 @@ dependencies = [
 
 [[package]]
 name = "wgpu-types"
-version = "30.0.1"
-source = "git+https://github.com/lucasmerlin/wgpu.git?branch=lucas%2Fdcomp-topmost#754df687807cdc617cf3e11c3c0dcdb10850f905"
+version = "30.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9f6ee0bd50f5ab79fb8c25e3f33afb27126f034af4ba5909c7a0967058659e6"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",

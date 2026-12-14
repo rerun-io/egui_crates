@@ -1,7 +1,7 @@
 //! The Windows backend: a `WebView2`, created through wry, below egui's surface.
 //!
 //! wry shows the page in a child window of egui's window. Child windows are drawn over their
-//! parent's client area, so egui presents into a `DirectComposition` visual that wgpu places
+//! parent's client area, so egui presents into a `DirectComposition` visual that egui-wgpu places
 //! above them ([`apply_wgpu_configuration`]). egui clears the visible rect of each webview to
 //! transparent ([`egui::Shape::Clear`]), so the page shows through egui's surface, and the egui
 //! layers above the webview, such as windows and popups, blend over it.
@@ -57,27 +57,25 @@ static WGPU_CONFIGURATION_APPLIED: AtomicBool = AtomicBool::new(false);
 /// Configures wgpu so that egui draws over the pages. Apply it to eframe's
 /// `NativeOptions::wgpu_options` before [`crate::WebViewInstance::new`] creates a page.
 ///
-/// Selects wgpu's DX12 backend and makes it present into a `DirectComposition` visual above the
-/// window's child windows ([`wgpu::Dx12SwapchainKind::DxgiFromTopmostVisual`]).
+/// Makes egui present into a `DirectComposition` visual above the window's child windows
+/// ([`egui_wgpu::WgpuConfiguration::present_above_child_windows`]), and selects wgpu's DX12
+/// backend, which that needs.
 ///
-/// It can only configure a wgpu instance that eframe creates
+/// It can only select the backend of a wgpu instance that eframe creates
 /// ([`egui_wgpu::WgpuSetup::CreateNew`]). For any other `config.wgpu_setup` it logs a warning,
-/// and the app must create its instance with these two settings.
+/// and the app must create its instance with `wgpu::Backends::DX12`.
 ///
 /// The window must also be transparent (`ViewportBuilder::with_transparent(true)`), so that the
 /// pages show where egui clears its surface.
 pub fn apply_wgpu_configuration(config: &mut egui_wgpu::WgpuConfiguration) {
     WGPU_CONFIGURATION_APPLIED.store(true, Ordering::Relaxed);
+    config.present_above_child_windows = true;
     if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
-        let descriptor = &mut setup.instance_descriptor;
-        descriptor.backends = wgpu::Backends::DX12;
-        descriptor.backend_options.dx12.presentation_system =
-            wgpu::Dx12SwapchainKind::DxgiFromTopmostVisual;
+        setup.instance_descriptor.backends = wgpu::Backends::DX12;
     } else {
         log::warn!(
             "egui_webview: can't configure a wgpu instance that the app created. egui only \
-             draws over the pages if the app created the instance with `wgpu::Backends::DX12` \
-             and `wgpu::Dx12SwapchainKind::DxgiFromTopmostVisual`"
+             draws over the pages if the app created the instance with `wgpu::Backends::DX12`"
         );
     }
 }

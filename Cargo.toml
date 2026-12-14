@@ -116,19 +116,23 @@ opt-level = 2
 # egui = { path = "../egui/crates/egui" }
 # egui_kittest = { path = "../egui/crates/egui_kittest" }
 
-# `egui_webview` on Windows needs `wgpu::Dx12SwapchainKind::DxgiFromTopmostVisual`, which isn't
-# in a wgpu release yet. Switch to the wgpu release that has it once it is out.
-naga = { git = "https://github.com/lucasmerlin/wgpu.git", branch = "lucas/dcomp-topmost" }
-naga-types = { git = "https://github.com/lucasmerlin/wgpu.git", branch = "lucas/dcomp-topmost" }
-wgpu = { git = "https://github.com/lucasmerlin/wgpu.git", branch = "lucas/dcomp-topmost" }
-wgpu-core = { git = "https://github.com/lucasmerlin/wgpu.git", branch = "lucas/dcomp-topmost" }
-wgpu-core-deps-apple = { git = "https://github.com/lucasmerlin/wgpu.git", branch = "lucas/dcomp-topmost" }
-wgpu-core-deps-emscripten = { git = "https://github.com/lucasmerlin/wgpu.git", branch = "lucas/dcomp-topmost" }
-wgpu-core-deps-wasm = { git = "https://github.com/lucasmerlin/wgpu.git", branch = "lucas/dcomp-topmost" }
-wgpu-core-deps-windows-linux-android = { git = "https://github.com/lucasmerlin/wgpu.git", branch = "lucas/dcomp-topmost" }
-wgpu-hal = { git = "https://github.com/lucasmerlin/wgpu.git", branch = "lucas/dcomp-topmost" }
-wgpu-naga-bridge = { git = "https://github.com/lucasmerlin/wgpu.git", branch = "lucas/dcomp-topmost" }
-wgpu-types = { git = "https://github.com/lucasmerlin/wgpu.git", branch = "lucas/dcomp-topmost" }
+# `egui_webview` on Windows needs `WgpuConfiguration::present_above_child_windows`, which isn't
+# in an egui release yet. TODO(emilk/egui#9055): use the egui release that has it once it is out.
+# Every egui crate in the dependency tree is listed, so that they all come from the same egui.
+ecolor = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
+eframe = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
+egui = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
+egui-wgpu = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
+egui-winit = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
+egui_demo_lib = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
+egui_extras = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
+egui_glow = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
+egui_inspection = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
+egui_kittest = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
+egui_system_font_provider = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
+emath = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
+epaint = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
+epaint_default_fonts = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
 
 
 # ----------------------------------------------------------------------------------------
