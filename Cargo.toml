@@ -28,12 +28,12 @@ egui_webview = { version = "0.2.0", path = "crates/egui_webview" }
 # crate uses the released egui 0.38 (new `egui_inspection` protocol), so those two cannot
 # share one entry. The `egui`/`eframe`/`egui_kittest` entries below are the released ones;
 # `crates/kittest_inspector` names its git dependencies itself.
-eframe = { version = "0.38.0", default-features = false }
-egui = { version = "0.38.0", default-features = false }
-egui_demo_lib = { version = "0.38.0" }
-egui_extras = { version = "0.38.0" }
-egui_inspection = { version = "0.38.0", default-features = false }
-egui_kittest = { version = "0.38.0" }
+eframe = { version = "0.38.1", default-features = false }
+egui = { version = "0.38.1", default-features = false }
+egui_demo_lib = { version = "0.38.1" }
+egui_extras = { version = "0.38.1" }
+egui_inspection = { version = "0.38.1", default-features = false }
+egui_kittest = { version = "0.38.1" }
 
 # `enumn` gives `Role::n`, used to validate a role string against the full AccessKit role set.
 accesskit = { version = "0.25.2", features = ["enumn"] } # Must match the accesskit version egui uses
@@ -115,24 +115,6 @@ opt-level = 2
 # eframe = { path = "../egui/crates/eframe" }
 # egui = { path = "../egui/crates/egui" }
 # egui_kittest = { path = "../egui/crates/egui_kittest" }
-
-# `egui_webview` on Windows needs `WgpuConfiguration::present_above_child_windows`, which isn't
-# in an egui release yet. TODO(emilk/egui#9055): use the egui release that has it once it is out.
-# Every egui crate in the dependency tree is listed, so that they all come from the same egui.
-ecolor = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
-eframe = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
-egui = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
-egui-wgpu = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
-egui-winit = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
-egui_demo_lib = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
-egui_extras = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
-egui_glow = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
-egui_inspection = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
-egui_kittest = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
-egui_system_font_provider = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
-emath = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
-epaint = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
-epaint_default_fonts = { git = "https://github.com/emilk/egui.git", branch = "emilk/windows-present-above-child-windows" }
 
 
 # ----------------------------------------------------------------------------------------

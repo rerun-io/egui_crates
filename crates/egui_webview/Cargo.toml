@@ -217,7 +217,7 @@ objc2-web-kit = { version = "0.3.2", optional = true, default-features = false, 
 ] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-egui-wgpu = { version = "0.38.0", optional = true, default-features = false, features = [
+egui-wgpu = { version = "0.38.1", optional = true, default-features = false, features = [
   "windows-present-above-child-windows",
 ] }
 # Must be the version wry uses, so that the `WebView2` controller wry returns has the same Rust
