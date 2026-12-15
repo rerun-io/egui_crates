@@ -18,7 +18,7 @@ pub fn table_snapshot() {
 /// A table that uses every field of [`egui::style::TableStyle`].
 #[test]
 pub fn table_style_snapshot() {
-    use egui::{Color32, Margin};
+    use egui::{Color32, CornerRadius, Margin, Stroke};
 
     struct Delegate;
 
@@ -48,6 +48,11 @@ pub fn table_style_snapshot() {
             let table = &mut ui.visuals_mut().table;
             table.header_fill = Color32::from_rgb(40, 40, 80);
             table.selected_row_fill = Some(Color32::from_rgb(0, 80, 0));
+            table.outer_stroke = Stroke::new(1.0, Color32::RED);
+            table.corner_radius = CornerRadius::same(4);
+            table.header_stroke = Stroke::new(1.0, Color32::YELLOW);
+            table.row_stroke = Stroke::new(1.0, Color32::GRAY);
+            table.column_stroke = Stroke::new(1.0, Color32::LIGHT_BLUE);
             table.cell_margin = Margin::symmetric(6, 2);
 
             egui::Frame::new().inner_margin(8).show(ui, |ui| {
@@ -170,8 +175,11 @@ pub fn double_click_resize_line_auto_sizes_column() {
                     .map(|column| column.width)
                     .unwrap_or_default();
                 width.set(column_width);
-                // The resize line is after the margins:
-                let line_x = column_width + ui.visuals().table.cell_margin.sum().x;
+                // The resize line is in the middle of the space it takes up, after the margins:
+                let visuals = ui.visuals();
+                let line_x = column_width
+                    + visuals.table.cell_margin.sum().x
+                    + 0.5 * visuals.table_resize_stroke().width;
                 line_pos.set(top_left + egui::vec2(line_x, 30.0));
             }
         });
@@ -203,9 +211,65 @@ pub fn double_click_resize_line_auto_sizes_column() {
     );
 }
 
-/// The sizes are inner sizes.
+/// A styled table with a sticky column, scrolled sideways.
+///
+/// The line on the edge of the sticky column stays, and the corners stay rounded.
 #[test]
-pub fn sizes_are_inner_sizes() {
+pub fn table_style_scrolled_snapshot() {
+    use egui::{Color32, CornerRadius, Stroke};
+
+    struct Delegate;
+
+    impl egui_table::TableDelegate for Delegate {
+        fn header_cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::HeaderCellInfo) {
+            ui.strong(format!("Col {}", cell.group_index));
+        }
+
+        fn cell_ui(&mut self, ui: &mut egui::Ui, cell: &egui_table::CellInfo) {
+            ui.label(format!("{}, {}", cell.row_nr, cell.col_nr));
+        }
+    }
+
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(220.0, 140.0))
+        .with_pixels_per_point(2.0)
+        .build_ui({
+            let mut first_frame = true;
+            move |ui| {
+                let table = &mut ui.visuals_mut().table;
+                table.striped = true;
+                table.header_fill = Color32::from_rgb(40, 40, 80);
+                table.outer_stroke = Stroke::new(1.0, Color32::RED);
+                table.corner_radius = CornerRadius::same(6);
+                table.header_stroke = Stroke::new(1.0, Color32::YELLOW);
+                table.column_stroke = Stroke::new(1.0, Color32::LIGHT_BLUE);
+
+                egui::Frame::new().inner_margin(8).show(ui, |ui| {
+                    let mut table = egui_table::Table::new()
+                        .num_rows(4)
+                        .num_sticky_cols(1)
+                        .columns(vec![egui_table::Column::new(60.0).resizable(false); 6])
+                        .headers([egui_table::HeaderRow::new(20.0)]);
+                    if first_frame {
+                        table = table.scroll_to_column(5, Some(egui::Align::Max));
+                        first_frame = false;
+                    }
+                    table.show(ui, &mut Delegate);
+                });
+            }
+        });
+    harness.run();
+    harness.snapshot("table_style_scrolled");
+}
+
+/// The sizes are inner sizes, and the header line, the row lines, and the column lines
+/// take up space between the cells.
+#[test]
+pub fn line_width_takes_up_space() {
+    use egui::{Color32, Stroke};
+
+    const ROW_HEIGHT: f32 = 17.0;
+
     /// Records the inner rects of the cells of the last row.
     struct Delegate {
         last_row: [egui::Rect; 2],
@@ -219,30 +283,48 @@ pub fn sizes_are_inner_sizes() {
                 self.last_row[cell.col_nr] = ui.max_rect();
             }
         }
+
+        fn default_row_height(&self, _ui: &egui::Ui) -> f32 {
+            ROW_HEIGHT
+        }
     }
 
-    let ctx = egui::Context::default();
-    let mut delegate = Delegate {
-        last_row: [egui::Rect::NOTHING; 2],
+    let last_row = |line_width: f32| {
+        let ctx = egui::Context::default();
+        let mut delegate = Delegate {
+            last_row: [egui::Rect::NOTHING; 2],
+        };
+        // The first frame is a sizing pass:
+        for _ in 0..2 {
+            let output = ctx.run_ui(Default::default(), |ui| {
+                let table = &mut ui.visuals_mut().table;
+                table.header_stroke = Stroke::new(line_width, Color32::RED);
+                table.row_stroke = Stroke::new(line_width, Color32::RED);
+                table.column_stroke = Stroke::new(line_width, Color32::RED);
+                egui_table::Table::new()
+                    .num_rows(3)
+                    .columns(vec![egui_table::Column::new(100.0).resizable(false); 2])
+                    .headers([egui_table::HeaderRow::new(20.0)])
+                    .show(ui, &mut delegate);
+            });
+            output.drop_without_applying_deltas();
+        }
+        delegate.last_row
     };
-    let mut row_height = 0.0;
-    // The first frame is a sizing pass:
-    for _ in 0..2 {
-        let output = ctx.run_ui(Default::default(), |ui| {
-            row_height = ui.text_style_height(&egui::TextStyle::Body);
-            egui_table::Table::new()
-                .num_rows(3)
-                .columns(vec![egui_table::Column::new(100.0).resizable(false); 2])
-                .headers([egui_table::HeaderRow::new(20.0)])
-                .show(ui, &mut delegate);
-        });
-        output.drop_without_applying_deltas();
-    }
 
-    let size = egui::vec2(100.0, row_height); // The column width and the default row height
-    for rect in delegate.last_row {
+    let [thin, thick] = [last_row(0.0), last_row(3.0)];
+
+    let size = egui::vec2(100.0, ROW_HEIGHT); // The column width and the row height
+    for rect in [thin, thick].as_flattened() {
         assert_eq!(rect.size(), size);
     }
+
+    // One header line, and the two row lines above the last row:
+    assert_eq!(thick[0].top() - thin[0].top(), 9.0);
+
+    // No line before the first column, and one line between the columns:
+    assert_eq!(thick[0].left(), thin[0].left());
+    assert_eq!(thick[1].left() - thin[1].left(), 3.0);
 }
 
 /// Scrolling to a cell puts it next to the header and the sticky column, and not behind them.
