@@ -1,27 +1,31 @@
 //! The Windows backend: a `WebView2`, created through wry, below egui's surface.
 //!
-//! wry shows the page in a child window of egui's window. Child windows are drawn over their
-//! parent's client area, so egui presents into a `DirectComposition` visual that egui-wgpu places
-//! above them ([`apply_wgpu_configuration`]). egui clears the visible rect of each webview to
-//! transparent ([`egui::Shape::Clear`]), so the page shows through egui's surface, and the egui
-//! layers above the webview, such as windows and popups, blend over it.
+//! wry shows the page in a *child window* of egui's window: a rectangle of its own inside egui's
+//! window, which the `WebView2` processes draw into. Windows draws child windows over their
+//! parent, so egui presents into a `DirectComposition` visual (a layer that Windows composites)
+//! that egui-wgpu places above them ([`apply_wgpu_configuration`]). egui clears the visible rect
+//! of each webview to transparent ([`egui::Shape::Clear`]), so the page shows through egui's
+//! surface, and the egui layers above the webview, such as windows and popups, blend over it.
 //!
-//! A child window still receives all mouse input inside its rect. Each page's window therefore
-//! gets a window region ([`SetWindowRgn`]): the rectangles outside of which a window neither
-//! shows nor gets the mouse input, which then goes to egui's window. Since the region hides the
-//! page as well, it only leaves out where egui both takes the input and paints, such as egui's
-//! windows and menus. Where egui takes the input without painting, the page shows and gets the
-//! input: in the resize margins around egui's windows, egui's windows can therefore only be
-//! resized from inside their edge. Under a tooltip, which takes no input, the page shows too.
-//! Under the transparent rounded corners of egui's windows, it doesn't.
+//! A child window also takes all mouse input inside its rect, away from egui's window. Where egui
+//! takes the input instead ([`EmbeddedViewOutput::egui_input_areas`]), an invisible window above
+//! the page takes it, and passes it on to egui's window ([`input_catcher`], which also explains
+//! the Win32 terms). Where several pages overlap, their windows are stacked in egui's order
+//! ([`stacking`]).
+//!
+//! Each page's window is also clipped to the part of it that isn't scrolled out of view, with a
+//! window region ([`SetWindowRgn`]): the rectangles outside of which a window neither shows nor
+//! gets input.
 //!
 //! Without that `DirectComposition` visual, as with eframe's glow renderer or a wgpu instance
 //! that the app created without DX12, the page windows cover egui. The backend notices this when
 //! it creates a page ([`egui_presents_above_child_windows`]) and logs a warning. It then puts
-//! the page above egui's surface ([`egui::EmbeddedViewPlacement::Above`]), and its region leaves
-//! out everything egui paints over it, such as windows and popups. Their shadows and rounded
-//! corners don't show over the page, and the page is hidden while egui covers it, or takes all
-//! of its input, as under the backdrop of a modal.
+//! the page above egui's surface ([`egui::EmbeddedViewPlacement::Above`]), and its region also
+//! leaves out everything egui paints over it, such as windows and popups. Their shadows and
+//! rounded corners don't show over the page, and the page is hidden while egui covers it, or
+//! takes all of its input, as under the backdrop of a modal. The catcher still takes the input
+//! that egui takes over the shown part of the page, such as in the resize margins of egui's
+//! windows.
 //!
 //! `WebView2` can focus the page's first or last element itself ([`MoveFocus`]), and it raises
 //! `MoveFocusRequested` when Tab leaves the page.
@@ -30,7 +34,9 @@
 
 #![expect(unsafe_code)] // Win32
 
+mod input_catcher;
 mod page_events;
+mod stacking;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -152,14 +158,21 @@ struct Placement {
     /// The page's rect, relative to the client area of egui's window, in whole pixels.
     bounds: Rect,
 
-    /// The window region of the page, relative to [`Self::bounds`]: the parts where the page
-    /// shows and gets the mouse input. Below egui, that is everything but where egui takes the
-    /// input and paints. Above egui, it is everything but where egui paints.
+    /// The window region of the page, relative to [`Self::bounds`]: the part that isn't
+    /// scrolled out of view, and above egui, isn't painted over by egui.
     region: Vec<RECT>,
 
-    /// Whether the page gets the mouse input in [`Self::region`]. If not, egui takes all the
-    /// input, as under a modal.
+    /// The window region of the [`input_catcher::InputCatcher`], relative to
+    /// [`Self::bounds`]: the parts of [`Self::region`] where egui takes the mouse input from the
+    /// page.
+    catcher_region: Vec<RECT>,
+
+    /// Whether the page gets any mouse input. If not, egui takes all the input, as under a
+    /// modal.
     takes_input: bool,
+
+    /// [`EmbeddedViewOutput::z_index`]: where the page goes in the stack of page windows.
+    z_index: usize,
 }
 
 /// `rect`, in egui's points, in physical pixels, rounded to whole pixels.
@@ -199,6 +212,9 @@ pub struct WryBackend {
 
     /// Whether the page is above egui's surface, because egui can't present above it.
     above_egui: bool,
+
+    /// Takes the mouse input from the page where egui takes it.
+    catcher: input_catcher::InputCatcher,
 
     /// Whether the `WebView2` controller has the keyboard focus, set by its `GotFocus` and
     /// `LostFocus` events.
@@ -248,6 +264,8 @@ impl WryBackend {
         }
 
         let page = WryPage::new(ctx, source, &handle)?;
+        // Created after the page, so that it is above the page.
+        let catcher = input_catcher::InputCatcher::new(egui_window)?;
 
         page_events::install(&page.webview.webview(), &page.send_event).map_err(WryError::from)?;
 
@@ -313,6 +331,7 @@ impl WryBackend {
         Ok(Self {
             page,
             above_egui,
+            catcher,
             focused,
             focus_left,
             last: None,
@@ -357,49 +376,35 @@ impl WryBackend {
             to_win32_rect(to_pixels(rect, pixels_per_point).translate(-bounds.min.to_vec2()))
         };
 
-        if self.above_egui {
-            // The region clips input as well as drawing, so the page also gets the input where
-            // egui takes it without painting, such as in the resize margins around egui's
-            // windows. Hide the page under a modal, whose backdrop egui may not paint over all
-            // of it.
+        // A window region clips drawing as well as input. Below egui, the page's region only
+        // clips it to what's visible. Above egui, it also leaves out where egui paints over the
+        // page, and the page is hidden while egui covers it, or takes all of its input, as under
+        // a modal.
+        let takes_input = !output.view_input_areas().is_empty();
+        let region = if self.above_egui {
             let region = output.view_paint_areas();
-            if region.is_empty() || output.view_input_areas().is_empty() {
+            if region.is_empty() || !takes_input {
                 return None;
             }
-            return Some(Placement {
-                bounds,
-                region: region.into_iter().map(relative).collect(),
-                takes_input: true,
-            });
-        }
-
-        // Leaving out every part where egui takes the input would also hide the page where egui
-        // paints nothing, leaving holes in the page, such as the resize margins around egui's
-        // windows. So leave out only where egui both takes the input and paints.
-        let egui_areas: Vec<Rect> = output
+            region
+        } else {
+            vec![output.visible]
+        };
+        // The catcher above the page takes the input where egui takes it. Where the region leaves
+        // the page out, egui's window gets the input without it.
+        let catcher_region = output
             .egui_input_areas
             .iter()
-            .flat_map(|input| {
-                output
-                    .egui_paint_areas
-                    .iter()
-                    .map(move |paint| input.intersect(*paint))
-            })
-            .filter(|rect| rect.is_positive())
+            .flat_map(|input| region.iter().map(|shown| input.intersect(*shown)))
+            .filter(Rect::is_positive)
+            .map(relative)
             .collect();
-        let input_areas = output.visible.subtract(&egui_areas);
-        let takes_input = !input_areas.is_empty();
-        let region = if takes_input {
-            input_areas.into_iter().map(relative).collect()
-        } else {
-            // The region clips drawing as well as input, so an empty region would also hide the
-            // page, such as under the backdrop of a modal. The window is disabled instead.
-            vec![relative(output.visible)]
-        };
         Some(Placement {
             bounds,
-            region,
+            region: region.into_iter().map(relative).collect(),
+            catcher_region,
             takes_input,
+            z_index: output.z_index,
         })
     }
 
@@ -410,7 +415,9 @@ impl WryBackend {
         let Placement {
             bounds,
             region,
+            catcher_region,
             takes_input,
+            z_index,
         } = placement;
         let last = self.last.as_ref();
         let hwnd = self.page.webview.hwnd();
@@ -424,9 +431,15 @@ impl WryBackend {
         if last.map(|last| &last.region) != Some(region) {
             self.report_internal(set_window_region(hwnd, region));
         }
+        if last.map(|last| (&last.bounds, &last.catcher_region)) != Some((bounds, catcher_region)) {
+            self.report_internal(self.catcher.place(&to_win32_rect(*bounds), catcher_region));
+        }
+        if last.map(|last| last.z_index) != Some(*z_index) {
+            stacking::set_z_index(hwnd, self.catcher.hwnd(), *z_index);
+        }
         if last.map(|last| last.takes_input) != Some(*takes_input) {
-            // Windows sends the mouse input of a disabled child window to its parent: egui's
-            // window.
+            // A disabled window gets no input: Windows sends the mouse input over it to its
+            // parent, egui's window. This covers the whole page, as under a modal's backdrop.
             // SAFETY: `hwnd` is the live window of the page.
             let _was_disabled = unsafe { EnableWindow(hwnd, *takes_input) };
         }
@@ -436,7 +449,8 @@ impl WryBackend {
     }
 }
 
-/// Sets the window region of `hwnd` to the union of `rects`, which are in window coordinates.
+/// Sets the window region of `hwnd` to the union of `rects`, which are relative to the window's
+/// top-left corner. Outside of them, the window neither shows nor gets the mouse.
 ///
 /// # Errors
 /// If Windows fails to create the region, or to give it to the window.
@@ -599,6 +613,7 @@ impl Backend for WryBackend {
                 self.pending_focus = Some(FocusDirection::None);
             }
             self.report_internal(self.page.webview.set_visible(false));
+            self.catcher.hide();
         }
         self.last = placement;
         if self.last.is_some()
@@ -651,5 +666,6 @@ impl Drop for WryBackend {
         // Destroying the focused window leaves no window with the keyboard focus, so give the
         // focus to egui's window first.
         self.blur();
+        stacking::remove(self.page.webview.hwnd());
     }
 }
