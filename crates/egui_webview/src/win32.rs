@@ -99,6 +99,11 @@ pub fn apply_wgpu_configuration(config: &mut egui_wgpu::WgpuConfiguration) {
 /// topmost target, so creating another one fails exactly when egui-wgpu has one. The target
 /// created here is dropped right away, before anything is shown in it, which leaves the window
 /// as it was.
+///
+/// The check only needs egui's window, so it also works with glow, or a wgpu instance that the
+/// app created. It keeps working once egui-wgpu uses wgpu's own
+/// `Dx12SwapchainKind::DxgiFromTopmostVisual` (gfx-rs/wgpu#11392), which creates the same
+/// topmost target.
 fn egui_presents_above_child_windows(hwnd: HWND) -> bool {
     let topmost = true;
     // SAFETY: COM calls on the device created here, and on a live window. Without a rendering
@@ -123,7 +128,8 @@ fn warn_no_blending_over_pages() {
 
     WARN.call_once(|| {
         log::warn!(
-            "egui_webview: with this renderer setup, egui can't blend over web pages: shadows \
+            "egui_webview: on Windows, with this renderer setup, egui can't blend over web \
+             pages: shadows \
              and rounded corners are missing over pages, and modals hide pages instead of \
              dimming them. To fix it, use eframe's wgpu renderer, call \
              `egui_webview::platform::win32::apply_wgpu_configuration`, and make the window \
@@ -143,8 +149,8 @@ pub(crate) fn default_widget() -> Arc<dyn PageWidget> {
 /// Where the page goes, in physical pixels.
 #[derive(Clone, Debug, PartialEq)]
 struct Placement {
-    /// The page's rect, relative to the client area of egui's window.
-    bounds: RECT,
+    /// The page's rect, relative to the client area of egui's window, in whole pixels.
+    bounds: Rect,
 
     /// The window region of the page, relative to [`Self::bounds`]: the parts where the page
     /// shows and gets the mouse input. Below egui, that is everything but where egui takes the
@@ -154,6 +160,25 @@ struct Placement {
     /// Whether the page gets the mouse input in [`Self::region`]. If not, egui takes all the
     /// input, as under a modal.
     takes_input: bool,
+}
+
+/// `rect`, in egui's points, in physical pixels, rounded to whole pixels.
+fn to_pixels(rect: Rect, pixels_per_point: f32) -> Rect {
+    Rect::from_min_max(
+        (rect.min * pixels_per_point).round(),
+        (rect.max * pixels_per_point).round(),
+    )
+}
+
+/// `rect`, in whole pixels, as the Win32 `RECT` that window regions are made of.
+#[expect(clippy::cast_possible_truncation)]
+fn to_win32_rect(rect: Rect) -> RECT {
+    RECT {
+        left: rect.min.x as i32,
+        top: rect.min.y as i32,
+        right: rect.max.x as i32,
+        bottom: rect.max.y as i32,
+    }
 }
 
 /// The script that `WebView2` runs at the start of every document.
@@ -325,20 +350,11 @@ impl WryBackend {
     /// Where the page goes for `output`, in physical pixels. `None` if the page is above egui and
     /// egui covers it, or takes all of its input.
     fn placement(&self, ctx: &Context, output: &EmbeddedViewOutput) -> Option<Placement> {
-        let scale = ctx.pixels_per_point();
-        #[expect(clippy::cast_possible_truncation)]
-        let pixels = |x: f32| (x * scale).round() as i32;
-        let bounds = RECT {
-            left: pixels(output.rect.min.x),
-            top: pixels(output.rect.min.y),
-            right: pixels(output.rect.max.x),
-            bottom: pixels(output.rect.max.y),
-        };
-        let relative = |rect: Rect| RECT {
-            left: pixels(rect.min.x) - bounds.left,
-            top: pixels(rect.min.y) - bounds.top,
-            right: pixels(rect.max.x) - bounds.left,
-            bottom: pixels(rect.max.y) - bounds.top,
+        let pixels_per_point = ctx.pixels_per_point();
+        let bounds = to_pixels(output.rect, pixels_per_point);
+        // The region is relative to the page window.
+        let relative = |rect: Rect| {
+            to_win32_rect(to_pixels(rect, pixels_per_point).translate(-bounds.min.to_vec2()))
         };
 
         if self.above_egui {
@@ -400,16 +416,10 @@ impl WryBackend {
         let hwnd = self.page.webview.hwnd();
 
         if last.map(|last| &last.bounds) != Some(bounds) {
-            self.report_internal(
-                self.page.webview.set_bounds(wry::Rect {
-                    position: wry::dpi::PhysicalPosition::new(bounds.left, bounds.top).into(),
-                    size: wry::dpi::PhysicalSize::new(
-                        bounds.right - bounds.left,
-                        bounds.bottom - bounds.top,
-                    )
-                    .into(),
-                }),
-            );
+            self.report_internal(self.page.webview.set_bounds(wry::Rect {
+                position: wry::dpi::PhysicalPosition::new(bounds.min.x, bounds.min.y).into(),
+                size: wry::dpi::PhysicalSize::new(bounds.width(), bounds.height()).into(),
+            }));
         }
         if last.map(|last| &last.region) != Some(region) {
             self.report_internal(set_window_region(hwnd, region));
@@ -496,6 +506,9 @@ impl Backend for WryBackend {
     }
 
     fn set_document_start_script(&mut self, script: Option<&JavaScript>) {
+        // wry only takes such scripts when it creates the webview
+        // (`WebViewBuilder::with_initialization_script_for_main_only`), and can't replace or
+        // remove them later, so this uses `WebView2` directly.
         let webview = self.page.webview.webview();
         let generation = {
             let mut state = self.document_start_script.borrow_mut();
