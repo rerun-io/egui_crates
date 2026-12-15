@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 - 2026-12-15
+
+Full diff at https://github.com/rerun-io/egui_crates/compare/egui_webview-v0.2.0..egui_webview-v0.3.0
+
+* Add a Windows backend [#201](https://github.com/rerun-io/egui_crates/pull/201) by [@lucasmerlin](https://github.com/lucasmerlin)
+* Let apps download CEF without ring [#258](https://github.com/rerun-io/egui_crates/pull/258) by [@lucasmerlin](https://github.com/lucasmerlin)
+* Let apps ask which backend new pages use [#262](https://github.com/rerun-io/egui_crates/pull/262) by [@emilk](https://github.com/emilk)
+* Remove `#[non_exhaustive]` from enums [#263](https://github.com/rerun-io/egui_crates/pull/263) by [@emilk](https://github.com/emilk)
+* Remove "Try again" from CEF install errors [#265](https://github.com/rerun-io/egui_crates/pull/265) by [@emilk](https://github.com/emilk)
+
 ## 0.2.0 - 2026-12-09
 
 Full diff at https://github.com/rerun-io/egui_crates/compare/egui_webview-v0.1.0..egui_webview-v0.2.0
