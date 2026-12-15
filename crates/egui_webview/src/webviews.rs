@@ -885,7 +885,7 @@ mod tests {
         }
 
         fn widget(&self) -> Arc<dyn PageWidget> {
-            Arc::new(EmbeddedWidget)
+            Arc::new(EmbeddedWidget::BELOW)
         }
 
         fn place(&mut self, _ctx: &Context, output: Option<&EmbeddedViewOutput>) {
@@ -976,7 +976,8 @@ mod tests {
                     Ok(WebViewInstance::with_backend(id, backend))
                 })
             };
-            let webviews = WebViews::from_parts(&ctx, Some(Arc::new(EmbeddedWidget)), create);
+            let webviews =
+                WebViews::from_parts(&ctx, Some(Arc::new(EmbeddedWidget::BELOW)), create);
             Self {
                 ctx,
                 webviews,
@@ -1123,7 +1124,7 @@ mod tests {
             })
         };
         harness.webviews =
-            WebViews::from_parts(&harness.ctx, Some(Arc::new(EmbeddedWidget)), create);
+            WebViews::from_parts(&harness.ctx, Some(Arc::new(EmbeddedWidget::BELOW)), create);
 
         harness.frame(vec![], |ui| {
             show(ui, "a");

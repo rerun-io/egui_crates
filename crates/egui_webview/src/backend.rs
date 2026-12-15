@@ -32,11 +32,39 @@ pub trait PageWidget: Send + Sync + std::fmt::Debug {
 ///
 /// The view lives in the root window, so only show it in the root viewport.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct EmbeddedWidget;
+pub struct EmbeddedWidget {
+    /// Whether the view is below egui's surface, where it shows through the rect that egui
+    /// clears, or above it, where egui leaves the rect alone. Default: below.
+    pub placement: egui::EmbeddedViewPlacement,
+}
+
+impl EmbeddedWidget {
+    /// The widget of a view above egui's surface if `above_egui`, otherwise below it.
+    ///
+    /// egui doesn't clear the rect of a view above it to transparent, so egui's own background
+    /// shows where such a view is cut out or hidden.
+    pub const fn new(above_egui: bool) -> Self {
+        if above_egui { Self::ABOVE } else { Self::BELOW }
+    }
+
+    /// The widget of a view below egui's surface.
+    pub const BELOW: Self = Self {
+        placement: egui::EmbeddedViewPlacement::Below,
+    };
+
+    /// The widget of a view above egui's surface.
+    pub const ABOVE: Self = Self {
+        placement: egui::EmbeddedViewPlacement::Above,
+    };
+}
 
 impl PageWidget for EmbeddedWidget {
     fn allocate(&self, ui: &mut Ui, id: Id, size: Vec2) -> Response {
-        ui.add(egui::EmbeddedView::new(id).size(size))
+        ui.add(
+            egui::EmbeddedView::new(id)
+                .size(size)
+                .placement(self.placement),
+        )
     }
 }
 
@@ -124,7 +152,7 @@ pub trait Backend: std::fmt::Debug {
     /// the document's own scripts. It replaces the script of the previous call, and `None`
     /// only removes that one. The script doesn't run in the current document.
     ///
-    /// The script only needs to run in the main frame.
+    /// Run it only in the main frame, since [`crate::PageStyle`] only applies there.
     fn set_document_start_script(&mut self, script: Option<&JavaScript>);
 
     /// Runs `script` in the current document, to give it the webview's [`crate::PageStyle`].

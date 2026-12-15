@@ -3,7 +3,7 @@
 fn main() {
     cfg_aliases::cfg_aliases! {
         // The platforms that have a backend built on wry.
-        wry_backend: { all(feature = "system-webview", target_os = "macos") },
+        wry_backend: { all(feature = "system-webview", any(target_os = "macos", target_os = "windows")) },
 
         // CEF renders the page off screen, on the desktop platforms that CEF supports.
         cef_backend: { all(feature = "cef", any(target_os = "linux", target_os = "macos", target_os = "windows")) },

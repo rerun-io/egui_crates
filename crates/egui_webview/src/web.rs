@@ -473,7 +473,7 @@ impl Backend for IframeBackend {
     }
 
     fn widget(&self) -> Arc<dyn PageWidget> {
-        Arc::new(EmbeddedWidget)
+        Arc::new(EmbeddedWidget::BELOW)
     }
 
     fn place(&mut self, ctx: &Context, output: Option<&EmbeddedViewOutput>) {

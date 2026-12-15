@@ -16,11 +16,22 @@ pub fn run(title: &str, create: eframe::AppCreator<'static>) -> eframe::Result {
     // `cef-download` feature.
     let _runtime = egui_webview::Runtime::new();
 
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([800.0, 600.0]),
+    let viewport = egui::ViewportBuilder::default().with_inner_size([800.0, 600.0]);
+    // On Windows, a page only shows through egui's surface in a transparent window.
+    #[cfg(all(wry_backend, target_os = "windows"))]
+    let viewport = viewport.with_transparent(true);
+
+    #[cfg_attr(not(all(wry_backend, target_os = "windows")), expect(unused_mut))]
+    let mut options = eframe::NativeOptions {
+        viewport,
+        // The pages on macOS and Windows need the wgpu renderer.
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
+    // On Windows, egui has to draw above the page's child window.
+    #[cfg(all(wry_backend, target_os = "windows"))]
+    egui_webview::platform::win32::apply_wgpu_configuration(&mut options.wgpu_options);
+
     eframe::run_native(title, options, create)
 }
 

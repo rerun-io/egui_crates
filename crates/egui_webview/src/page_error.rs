@@ -11,7 +11,8 @@ pub struct PageLoadError {
     ///
     /// For CEF, it is the name and the number of a Chromium network error, such as
     /// `ERR_NAME_NOT_RESOLVED (-105)`. On macOS, it is the domain, the code, and the
-    /// description of an `NSError`.
+    /// description of an `NSError`. On Windows, it is the name and the number of a `WebView2`
+    /// error status, such as `HOST_NAME_NOT_RESOLVED (13)`.
     pub message: String,
 }
 
